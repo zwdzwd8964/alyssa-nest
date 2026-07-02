@@ -36,9 +36,14 @@ def is_high_walkup(listing, config: Optional[dict] = None) -> bool:
     return listing.walkup_or_elevator == "walkup" and (listing.floor or 0) >= limit
 
 
-def tenant_owes_broker_fee(listing) -> bool:
-    """True when the tenant is on the hook for a broker fee at all."""
-    return (listing.tenant_broker_fee or 0) > 0
+def tenant_owes_broker_fee(listing) -> Optional[bool]:
+    """True / False / None(unknown) — is the tenant on the hook for a broker fee?
+    An unverified stub leaves ``tenant_broker_fee`` as None, which is 'unknown',
+    NOT 'no fee'. That distinction is the whole point of honesty (I2)."""
+    fee = listing.tenant_broker_fee
+    if fee is None:
+        return None
+    return fee > 0
 
 
 RULES = {
@@ -51,7 +56,8 @@ def check_rule(name: str, listing, config: Optional[dict] = None) -> Optional[bo
     fn = RULES.get(name)
     if fn is None:
         return None
-    return bool(fn(listing, config))
+    res = fn(listing, config)
+    return None if res is None else bool(res)
 
 
 # ---------------------------------------------------------------------------
@@ -59,9 +65,11 @@ def check_rule(name: str, listing, config: Optional[dict] = None) -> Optional[bo
 # ---------------------------------------------------------------------------
 def legitimate_broker_fee(listing) -> float:
     """Post-FARE, a broker fee is only legitimately owed if Alyssa herself hired
-    the broker. Otherwise it should not be part of her move-in cost."""
-    if listing.tenant_hired_broker:
-        return float(listing.tenant_broker_fee or 0)
+    the broker. Otherwise it should not be part of her move-in cost. An unknown
+    fee (None) contributes 0 to the *known* cost; honesty about the unknown is
+    carried by the ``fees_unverified`` flag, not by pretending the fee is zero."""
+    if listing.tenant_hired_broker and listing.tenant_broker_fee:
+        return float(listing.tenant_broker_fee)
     return 0.0
 
 
@@ -70,21 +78,43 @@ def upfront_cost(listing) -> dict:
 
     Post-FARE this normally excludes a broker fee. If a fee is charged but she did
     not hire the broker, it is reported separately as ``contested_broker_fee``.
+
+    Honesty (I2): components that are unknown (None) are NOT silently counted as
+    $0 — that would understate the move-in cost of an unverified stub and make it
+    look falsely cheap. ``total`` sums only the KNOWN components; ``complete`` says
+    whether anything is still missing, and ``unknown_components`` lists what.
     """
     first_month = float(listing.rent or 0)
-    deposit = float(listing.security_deposit or 0)
-    app_fee = float(listing.application_fee or 0)
+    deposit = listing.security_deposit
+    app_fee = listing.application_fee
+    broker_fee = listing.tenant_broker_fee
     legit_broker = legitimate_broker_fee(listing)
-    contested = float(listing.tenant_broker_fee or 0) - legit_broker
 
-    total = first_month + deposit + app_fee + legit_broker
+    total = first_month
+    unknown: list = []
+    if deposit is None:
+        unknown.append("security_deposit")
+    else:
+        total += float(deposit)
+    if app_fee is None:
+        unknown.append("application_fee")
+    else:
+        total += float(app_fee)
+    if broker_fee is None:
+        unknown.append("broker_fee")
+    else:
+        total += legit_broker
+    contested = 0.0 if broker_fee is None else float(broker_fee) - legit_broker
+
     return {
         "first_month": first_month,
-        "security_deposit": deposit,
-        "application_fee": app_fee,
+        "security_deposit": None if deposit is None else float(deposit),
+        "application_fee": None if app_fee is None else float(app_fee),
         "legitimate_broker_fee": legit_broker,
         "total": round(total, 2),
         "contested_broker_fee": round(contested, 2),
+        "complete": len(unknown) == 0,
+        "unknown_components": unknown,
     }
 
 
@@ -139,8 +169,9 @@ def assess_listing(listing, config: dict) -> dict:
     flags: list = []
     rent = float(listing.rent or 0)
 
-    # --- Broker fee / FARE Act -------------------------------------------
-    if tenant_owes_broker_fee(listing) and not listing.tenant_hired_broker:
+    # --- Broker fee / FARE Act (only fires when the fee is actually known) -
+    owes_broker = tenant_owes_broker_fee(listing)
+    if owes_broker is True and not listing.tenant_hired_broker:
         flags.append(_flag(
             "red", "broker_fee_fare",
             f"This charges the tenant a ${listing.tenant_broker_fee:,.0f} broker fee, but the "
@@ -148,7 +179,7 @@ def assess_listing(listing, config: dict) -> dict:
             "charge the tenant. You'd only owe a fee for a broker YOU hired.",
             "Confirm with NYC DCWP before paying any tenant broker fee.",
         ))
-    elif tenant_owes_broker_fee(listing) and listing.tenant_hired_broker:
+    elif owes_broker is True and listing.tenant_hired_broker:
         flags.append(_flag(
             "info", "broker_fee_self_hired",
             f"A ${listing.tenant_broker_fee:,.0f} broker fee applies because you hired this broker "
@@ -166,8 +197,8 @@ def assess_listing(listing, config: dict) -> dict:
             "Ask for an itemized, written breakdown of every move-in charge.",
         ))
 
-    # --- Security deposit cap --------------------------------------------
-    if rent > 0 and listing.security_deposit > rent + 0.5:
+    # --- Security deposit cap (only when the deposit is known) -----------
+    if rent > 0 and listing.security_deposit is not None and listing.security_deposit > rent + 0.5:
         flags.append(_flag(
             "red", "deposit_over_cap",
             f"Security deposit is ${listing.security_deposit:,.0f}, more than one month's rent "
@@ -175,8 +206,8 @@ def assess_listing(listing, config: dict) -> dict:
             "Deposits above one month's rent are generally not allowed — verify with NYC DCWP.",
         ))
 
-    # --- Application / credit-check fee ----------------------------------
-    if listing.application_fee > APPLICATION_FEE_CAP:
+    # --- Application / credit-check fee (only when known) ----------------
+    if listing.application_fee is not None and listing.application_fee > APPLICATION_FEE_CAP:
         flags.append(_flag(
             "warn", "application_fee_high",
             f"Application fee is ${listing.application_fee:,.0f}. NY generally caps application / "
@@ -215,6 +246,18 @@ def assess_listing(listing, config: dict) -> dict:
         flags.append(_flag(
             "info", "rent_stabilized",
             "Rent-stabilized — a long-term plus, with protected, limited increases.",
+        ))
+
+    # --- Fees not yet verified (honesty for unverified / discovery stubs) -
+    # If the decisive fee fields are unknown (None), say so plainly rather than
+    # letting $0 defaults imply a cheap, clean listing (I2).
+    if listing.is_no_fee is None or listing.security_deposit is None or listing.tenant_broker_fee is None:
+        flags.append(_flag(
+            "warn", "fees_unverified",
+            "Fee and deposit details aren't confirmed for this place yet, so the move-in cost below "
+            "counts only what's known. Open the listing and use the capture bookmarklet to check the "
+            "FARE-Act broker fee, security deposit, and no-fee status.",
+            "Until then, treat the move-in total as a partial, best-known figure — not the full cost.",
         ))
 
     return {

@@ -50,17 +50,21 @@ class Listing:
     bedrooms: float = 0.0
     sqft: Optional[int] = None
     rent: float = 0.0                # monthly USD
-    is_no_fee: bool = True
-    tenant_broker_fee: float = 0.0
-    tenant_hired_broker: bool = False  # did SHE hire the broker? (FARE Act nuance)
-    is_rent_stabilized: bool = False
+    # Fee / deposit / stabilization are TRI-STATE: None = unknown (unverified).
+    # A discovery stub leaves them None so the UI and scorer never fabricate a
+    # "no fee" or an understated move-in cost; capture / paste / manual set them
+    # only when the value is actually known (honesty, I2).
+    is_no_fee: Optional[bool] = None
+    tenant_broker_fee: Optional[float] = None
+    tenant_hired_broker: Optional[bool] = None  # did SHE hire the broker? (FARE Act nuance)
+    is_rent_stabilized: Optional[bool] = None
     floor: Optional[int] = None
     walkup_or_elevator: str = "unknown"   # walkup / elevator / unknown
     laundry: str = "unknown"              # in_unit / in_building / none / unknown
     nearest_subway: str = ""
     subway_lines: str = ""                # comma-separated, e.g. "L, G"
-    security_deposit: float = 0.0
-    application_fee: float = 0.0
+    security_deposit: Optional[float] = None
+    application_fee: Optional[float] = None
     utilities_included: str = ""          # free text, e.g. "heat, hot water"
     lease_length_months: Optional[int] = 12
     source: str = "manual"

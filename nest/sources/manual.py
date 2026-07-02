@@ -5,7 +5,6 @@ from .base import (
     ATTRIBUTE_BOOL_FIELDS,
     ATTRIBUTE_NUM_FIELDS,
     ListingSource,
-    to_bool,
     to_float,
     to_int,
     to_tristate,
@@ -19,7 +18,9 @@ _TEXT_FIELDS = (
 )
 _FLOAT_FIELDS = ("bedrooms", "rent", "tenant_broker_fee", "security_deposit", "application_fee")
 _INT_FIELDS = ("sqft", "floor", "lease_length_months")
-_BOOL_FIELDS = ("is_no_fee", "tenant_hired_broker", "is_rent_stabilized")
+# Tri-state in the UI (unknown / yes / no) -> None / True / False, so a value the
+# user did not assert is stored as unknown rather than fabricated as False (I2).
+_TRISTATE_FIELDS = ("is_no_fee", "tenant_hired_broker", "is_rent_stabilized")
 
 
 class ManualEntrySource(ListingSource):
@@ -33,20 +34,18 @@ class ManualEntrySource(ListingSource):
             if raw.get(f) is not None:
                 fields[f] = str(raw[f]).strip()
         for f in _FLOAT_FIELDS:
-            if raw.get(f) is not None:
+            if raw.get(f) not in (None, ""):   # blank stays unknown (None), never fabricated 0
                 fields[f] = to_float(raw.get(f))
         for f in _INT_FIELDS:
             if raw.get(f) not in (None, ""):
                 fields[f] = to_int(raw.get(f))
-        for f in _BOOL_FIELDS:
-            fields[f] = to_bool(raw.get(f))
+        for f in _TRISTATE_FIELDS:
+            fields[f] = to_tristate(raw.get(f))
 
-        # is_no_fee and the fee amount should stay consistent.
-        if fields.get("is_no_fee"):
+        # If she confirmed there is no broker fee, the amount is $0. Otherwise leave
+        # the amount as entered (None = unknown) — never fabricate a $0 fee (I2).
+        if fields.get("is_no_fee") is True:
             fields["tenant_broker_fee"] = 0.0
-        elif raw.get("tenant_broker_fee") in (None, ""):
-            # Marked as fee'd but no amount given — leave the amount at 0 but keep the flag.
-            fields.setdefault("tenant_broker_fee", 0.0)
 
         # Soft attribute flags.
         attributes: dict = {}

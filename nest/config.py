@@ -26,3 +26,19 @@ STATIC_DIR = PACKAGE_DIR / "web" / "static"
 # Which scoring engine is active. Swapping this (or registering a new one) is the
 # main seam for future Open/Pick evolution of scoring strategies.
 DEFAULT_ENGINE = "weighted_rule_v0"
+
+
+# --- Local-only API keys for discovery providers (G2) ----------------------
+# I3 (privacy): a provider key lives ONLY on this machine and is never committed.
+# Lookup order: environment variable NEST_<NAME>, then the local settings table
+# (set via the app UI, stored in the gitignored SQLite DB). Absence simply means
+# that provider is switched off — discovery degrades gracefully, never crashes.
+def get_secret(name, settings=None):
+    env = os.environ.get("NEST_" + name.upper())
+    if env and env.strip():
+        return env.strip()
+    if settings:
+        value = settings.get("secret_" + name.lower())
+        if value and str(value).strip():
+            return str(value).strip()
+    return None

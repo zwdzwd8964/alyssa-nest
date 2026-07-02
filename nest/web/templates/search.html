@@ -1,0 +1,73 @@
+{% extends "base.html" %}
+{% block title %}Search{% endblock %}
+{% block content %}
+<section class="page-head">
+  <h1>Search for places</h1>
+  <p class="sub">Nest searches lawful sources for candidates, then you capture each one to confirm the
+    real fees and deposit. Only your search criteria leave this machine — never your preferences,
+    feedback, income, or notes.</p>
+</section>
+
+<section class="panel">
+  <form method="post" action="/search" class="search-form">
+    <div class="grid3">
+      <label>Min rent<input type="number" name="price_min" value="{{ criteria.get('price_min') if criteria.get('price_min') is not none else '' }}"></label>
+      <label>Max rent<input type="number" name="price_max" value="{{ criteria.get('price_max') if criteria.get('price_max') is not none else '' }}"></label>
+      <label>Neighborhood / area<input name="area" value="{{ criteria.get('area') or '' }}" placeholder="e.g. Astoria"></label>
+      <label>Min beds<input type="number" step="0.5" name="beds_min" value="{{ criteria.get('beds_min') if criteria.get('beds_min') is not none else '' }}"></label>
+      <label>Max beds<input type="number" step="0.5" name="beds_max" value="{{ criteria.get('beds_max') if criteria.get('beds_max') is not none else '' }}"></label>
+    </div>
+    <fieldset class="providers">
+      <legend>Sources to search</legend>
+      {% for p in providers %}
+      <label class="prov {{ 'off' if not p.available else '' }}">
+        <input type="checkbox" name="providers" value="{{ p.name }}" {{ 'checked' if p.available else 'disabled' }}>
+        {{ p.label }} <span class="tier tier-{{ p.cost_tier }}">{{ p.cost_tier.replace('_', ' ') }}</span>
+        {% if not p.saves_listings %}<em class="fine">— leads only, opens for capture</em>{% endif %}
+        {% if not p.available %}<em class="fine">— add its API key below to enable</em>{% endif %}
+      </label>
+      {% endfor %}
+    </fieldset>
+    <button class="btn" type="submit">Search these sources</button>
+    <p class="hint">Structured results are added to your list marked <strong>unverified</strong> until
+      you open &amp; capture them; the decisive fee/deposit fields stay blank, never guessed. Web leads
+      are shown as links to open and capture.</p>
+  </form>
+</section>
+
+{% if result %}
+<section class="panel result">
+  <h3>Search result</h3>
+  <p><strong>{{ result.added }}</strong> place(s) added to your list (unverified){% if result.skipped %},
+    {{ result.skipped }} you already had{% endif %}.
+    {% if result.added %}<a href="/">See them ranked →</a>{% endif %}</p>
+  {% for p in result.providers %}
+    {% if not p.available %}<p class="fine">· {{ p.name }}: skipped — no API key set.</p>{% endif %}
+  {% endfor %}
+  {% if result.leads %}
+  <h4>Leads to open &amp; capture ({{ result.leads|length }})</h4>
+  <ul class="leads">
+    {% for lead in result.leads %}
+    <li><a href="{{ lead.url }}" target="_blank" rel="noopener">{{ lead.title or lead.url }} ↗</a>
+      <span class="fine">— open it, then click your “🪺 Capture to Nest” bookmarklet to read the real details.</span></li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+</section>
+{% endif %}
+
+<section class="panel">
+  <h3>API keys <small>— stored locally on this machine, never committed or shared</small></h3>
+  <form method="post" action="/search/keys" class="keys-form">
+    <label>RentCast API key {% if settings.get('secret_rentcast_api_key') %}<span class="set">✓ set</span>{% endif %}
+      <input name="rentcast_api_key" type="password" autocomplete="off"
+             placeholder="{{ 'leave blank to keep current' if settings.get('secret_rentcast_api_key') else 'paste key — free tier, 50/mo' }}"></label>
+    <label>Brave Search API key {% if settings.get('secret_brave_api_key') %}<span class="set">✓ set</span>{% endif %}
+      <input name="brave_api_key" type="password" autocomplete="off"
+             placeholder="{{ 'leave blank to keep current' if settings.get('secret_brave_api_key') else 'paste key — ~$5/mo metered' }}"></label>
+    <button class="btn ghost" type="submit">Save keys locally</button>
+    <p class="hint">Prefer the shell? Set <code>NEST_RENTCAST_API_KEY</code> / <code>NEST_BRAVE_API_KEY</code>
+      instead — either way, keys live only here and are git-ignored.</p>
+  </form>
+</section>
+{% endblock %}

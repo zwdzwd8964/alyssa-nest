@@ -8,6 +8,7 @@ Every route is a thin adapter over ``repository`` / ``services`` / ``feedback``.
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
+from typing import Optional
 
 from fastapi import FastAPI, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
@@ -20,7 +21,7 @@ from ..feedback import apply_feedback
 from ..models import FEEDBACK_KINDS, PREFERENCE_TIERS, Listing
 from ..repository import Repository
 from ..seed import DEFAULT_SETTINGS, ensure_seeded, load_samples
-from ..sources import available_sources, get_source
+from ..sources import available_discovery_sources, available_sources, get_source
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -91,11 +92,29 @@ def _breakdown_by_tier(score) -> dict:
     return groups
 
 
+def _num(value):
+    try:
+        return float(value) if value not in (None, "") else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _provider_view(settings: dict) -> list:
+    return [{
+        "name": p.name, "label": p.label, "cost_tier": p.cost_tier,
+        "requires_key": p.requires_key, "available": p.available(settings),
+        "saves_listings": getattr(p, "saves_listings", True),
+    } for p in available_discovery_sources()]
+
+
 # ---------------------------------------------------------------------------
 # Ranked listings (home)
 # ---------------------------------------------------------------------------
 @app.get("/", response_class=HTMLResponse)
-def home(request: Request, status: str = "shortlist"):
+def home(request: Request, status: str = "shortlist",
+         price_min: Optional[float] = None, price_max: Optional[float] = None,
+         beds_min: Optional[float] = None, beds_max: Optional[float] = None,
+         area: str = ""):
     r = repo()
     if status == "all":
         statuses = None
@@ -103,10 +122,23 @@ def home(request: Request, status: str = "shortlist"):
         statuses = ["rejected"]
     else:  # "shortlist" — everything still in play
         statuses = ["active", "liked", "saved", "undecided"]
-    pairs = services.ranked(r, statuses=statuses)
+    filters = {}
+    if price_min is not None:
+        filters["price_min"] = price_min
+    if price_max is not None:
+        filters["price_max"] = price_max
+    if beds_min is not None:
+        filters["beds_min"] = beds_min
+    if beds_max is not None:
+        filters["beds_max"] = beds_max
+    if area and area.strip():
+        filters["area"] = area.strip()
+    pairs = services.ranked(r, statuses=statuses, filters=filters or None)
     rows = [{"listing": l, "score": s} for l, s in pairs]
     return templates.TemplateResponse(request, "listings.html", _ctx(
         request, rows=rows, status=status,
+        filters={"price_min": price_min, "price_max": price_max,
+                 "beds_min": beds_min, "beds_max": beds_max, "area": area},
         settings=r.get_settings(), have_any=r.count_listings() > 0,
     ))
 
@@ -218,6 +250,51 @@ async def capture(request: Request):
         laundry_options=LAUNDRY_OPTIONS, walkup_options=WALKUP_OPTIONS,
         tristate_options=TRISTATE_OPTIONS, parsed=True,
     ))
+
+
+# ---------------------------------------------------------------------------
+# Search / discovery (lawful sources, explicit per-use consent — I3)
+# ---------------------------------------------------------------------------
+@app.get("/search", response_class=HTMLResponse)
+def search(request: Request):
+    r = repo()
+    settings = r.get_settings()
+    return templates.TemplateResponse(request, "search.html", _ctx(
+        request, providers=_provider_view(settings), settings=settings, criteria={}, result=None,
+    ))
+
+
+@app.post("/search", response_class=HTMLResponse)
+async def run_search(request: Request):
+    form = await request.form()
+    provider_names = form.getlist("providers")
+    criteria = {
+        "price_min": _num(form.get("price_min")),
+        "price_max": _num(form.get("price_max")),
+        "beds_min": _num(form.get("beds_min")),
+        "beds_max": _num(form.get("beds_max")),
+        "area": (form.get("area") or "").strip(),
+    }
+    r = repo()
+    active = {k: v for k, v in criteria.items() if v not in (None, "")}
+    result = services.discover_and_stage(r, provider_names, active)
+    settings = r.get_settings()
+    return templates.TemplateResponse(request, "search.html", _ctx(
+        request, providers=_provider_view(settings), settings=settings,
+        criteria=criteria, result=result,
+    ))
+
+
+@app.post("/search/keys")
+async def search_keys(request: Request):
+    form = await request.form()
+    r = repo()
+    for field, secret in (("rentcast_api_key", "secret_rentcast_api_key"),
+                          ("brave_api_key", "secret_brave_api_key")):
+        val = (form.get(field) or "").strip()
+        if val:
+            r.set_setting(secret, val)
+    return RedirectResponse("/search", status_code=303)
 
 
 # ---------------------------------------------------------------------------

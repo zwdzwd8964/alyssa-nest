@@ -74,3 +74,39 @@ class ListingSource(ABC):
     def build(self, raw: dict) -> dict:
         """Return a dict of ``Listing`` field values from raw input."""
         raise NotImplementedError
+
+
+class DiscoverySource(ABC):
+    """A search/discovery adapter (G2): turn generic criteria (price / area / beds)
+    into a list of candidate listing STUBS — each a partial ``Listing``-field dict.
+
+    A stub carries ONLY what the source can honestly supply (rent / beds / address /
+    a URL). The decisive NYC fields — broker-fee / no-fee / deposit / rent-stabilized —
+    are LEFT UNSET (None = unknown); the bookmarklet capture fills them from the page
+    the user actually opens. A discovery source must NEVER fabricate them (I2).
+
+    Discovery runs only on an explicit, user-initiated search (per-use consent, I3);
+    the query carries generic criteria only — never Alyssa's private model or notes.
+    """
+
+    name: str = "base_discovery"
+    label: str = "Base discovery"
+    cost_tier: str = "free"        # free | free_tier | paid
+    requires_key: bool = False
+    key_name: str = ""             # secret name, e.g. "brave_api_key" (see config.get_secret)
+    # True: stubs carry enough (rent/beds/address) to save + score as unverified
+    # listings. False: a lead-only source (URLs) — shown for the user to open and
+    # capture, never saved as a scored listing (so a rent-less lead is never $0/mo).
+    saves_listings: bool = True
+
+    def available(self, settings: dict) -> bool:
+        """True when this provider can run (no key needed, or a key is present)."""
+        if not self.requires_key:
+            return True
+        from ..config import get_secret
+        return get_secret(self.key_name, settings) is not None
+
+    @abstractmethod
+    def discover(self, criteria: dict, settings: dict) -> list:
+        """Return a list of stub dicts. Never raise on a provider error — return []."""
+        raise NotImplementedError

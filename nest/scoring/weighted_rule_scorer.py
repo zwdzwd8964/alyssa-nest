@@ -100,6 +100,7 @@ class WeightedRuleScorer(ScoringEngine):
             "earned": round(earned, 2),
             "possible": round(possible, 2),
             "upfront_cost": nyc["upfront_cost"]["total"],
+            "upfront_complete": nyc["upfront_cost"]["complete"],
             "upfront_breakdown": nyc["upfront_cost"],
             "lease_cost": nyc["lease_cost"],
             "income": nyc["income"],

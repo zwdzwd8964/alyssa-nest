@@ -20,17 +20,17 @@ CREATE TABLE IF NOT EXISTS listings (
     bedrooms             REAL    NOT NULL DEFAULT 0,
     sqft                 INTEGER,
     rent                 REAL    NOT NULL DEFAULT 0,
-    is_no_fee            INTEGER NOT NULL DEFAULT 1,
-    tenant_broker_fee    REAL    NOT NULL DEFAULT 0,
-    tenant_hired_broker  INTEGER NOT NULL DEFAULT 0,
-    is_rent_stabilized   INTEGER NOT NULL DEFAULT 0,
+    is_no_fee            INTEGER,            -- tri-state: NULL = unknown (unverified)
+    tenant_broker_fee    REAL,               -- NULL = unknown
+    tenant_hired_broker  INTEGER,            -- tri-state: NULL = unknown
+    is_rent_stabilized   INTEGER,            -- tri-state: NULL = unknown
     floor                INTEGER,
     walkup_or_elevator   TEXT    NOT NULL DEFAULT 'unknown',
     laundry              TEXT    NOT NULL DEFAULT 'unknown',
     nearest_subway       TEXT    NOT NULL DEFAULT '',
     subway_lines         TEXT    NOT NULL DEFAULT '',
-    security_deposit     REAL    NOT NULL DEFAULT 0,
-    application_fee      REAL    NOT NULL DEFAULT 0,
+    security_deposit     REAL,               -- NULL = unknown
+    application_fee      REAL,               -- NULL = unknown
     utilities_included   TEXT    NOT NULL DEFAULT '',
     lease_length_months  INTEGER,
     source               TEXT    NOT NULL DEFAULT 'manual',
@@ -105,11 +105,65 @@ def connect() -> sqlite3.Connection:
     return conn
 
 
+def _migrate_fee_columns_nullable(conn) -> None:
+    """G2 migration: the fee / deposit / stabilization columns became TRI-STATE
+    (NULL = unknown). A database created before G2 has them ``NOT NULL``, which
+    would reject an unverified discovery stub. Rebuild ``listings`` nullable,
+    preserving every existing row and id. Idempotent — a no-op once nullable."""
+    info = {row["name"]: row for row in conn.execute("PRAGMA table_info(listings)")}
+    col = info.get("is_no_fee")
+    if not col or col["notnull"] == 0:
+        return  # fresh DB (new schema) or already migrated — nothing to do
+    conn.execute("PRAGMA foreign_keys = OFF")
+    conn.executescript(
+        """
+        BEGIN;
+        CREATE TABLE listings_g2 (
+            id                   INTEGER PRIMARY KEY AUTOINCREMENT,
+            title                TEXT    NOT NULL DEFAULT '',
+            address              TEXT    NOT NULL DEFAULT '',
+            neighborhood         TEXT    NOT NULL DEFAULT '',
+            unit_type            TEXT    NOT NULL DEFAULT '',
+            bedrooms             REAL    NOT NULL DEFAULT 0,
+            sqft                 INTEGER,
+            rent                 REAL    NOT NULL DEFAULT 0,
+            is_no_fee            INTEGER,
+            tenant_broker_fee    REAL,
+            tenant_hired_broker  INTEGER,
+            is_rent_stabilized   INTEGER,
+            floor                INTEGER,
+            walkup_or_elevator   TEXT    NOT NULL DEFAULT 'unknown',
+            laundry              TEXT    NOT NULL DEFAULT 'unknown',
+            nearest_subway       TEXT    NOT NULL DEFAULT '',
+            subway_lines         TEXT    NOT NULL DEFAULT '',
+            security_deposit     REAL,
+            application_fee      REAL,
+            utilities_included   TEXT    NOT NULL DEFAULT '',
+            lease_length_months  INTEGER,
+            source               TEXT    NOT NULL DEFAULT 'manual',
+            url                  TEXT    NOT NULL DEFAULT '',
+            notes                TEXT    NOT NULL DEFAULT '',
+            attributes           TEXT    NOT NULL DEFAULT '{}',
+            status               TEXT    NOT NULL DEFAULT 'active',
+            created_at           TEXT    NOT NULL
+        );
+        INSERT INTO listings_g2 SELECT * FROM listings;
+        DROP TABLE listings;
+        ALTER TABLE listings_g2 RENAME TO listings;
+        CREATE INDEX IF NOT EXISTS idx_listings_status ON listings(status);
+        COMMIT;
+        """
+    )
+    conn.execute("PRAGMA foreign_keys = ON")
+
+
 def init_db() -> None:
-    """Create all tables if they do not already exist."""
+    """Create all tables if they do not already exist, then run lightweight,
+    idempotent migrations (kept here so evolution rarely needs manual DB work)."""
     conn = connect()
     try:
         conn.executescript(SCHEMA)
+        _migrate_fee_columns_nullable(conn)
         conn.commit()
     finally:
         conn.close()

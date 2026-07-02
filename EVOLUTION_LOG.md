@@ -93,3 +93,64 @@ Conventions:
   (§3, §5 palette), score each under §4 with an adversarial self-review, present them with a
   recommendation, and let the human pick the survivor; graft the best of the runners-up and fossilize
   the rest.
+
+### G2 — SEARCH / data-source capability (Pick mode)
+
+- **Generation ID:** G2
+- **Parent version(s):** G1
+- **Child variants:** six research-backed architectures — api-first (RentCast spine), aggregator
+  (SearchProvider mesh), **hybrid-capture (discover-then-verify)**, public-first (free public-data
+  enrichment), search-first (Brave funnel), minimal (single RentCast). Full dossier (all designs,
+  scores, and adversarial findings) in `evolution/G2-search-data-source-tournament.md`.
+- **Mutation description:** §5 *New-source / intake-first* (+ UX, domain-intelligence, risk-control).
+  Introduce a first-class discovery/search capability answering "where do listings come from?", plus
+  shared price/area/beds filters. All six converged on the honest ceiling the verified research forced:
+  a lawful, evasion-free (thin) discovery layer yielding blank-but-tagged stubs, the EXISTING
+  bookmarklet capture as the sanctioned source of the decisive NYC fee/deposit fields, and free offline
+  enrichment. StreetEasy-scraper resellers and SERP resellers were rejected as non-abusive-floor breaches.
+- **Mode:** Pick — six designs scored (self-score + independent refuter + head-judge synthesis, a
+  31-agent tournament); the human selected the winner; the winner was then implemented (no runnable
+  prototypes this round).
+- **Scores (self → refuter → head-judge total):** hybrid-capture 8.06 → downgrade → **7.3 (rank 1)**;
+  search-first 7.29 → 6.9 (2); public-first 7.65 → 6.8 (3); aggregator 7.10 → 6.7 (4); api-first
+  7.18 → 6.4 (5); minimal 7.24 → 6.2 (6). All six PASS every hard gate (I2 honesty, I3 privacy,
+  non-abusive floor, I5 explainability, I8 English).
+- **Selection result (human, final): SURVIVED — hybrid-capture implemented** with its three required
+  honesty fixes, plus the **public-first enrichment registry grafted**. Discovery layer = **Brave**
+  (paid, ~$5/mo) + **RentCast** (free tier). Unverified stubs are shown **in-rank with a persistent
+  "unverified — capture to confirm" badge** (the director's honesty-policy choice, which made the
+  tri-state honesty foundation mandatory and airtight).
+- **Fossil status:** living = hybrid-capture (mainline) + public-first (enrichment harvested). Fossils
+  (recorded, never deleted — §6): **minimal, api-first, aggregator**; **search-first** retained as the
+  documented lean fallback (Brave-only spine). Rationale + refuter findings preserved in the dossier.
+- **What shipped:**
+  - *Honesty foundation (the #1 required fix):* fee / deposit / no-fee / rent-stabilized are now
+    TRI-STATE (None = unknown). `nyc_rules` is unknown-aware (partial move-in cost with
+    `complete`/`unknown_components`; new `fees_unverified` flag; None-safe comparisons); the scorer
+    already treated None as "unknown", so a stub's blank fee can never earn a fabricated "no-fee"
+    credit. DB columns made nullable via an idempotent G2 migration for pre-G2 databases.
+  - *Discovery seam (M3):* `DiscoverySource` ABC + `RentCastDiscoverySource` (structured stubs,
+    neighborhood→zip, local price filter, address-based find-&-capture link, fee fields left unset) +
+    `BraveDiscoverySource` (lead-only URLs, no snippet-fee parsing). Local gitignored API-key handling
+    (env var or in-app), graceful degrade with no key.
+  - *Filters (M5/M7):* `repository.query_listings` + a `/` filter form (price/area/beds over local
+    listings); the same criteria parameterize discovery.
+  - *Enrichment scaffold (M4, graft):* `nest/enrichment/` pipeline + a caveated building-level
+    rent-stabilization signal (into `attributes`, never flips the unit boolean); a clean no-op until
+    its dataset is downloaded — depth deferred to G3.
+  - *UX (M5):* `/search` page (filters + provider selection with cost tiers + per-use-consent copy +
+    local key entry), "unverified" card badge, "+?" partial-move-in marker, leads shown as
+    open-&-capture links (nothing auto-saved silently).
+  - *Privacy (I3):* discovery fires only on an explicit user search, carries only generic criteria,
+    and never sends Alyssa's preference model / feedback / income; the non-abusive floor holds.
+  - *Tests:* 48 pass (honesty guards, the G2 migration, discovery-stub honesty, search/filter web
+    routes). End-to-end smoke verified.
+- **Human notes:** Director ran this as a Pick round with a human-specified need; chose the in-rank
+  "unverified" badge over holding stubs out of ranking, accepting the manual capture step as the honest
+  ceiling. Live discovery awaits the director's Brave + RentCast API keys (code degrades gracefully
+  until then).
+- **Next-generation (G3) recommendation:** deepen the ENRICHMENT differentiator (real per-BBL DHCR
+  join, HPD violations/complaints "show-the-bad", PLUTO pre-1974/6-unit prior, dataset refresh); harden
+  capture against post-FARE StreetEasy lazy-loaded cost panels (JSON-LD lacks the fee fields; text
+  heuristics need updating); consider a preference-learning generation that learns from search / save /
+  feedback behavior. Pick mode remains reserved for the scoring-strategy (M1) head-to-head.

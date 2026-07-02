@@ -40,10 +40,10 @@
       <label>Cat-friendly? {{ m.tristate_select('cat_friendly', listing.attributes.get('cat_friendly')) }}</label>
     </div>
 
-    <div class="checks">
-      <label class="check"><input type="checkbox" name="is_no_fee" {{ 'checked' if listing.is_no_fee else '' }}> No broker fee to tenant</label>
-      <label class="check"><input type="checkbox" name="tenant_hired_broker" {{ 'checked' if listing.tenant_hired_broker else '' }}> I hired this broker myself</label>
-      <label class="check"><input type="checkbox" name="is_rent_stabilized" {{ 'checked' if listing.is_rent_stabilized else '' }}> Rent-stabilized</label>
+    <div class="grid3 selects">
+      <label>No broker fee to tenant? {{ m.tristate_select('is_no_fee', listing.is_no_fee) }}</label>
+      <label>I hired this broker myself? {{ m.tristate_select('tenant_hired_broker', listing.tenant_hired_broker) }}</label>
+      <label>Rent-stabilized? {{ m.tristate_select('is_rent_stabilized', listing.is_rent_stabilized) }}</label>
     </div>
 
     <label class="wide">Notes<textarea name="notes" rows="3">{{ listing.notes }}</textarea></label>

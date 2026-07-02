@@ -27,6 +27,17 @@ def _b(value) -> bool:
     return bool(value)
 
 
+def _ob(value):
+    """Optional bool: SQL NULL -> None (unknown), otherwise a real bool. Used for the
+    tri-state fee / stabilization columns so 'unknown' never collapses to False."""
+    return None if value is None else bool(value)
+
+
+def _ib(value):
+    """Optional bool/int -> value for storage; None stays NULL (unknown)."""
+    return None if value is None else int(value)
+
+
 def _listing_from_row(r: sqlite3.Row) -> Listing:
     return Listing(
         id=r["id"],
@@ -37,10 +48,10 @@ def _listing_from_row(r: sqlite3.Row) -> Listing:
         bedrooms=r["bedrooms"],
         sqft=r["sqft"],
         rent=r["rent"],
-        is_no_fee=_b(r["is_no_fee"]),
+        is_no_fee=_ob(r["is_no_fee"]),
         tenant_broker_fee=r["tenant_broker_fee"],
-        tenant_hired_broker=_b(r["tenant_hired_broker"]),
-        is_rent_stabilized=_b(r["is_rent_stabilized"]),
+        tenant_hired_broker=_ob(r["tenant_hired_broker"]),
+        is_rent_stabilized=_ob(r["is_rent_stabilized"]),
         floor=r["floor"],
         walkup_or_elevator=r["walkup_or_elevator"],
         laundry=r["laundry"],
@@ -125,8 +136,8 @@ class Repository:
                 (
                     listing.title, listing.address, listing.neighborhood, listing.unit_type,
                     listing.bedrooms, listing.sqft, listing.rent,
-                    int(listing.is_no_fee), listing.tenant_broker_fee,
-                    int(listing.tenant_hired_broker), int(listing.is_rent_stabilized),
+                    _ib(listing.is_no_fee), listing.tenant_broker_fee,
+                    _ib(listing.tenant_hired_broker), _ib(listing.is_rent_stabilized),
                     listing.floor, listing.walkup_or_elevator, listing.laundry,
                     listing.nearest_subway, listing.subway_lines, listing.security_deposit,
                     listing.application_fee, listing.utilities_included, listing.lease_length_months,
@@ -158,6 +169,35 @@ class Repository:
                 ).fetchall()
             else:
                 rows = conn.execute("SELECT * FROM listings ORDER BY created_at DESC").fetchall()
+            return [_listing_from_row(r) for r in rows]
+        finally:
+            conn.close()
+
+    def query_listings(self, statuses=None, price_min=None, price_max=None,
+                       beds_min=None, beds_max=None, area=None) -> list:
+        """List listings with optional price / bedroom / area (neighborhood) filters.
+        Pure SQL over stored listings — never touches the network."""
+        clauses, args = [], []
+        if statuses:
+            clauses.append("status IN (%s)" % ",".join("?" for _ in statuses))
+            args += list(statuses)
+        if price_min is not None:
+            clauses.append("rent >= ?"); args.append(float(price_min))
+        if price_max is not None:
+            clauses.append("rent <= ?"); args.append(float(price_max))
+        if beds_min is not None:
+            clauses.append("bedrooms >= ?"); args.append(float(beds_min))
+        if beds_max is not None:
+            clauses.append("bedrooms <= ?"); args.append(float(beds_max))
+        if area:
+            clauses.append("LOWER(neighborhood) LIKE ?")
+            args.append("%" + str(area).strip().lower() + "%")
+        where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
+        conn = self._conn()
+        try:
+            rows = conn.execute(
+                f"SELECT * FROM listings{where} ORDER BY created_at DESC", tuple(args)
+            ).fetchall()
             return [_listing_from_row(r) for r in rows]
         finally:
             conn.close()
