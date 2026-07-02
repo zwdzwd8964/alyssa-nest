@@ -219,9 +219,15 @@ class Repository:
             conn.close()
 
     def query_listings(self, statuses=None, price_min=None, price_max=None,
-                       beds_min=None, beds_max=None, area=None) -> list:
-        """List listings with optional price / bedroom / area (neighborhood) filters.
-        Pure SQL over stored listings — never touches the network."""
+                       beds_min=None, beds_max=None, area=None,
+                       q=None, no_fee=None, neighborhoods=None) -> list:
+        """List listings with optional price / bedroom / neighborhood / text filters.
+        Pure SQL over stored listings — never touches the network.
+
+        ``q`` is a free-text substring matched over address + neighborhood + notes +
+        the attributes bag (so a broker or property-type in ``attributes`` is
+        searchable). ``neighborhoods`` is an exact-match set (from the facet
+        checkboxes); ``area`` remains a free-text neighborhood LIKE for older links."""
         clauses, args = [], []
         if statuses:
             clauses.append("status IN (%s)" % ",".join("?" for _ in statuses))
@@ -237,6 +243,21 @@ class Repository:
         if area:
             clauses.append("LOWER(neighborhood) LIKE ?")
             args.append("%" + str(area).strip().lower() + "%")
+        hoods = [h for h in (neighborhoods or []) if h]
+        if hoods:
+            clauses.append("neighborhood IN (%s)" % ",".join("?" for _ in hoods))
+            args += hoods
+        if no_fee is True:
+            clauses.append("is_no_fee = 1")
+        if q and str(q).strip():
+            # Escape LIKE metacharacters so a literal % / _ in the box is not a wildcard.
+            s = str(q).strip().lower().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+            like = f"%{s}%"
+            clauses.append(
+                "(LOWER(address) LIKE ? ESCAPE '\\' OR LOWER(neighborhood) LIKE ? ESCAPE '\\' "
+                "OR LOWER(notes) LIKE ? ESCAPE '\\' OR LOWER(attributes) LIKE ? ESCAPE '\\')"
+            )
+            args += [like, like, like, like]
         where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
         conn = self._conn()
         try:
@@ -244,6 +265,41 @@ class Repository:
                 f"SELECT * FROM listings{where} ORDER BY created_at DESC", tuple(args)
             ).fetchall()
             return [_listing_from_row(r) for r in rows]
+        finally:
+            conn.close()
+
+    def facets(self, statuses: Optional[list] = None) -> dict:
+        """Aggregate counts for the sidebar filter bar, scoped to ``statuses``.
+
+        Returns neighborhoods [{name, count}] (desc by count), the price range
+        {min, max}, and bedroom buckets [{n, count}]. Pure SQL, active-scope aware."""
+        where, args = "", []
+        if statuses:
+            where = " WHERE status IN (%s)" % ",".join("?" for _ in statuses)
+            args = list(statuses)
+        conn = self._conn()
+        try:
+            hoods = conn.execute(
+                f"SELECT neighborhood AS name, COUNT(*) AS c FROM listings{where}"
+                f"{' AND' if where else ' WHERE'} neighborhood <> '' "
+                "GROUP BY neighborhood ORDER BY c DESC, name ASC",
+                tuple(args),
+            ).fetchall()
+            pr = conn.execute(
+                f"SELECT MIN(rent) AS mn, MAX(rent) AS mx FROM listings{where}"
+                f"{' AND' if where else ' WHERE'} rent > 0",
+                tuple(args),
+            ).fetchone()
+            beds = conn.execute(
+                f"SELECT CAST(bedrooms AS INT) AS n, COUNT(*) AS c FROM listings{where} "
+                "GROUP BY CAST(bedrooms AS INT) ORDER BY n ASC",
+                tuple(args),
+            ).fetchall()
+            return {
+                "neighborhoods": [{"name": r["name"], "count": r["c"]} for r in hoods],
+                "price": {"min": pr["mn"], "max": pr["mx"]},
+                "beds": [{"n": r["n"], "count": r["c"]} for r in beds],
+            }
         finally:
             conn.close()
 

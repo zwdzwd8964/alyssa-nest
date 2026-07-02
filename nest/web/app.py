@@ -131,11 +131,25 @@ def _provider_view(settings: dict) -> list:
 # ---------------------------------------------------------------------------
 # Ranked listings (home)
 # ---------------------------------------------------------------------------
+# Sidebar sort options: label + a sort key over (listing, score) pairs. "fit" is
+# the ranked default (services.ranked already orders blocked-last, fit-desc).
+_SORT_LABELS = [("fit", "Best fit"), ("price_asc", "Price ↑"),
+                ("price_desc", "Price ↓"), ("beds_desc", "Most beds"),
+                ("recent", "Most recent")]
+_SORT_KEYS = {
+    # unknown/0 rent always sinks last, then order by the real rent.
+    "price_asc": lambda p: ((p[0].rent or 0) == 0, p[0].rent or 0),
+    "price_desc": lambda p: ((p[0].rent or 0) == 0, -(p[0].rent or 0)),
+    "beds_desc": lambda p: (-(p[0].bedrooms or 0), -(p[0].rent or 0)),
+}
+
+
 @app.get("/", response_class=HTMLResponse)
 def home(request: Request, status: str = "shortlist",
          price_min: Optional[float] = None, price_max: Optional[float] = None,
          beds_min: Optional[float] = None, beds_max: Optional[float] = None,
-         area: str = ""):
+         area: str = "", q: str = "", no_fee: bool = False, sort: str = "fit",
+         hood: list[str] = Query(default=[])):
     r = repo()
     if status == "all":
         statuses = None
@@ -154,12 +168,28 @@ def home(request: Request, status: str = "shortlist",
         filters["beds_max"] = beds_max
     if area and area.strip():
         filters["area"] = area.strip()
+    if q and q.strip():
+        filters["q"] = q.strip()
+    if no_fee:
+        filters["no_fee"] = True
+    hoods = [h for h in hood if h and h.strip()]
+    if hoods:
+        filters["neighborhoods"] = hoods
+
     pairs = services.ranked(r, statuses=statuses, filters=filters or None)
+    # services.ranked sorts by fit; re-order for the other sidebar sort choices.
+    if sort == "recent":
+        pairs = sorted(pairs, key=lambda p: p[0].created_at or "", reverse=True)
+    elif sort in _SORT_KEYS:
+        pairs = sorted(pairs, key=_SORT_KEYS[sort])
     rows = [{"listing": l, "score": s} for l, s in pairs]
+
     return templates.TemplateResponse(request, "listings.html", _ctx(
         request, rows=rows, status=status,
         filters={"price_min": price_min, "price_max": price_max,
-                 "beds_min": beds_min, "beds_max": beds_max, "area": area},
+                 "beds_min": beds_min, "beds_max": beds_max, "area": area,
+                 "q": q, "no_fee": no_fee, "hoods": hoods, "sort": sort},
+        facets=r.facets(statuses), sort_labels=_SORT_LABELS,
         settings=r.get_settings(), have_any=r.count_listings() > 0,
     ))
 

@@ -11,59 +11,148 @@
     <a class="chip {{ 'on' if status == 'all' else '' }}" href="/?status=all">All</a>
     <a class="chip {{ 'on' if status == 'rejected' else '' }}" href="/?status=rejected">Fossils</a>
   </div>
-  <form class="listing-filters" method="get" action="/">
-    <input type="hidden" name="status" value="{{ status }}">
-    <input type="number" name="price_min" placeholder="min $" value="{{ filters.price_min if filters.price_min is not none else '' }}">
-    <input type="number" name="price_max" placeholder="max $" value="{{ filters.price_max if filters.price_max is not none else '' }}">
-    <input type="number" step="0.5" name="beds_min" placeholder="min beds" value="{{ filters.beds_min if filters.beds_min is not none else '' }}">
-    <input name="area" placeholder="neighborhood" value="{{ filters.area or '' }}">
-    <button class="btn ghost" type="submit">Filter</button>
-    {% if filters.price_min is not none or filters.price_max is not none or filters.beds_min is not none or filters.area %}<a class="clear" href="/?status={{ status }}">clear</a>{% endif %}
-  </form>
 </section>
 
-{% if not rows %}
+{% if not have_any %}
   <div class="empty">
     <p>No places here yet.</p>
     <p>
       <a class="btn" href="/intake">Add the first place</a>
-      {% if not have_any %}
       <form method="post" action="/dev/load-samples" style="display:inline">
         <button class="btn ghost" type="submit">Load 3 sample listings</button>
       </form>
-      {% endif %}
     </p>
   </div>
 {% else %}
-<form action="/compare" method="get" id="cmp">
-  <div class="cards">
-  {% for row in rows %}
-    {% set l = row.listing %}{% set s = row.score %}
-    <article class="card {{ 'blocked' if s and s.blocked else '' }}">
-      <div class="card-top">
-        {{ m.fit_pill(s) }}
-        <label class="cmp"><input type="checkbox" name="ids" value="{{ l.id }}"> compare</label>
+{% set active = filters.q or filters.hoods or filters.no_fee or filters.price_min is not none
+                or filters.price_max is not none or filters.beds_min is not none or filters.area %}
+<div class="browse">
+  <aside class="sidebar">
+    <form class="filterform" method="get" action="/">
+      <input type="hidden" name="status" value="{{ status }}">
+
+      <div class="fgroup">
+        <h3>Search</h3>
+        <input type="text" name="q" placeholder="address / neighborhood / broker"
+               value="{{ filters.q or '' }}">
       </div>
-      <h2><a href="/listings/{{ l.id }}">{{ l.title or l.address or 'Untitled place' }}</a></h2>
-      <p class="meta">{{ l.neighborhood }} · {{ l.unit_type }} · {{ l.rent|money }}/mo
-        · <span class="status s-{{ l.status }}">{{ l.status }}</span></p>
-      {% if s and s.flags and (s.flags|selectattr('code', 'equalto', 'fees_unverified')|list) %}
-        <p class="badge unverified" title="Fees / deposit not confirmed — open the listing and capture it">unverified · capture to confirm</p>
+
+      {% if facets.neighborhoods %}
+      <div class="fgroup">
+        <h3>Neighborhood</h3>
+        <div class="hoodlist">
+          {% for h in facets.neighborhoods %}
+            <label class="hoodrow">
+              <input type="checkbox" name="hood" value="{{ h.name }}"
+                     {{ 'checked' if h.name in filters.hoods else '' }}>
+              <span>{{ h.name }}</span><b>{{ h.count }}</b>
+            </label>
+          {% endfor %}
+        </div>
+      </div>
       {% endif %}
-      <ul class="quickfacts">
-        <li>{% if l.is_no_fee is true %}No fee{% elif l.is_no_fee is false or (l.tenant_broker_fee and l.tenant_broker_fee > 0) %}Has fee{% else %}Fee — unverified{% endif %}</li>
-        <li>Laundry: {{ l.laundry.replace('_', ' ') }}</li>
-        <li>{{ l.walkup_or_elevator }}</li>
-        {% if s %}<li>Move-in ≈ {{ s.metrics.get('upfront_cost')|money }}</li>{% endif %}
-      </ul>
-      {% if s and s.flags %}
-        {% set reds = s.flags|selectattr('level', 'equalto', 'red')|list %}
-        {% if reds %}<p class="redflag">⚠ {{ reds[0].message }}</p>{% endif %}
-      {% endif %}
-    </article>
-  {% endfor %}
-  </div>
-  <div class="cmp-bar"><button class="btn" type="submit">Compare selected</button></div>
-</form>
+
+      <div class="fgroup">
+        <h3>Price{% if facets.price.min is not none %}
+          <small>{{ facets.price.min|money }}–{{ facets.price.max|money }}</small>{% endif %}</h3>
+        <div class="prange">
+          <input type="number" name="price_min" placeholder="min"
+                 value="{{ filters.price_min if filters.price_min is not none else '' }}">
+          <input type="number" name="price_max" placeholder="max"
+                 value="{{ filters.price_max if filters.price_max is not none else '' }}">
+        </div>
+      </div>
+
+      <div class="fgroup">
+        <h3>Beds (min)</h3>
+        <select name="beds_min">
+          <option value="">Any</option>
+          {% for b in facets.beds %}
+            {% set sel = filters.beds_min is not none and (filters.beds_min|int) == b.n %}
+            <option value="{{ b.n }}" {{ 'selected' if sel else '' }}>
+              {{ 'Studio+' if b.n == 0 else (b.n ~ '+ bd') }}</option>
+          {% endfor %}
+        </select>
+      </div>
+
+      <div class="fgroup">
+        <label class="chk"><input type="checkbox" name="no_fee" value="1"
+               {{ 'checked' if filters.no_fee else '' }}> No-fee only</label>
+      </div>
+
+      <div class="fgroup">
+        <h3>Sort</h3>
+        <select name="sort">
+          {% for val, label in sort_labels %}
+            <option value="{{ val }}" {{ 'selected' if filters.sort == val else '' }}>{{ label }}</option>
+          {% endfor %}
+        </select>
+      </div>
+
+      <div class="fbtns">
+        <button class="btn" type="submit">Apply</button>
+        <a class="btn ghost" href="/?status={{ status }}">Clear</a>
+      </div>
+    </form>
+  </aside>
+
+  <form class="results" action="/compare" method="get" id="cmp">
+    <div class="resultbar">
+      <span class="count"><b>{{ rows|length }}</b> place{{ '' if rows|length == 1 else 's' }}</span>
+      {% if active %}<a class="clear" href="/?status={{ status }}">clear filters</a>{% endif %}
+    </div>
+
+    {% if not rows %}
+      <div class="empty">No places match these filters.</div>
+    {% else %}
+    <div class="lgrid">
+    {% for row in rows %}
+      {% set l = row.listing %}{% set s = row.score %}
+      {% set img = l.attributes.get('image') %}
+      {% set ba = l.attributes.get('baths') %}
+      {% set ptype = l.attributes.get('property_type') %}
+      <article class="lcard {{ 'blocked' if s and s.blocked else '' }} {{ 'fossil' if l.status == 'rejected' else '' }}">
+        <a class="lmedia" href="/listings/{{ l.id }}">
+          {% if img %}<img src="{{ img }}" loading="lazy" alt="listing photo">
+          {% else %}<div class="noimg">&#127961;</div>{% endif %}
+          {% if l.attributes.get('featured') %}<span class="lbadge feat">Featured</span>{% endif %}
+          {% if l.is_no_fee is true %}<span class="lbadge nofee">No&nbsp;fee</span>{% endif %}
+          <span class="lfit">{{ m.fit_pill(s) }}</span>
+        </a>
+        <div class="lbody">
+          <div class="lprice">
+            {% if l.rent and l.rent > 0 %}{{ l.rent|money }}{% else %}&mdash;{% endif %}
+            <span class="mo">/mo</span>
+            {% if s and s.flags and (s.flags|selectattr('code', 'equalto', 'fees_unverified')|list) %}
+              <sup class="unverified" title="Fees / deposit not confirmed — open the listing and capture it">unverified</sup>
+            {% endif %}
+          </div>
+          <div class="lspecs">
+            {% if l.attributes.get('beds_unknown') %}&mdash; bd
+            {% elif l.bedrooms == 0 %}Studio
+            {% else %}{{ l.bedrooms|int }} bd{% endif %}
+            &middot; {% if ba %}{{ ba }} ba{% else %}&mdash; ba{% endif %}
+            {% if l.sqft %}&middot; {{ l.sqft }} ft&sup2;{% endif %}
+          </div>
+          <a class="laddr" href="/listings/{{ l.id }}">{{ l.address or l.title or 'Untitled place' }}</a>
+          <div class="lhood">{{ ptype or '' }}{% if ptype and l.neighborhood %} &middot; {% endif %}{{ l.neighborhood }}</div>
+          {% if s and s.metrics.get('upfront_cost') %}
+            <div class="lupfront">Move-in &asymp; {{ s.metrics.get('upfront_cost')|money }}</div>{% endif %}
+          {% if s and s.flags %}
+            {% set reds = s.flags|selectattr('level', 'equalto', 'red')|list %}
+            {% if reds %}<div class="lredflag">&#9888; {{ reds[0].message }}</div>{% endif %}
+          {% endif %}
+          <div class="lfoot">
+            <span class="lbroker">{{ l.attributes.get('listed_by') or '' }}</span>
+            <label class="cmp"><input type="checkbox" name="ids" value="{{ l.id }}"> compare</label>
+          </div>
+        </div>
+      </article>
+    {% endfor %}
+    </div>
+    <div class="cmp-bar"><button class="btn" type="submit">Compare selected</button></div>
+    {% endif %}
+  </form>
+</div>
 {% endif %}
 {% endblock %}

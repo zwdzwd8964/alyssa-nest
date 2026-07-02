@@ -40,8 +40,11 @@ def test_keys_saved_locally(client):
 def test_home_price_filter_narrows_local_listings(client):
     client.post("/dev/load-samples")   # Park Slope 3200, Union Sq 3600, East Village 2700
     r = client.get("/?price_max=3000")
-    assert "East Village" in r.text
-    assert "Park Slope" not in r.text and "Union Sq" not in r.text
+    # Check the CARDS by their unique address (the neighborhood facet sidebar lists
+    # every neighborhood regardless of the price filter, so assert on card-only text).
+    assert "Ave A near E 7th St" in r.text          # East Village card present ($2,700)
+    assert "7th Ave near 9th St" not in r.text       # Park Slope card filtered out ($3,200)
+    assert "E 17th St" not in r.text                 # Union Sq card filtered out ($3,600)
 
 
 def test_discovered_rentcast_stub_is_saved_unverified(monkeypatch, repo):
