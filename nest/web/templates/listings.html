@@ -25,7 +25,9 @@
   </div>
 {% else %}
 {% set active = filters.q or filters.hoods or filters.no_fee or filters.price_min is not none
-                or filters.price_max is not none or filters.beds_min is not none or filters.area %}
+                or filters.price_max is not none or filters.beds_min is not none or filters.area
+                or filters.verified_only or filters.rent_stabilized_only
+                or filters.max_deposit is not none %}
 <div class="browse">
   <aside class="sidebar">
     <form class="filterform" method="get" action="/">
@@ -78,6 +80,17 @@
       <div class="fgroup">
         <label class="chk"><input type="checkbox" name="no_fee" value="1"
                {{ 'checked' if filters.no_fee else '' }}> No-fee only</label>
+        <label class="chk"><input type="checkbox" name="verified_only" value="1"
+               {{ 'checked' if filters.verified_only else '' }}> Verified fees only</label>
+        <label class="chk"><input type="checkbox" name="rent_stabilized_only" value="1"
+               {{ 'checked' if filters.rent_stabilized_only else '' }}> Rent-stabilized only</label>
+        <p class="hint">Unknown (unverified) listings are excluded from these — never guessed either way.</p>
+      </div>
+
+      <div class="fgroup">
+        <h3>Max deposit</h3>
+        <input type="number" name="max_deposit" placeholder="$ deposit"
+               value="{{ filters.max_deposit if filters.max_deposit is not none else '' }}">
       </div>
 
       <div class="fgroup">
@@ -100,6 +113,7 @@
     <div class="resultbar">
       <span class="count"><b>{{ rows|length }}</b> place{{ '' if rows|length == 1 else 's' }}</span>
       {% if active %}<a class="clear" href="/?status={{ status }}">clear filters</a>{% endif %}
+      {% if n_dupes %}<a class="dupreview" href="/duplicates">{{ n_dupes }} possible duplicate{{ 's' if n_dupes != 1 else '' }} — review</a>{% endif %}
     </div>
 
     {% if not rows %}
@@ -117,6 +131,7 @@
           {% else %}<div class="noimg">&#127961;</div>{% endif %}
           {% if l.attributes.get('featured') %}<span class="lbadge feat">Featured</span>{% endif %}
           {% if l.is_no_fee is true %}<span class="lbadge nofee">No&nbsp;fee</span>{% endif %}
+          {% if row.fold %}<span class="lbadge fold">&#9636;&nbsp;{{ row.fold.n }}</span>{% endif %}
           <span class="lfit">{{ m.fit_pill(s) }}</span>
         </a>
         <div class="lbody">
@@ -141,6 +156,26 @@
           {% if s and s.flags %}
             {% set reds = s.flags|selectattr('level', 'equalto', 'red')|list %}
             {% if reds %}<div class="lredflag">&#9888; {{ reds[0].message }}</div>{% endif %}
+          {% endif %}
+          {% if row.fold %}
+          <details class="fold">
+            <summary>&#9636; folded {{ row.fold.n }} sources{% if row.fold.reasons %} — {{ row.fold.reasons[0] }}{% endif %} · expand</summary>
+            {% for c in row.fold.conflicts %}
+              <div class="dup-conflict">&#9888; {{ c.field.replace('_', ' ') }}: {{ c.values|join(' vs ') }} — shown, not merged</div>
+            {% endfor %}
+            <ul class="foldmembers">
+              {% for mm in row.fold.members %}
+              <li><a href="/listings/{{ mm.listing.id }}">{{ mm.listing.address or mm.listing.title or ('listing ' ~ mm.listing.id) }}</a>{% if mm.listing.rent and mm.listing.rent > 0 %} · {{ mm.listing.rent|money }}{% endif %}{% if mm.listing.url %} · <a href="{{ mm.listing.url }}" target="_blank" rel="noopener">source &#8599;</a>{% endif %}</li>
+              {% endfor %}
+            </ul>
+            <form method="post" action="/duplicates/split" class="foldctl">
+              <input type="hidden" name="next" value="/">
+              {% for mm in row.fold.members %}<input type="hidden" name="member" value="{{ mm.listing.id }}">{% endfor %}
+              <button class="link" type="submit">split — these aren't the same</button>
+            </form>
+          </details>
+          {% elif row.suggestions %}
+          <div class="dupsug">&#8905; {{ row.suggestions|length }} possible duplicate{{ 's' if row.suggestions|length != 1 else '' }} in this building — <a href="/duplicates">review</a></div>
           {% endif %}
           <div class="lfoot">
             <span class="lbroker">{{ l.attributes.get('listed_by') or '' }}</span>

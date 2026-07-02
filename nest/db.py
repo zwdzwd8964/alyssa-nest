@@ -90,9 +90,26 @@ CREATE TABLE IF NOT EXISTS settings (
     value  TEXT NOT NULL                                  -- JSON-encoded value
 );
 
+-- G4 deduplication: display-layer fold groups. A REBUILDABLE materialized view
+-- (rescan re-derives it); decision_log (event_type='dedup') is the append-only
+-- authority (I6). group_id = 'dg-<canonical/oldest member id>'. Listing rows are
+-- NEVER mutated by folding — grouping lives only here.
+CREATE TABLE IF NOT EXISTS duplicate_links (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    group_id    TEXT    NOT NULL,
+    listing_id  INTEGER NOT NULL REFERENCES listings(id),
+    role        TEXT    NOT NULL DEFAULT 'member',        -- primary | member
+    confidence  TEXT    NOT NULL DEFAULT 'high',          -- high | medium | low
+    status      TEXT    NOT NULL DEFAULT 'suggested',     -- suggested | confirmed
+    reasons     TEXT    NOT NULL DEFAULT '[]',            -- JSON: why grouped (I5)
+    created_at  TEXT    NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_scores_listing ON scores(listing_id);
 CREATE INDEX IF NOT EXISTS idx_feedback_listing ON feedback_events(listing_id);
 CREATE INDEX IF NOT EXISTS idx_listings_status ON listings(status);
+CREATE INDEX IF NOT EXISTS idx_dup_links_group ON duplicate_links(group_id);
+CREATE INDEX IF NOT EXISTS idx_dup_links_listing ON duplicate_links(listing_id);
 """
 
 

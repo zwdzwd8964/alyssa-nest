@@ -210,3 +210,66 @@ Conventions:
   FLAGGING (building + beds + rent, never auto-merge) from capture_db's design; broaden capture parsing
   to other lawful sources. The standing G2/G3 backlog holds: per-BBL DHCR enrichment, capture robustness
   vs. lazy-loaded cost panels, and a preference-learning generation.
+
+### G4 — Filter refinement · Deduplication · Visual polish
+
+- **Generation ID:** G4
+- **Parent version(s):** G3
+- **Child variants:** Tracks B/C were a human-specified Open-mode integration; **Track A (deduplication,
+  the priority) ran a 6-design SCORED TOURNAMENT** (the director's "多子代 + 锦标赛 + 留前一半") —
+  full record in `evolution/G4-dedup-tournament.md`.
+- **Mutation description:** §5 UX + domain-intelligence + risk-control. Cross-listing / cross-source
+  deduplication (confidence-gated fold), extended tri-state-safe filters, and the Listings restyle.
+  Touches M5 (presentation), M7 (schema/lineage: `duplicate_links` + `decision_log` dedup events),
+  lightly M3. Scoring (M1), preference model (M2), source adapters (M3) unchanged.
+- **Mode:** Open overall, with a **Pick tournament for the priority dedup track**: 6 designs
+  (side-table+address, columns+address, geo-primary, ingest-first, rescan-review, hybrid-rich) scored
+  under §4 + the G4 honesty gate with self-review + an INDEPENDENT honesty refuter; the top half
+  survived (sidetable-address, rescan-review, columns-address); the director picked **sidetable-address
+  + all 7 grafts**, HIGH-auto-fold, full scope (review screen + geo co-gate).
+- **The design tension resolved:** loose detection ("宁多勿漏") + confidence-gated collapse — HIGH
+  auto-folds (badged, reversible), MEDIUM/LOW only flags. A missing unit can NEVER reach HIGH, so the
+  mandatory adversarial case (two different units, same building, identical rent, no unit number)
+  FLAGS, never silently folds.
+- **Scores (§4):** Gate PASS. Tournament totals: sidetable-address **8.64 (winner)**, rescan-review
+  8.5, columns-address 8.0, ingest-first 8.14→downgrade, hybrid-rich 7.5→downgrade, geo-primary
+  7.29→downgrade. The refuters killed three designs on REAL data (a StreetEasy URL's last segment is a
+  rental id, not a unit → ingest-first under-folds; geo alone folds adjacent buildings → geo-primary;
+  Queens house-number hyphens). Real-data verification: 319 listings → **1 genuine HIGH fold** (417
+  Gregory Ave #2 ×2), **88 flag-only** suggestions, **zero listings vanished**, no unknown-unit fold.
+- **What shipped:**
+  - *Track A dedup (priority):* `nest/domain/dedup.py` (pure, unit-tested like nyc_rules) —
+    `normalized_building` with the Queens-hyphen guard, `unit_token` (None = unknown, never a matching
+    blank), `dup_signature` / `dup_confidence` (units-unknown-never-HIGH; any known-field conflict
+    blocks a fold; a geo co-gate reads lat/lng from the attributes bag to close the borough-agnostic
+    edge), `cluster` (union-find honoring dismissed + confirmed pairs), `union_view` (first-known-wins,
+    conflicts recorded, red flags unioned). Persistence: a `duplicate_links` materialized-view table
+    with `decision_log` (event_type='dedup') as the append-only AUTHORITY (I6). `services.compute_dedup`
+    + `ranked_grouped` (folds AFTER filtering, so a filtered-out member is simply absent) +
+    `dedup_action`. Web: `/` folds into primary cards (expand members, LOUD `.dup-conflict` showing both
+    values, split control); `/duplicates` review screen (folded groups + Possible/Weak suggestions with
+    confirm / merge / split / dismiss); nav + CSS.
+  - *Track B filters:* `verified_only`, `rent_stabilized_only`, `max_deposit` — all tri-state-safe (NULL
+    never passes a positive filter nor a 'false' bucket). (The G4 base commit `ab4e108` shipped the
+    q / no_fee / neighborhoods filters + `facets` + the Listings restyle.)
+  - *Track C polish:* the G4-base warm image-card grid + left filter sidebar; honesty markers (red
+    flags, "unverified", dup-conflict) kept loud / high-contrast.
+- **Selection result:** survived — all three tracks integrated on `main`.
+- **Fossil status:** living = sidetable-address dedup (grafts 1-7). Fossils (recorded in the dossier,
+  not built): geo-primary, ingest-first, hybrid-rich — each with the real-data hazard that sank it.
+  rescan-review + columns-address were top-half survivors whose best ideas were grafted in.
+- **Deviations (honest):** (1) the geo co-gate reads lat/lng from the `attributes` bag rather than
+  promoting them to first-class columns — delivers the co-gate with no model change; column promotion
+  deferred to a future map generation. (2) HTMX instant filtering deferred — the GET filter form works
+  via normal navigation. (3) the fold layer computes live from `cluster` + `decision_log` each render
+  (319 rows, trivial); `duplicate_links` is kept as a forward-compatible materialized-view table.
+- **Tests:** 70 pass (13 dedup pure incl. the adversarial case + Queens guard + geo co-gate + union;
+  2 dedup integration fold/flag/dismiss/merge; 1 tri-state filter safety; the prior 54). Real-data
+  smoke over 319 listings verified.
+- **Human notes:** Director changed course to a tournament for the dedup track (keep the top half),
+  chose collapse-into-one-card + loose threshold + HIGH-auto-fold + full scope. The debug/ops chat's
+  316-listing data sync + filter/restyle base was committed first as `ab4e108`.
+- **Next-generation recommendation:** HTMX instant filtering + active-filter chips-with-clear; promote
+  lat/lng to first-class columns for a map view; a preference-learning generation (M2) from
+  search/save/feedback; the standing G2/G3 backlog (per-BBL DHCR enrichment, capture robustness vs
+  lazy-loaded cost panels); and the reserved M1 scoring-strategy Pick round.

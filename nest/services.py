@@ -123,6 +123,89 @@ def discover_and_stage(repo: Repository, provider_names, criteria: dict) -> dict
     return summary
 
 
+_ACTIVE_STATUSES = ["active", "liked", "saved", "undecided"]
+
+
+def compute_dedup(repo: Repository) -> dict:
+    """Live, pure-local dedup over the active-scope listings (no network). Honors
+    Alyssa's dismissed + merged decisions from the append-only decision_log, and
+    never pulls a rejected/fossil listing into a fold."""
+    from .domain import dedup
+
+    active = repo.list_listings(statuses=_ACTIVE_STATUSES)
+    res = dedup.cluster(active, dismissed_pairs=repo.dismissed_pairs(),
+                        confirmed_pairs=repo.confirmed_pairs())
+    return {"active": active, "folds": res["folds"], "suggestions": res["suggestions"]}
+
+
+def ranked_grouped(repo: Repository, statuses=None, filters=None) -> list:
+    """Ranked display rows with confidence-gated folding applied AFTER filtering, so
+    a filtered-out member is simply absent — never buried. A fold collapses to ONE
+    primary row carrying the UNION of members' known fields + any conflicts; every
+    member is still individually scored underneath (folding is presentation only)."""
+    import copy
+
+    from .domain import dedup
+
+    pairs = ranked(repo, statuses=statuses, filters=filters)
+    info = compute_dedup(repo)
+    group_of, members_of = {}, {}
+    for fold in info["folds"]:
+        canonical = min(fold)
+        members_of[canonical] = fold
+        for lid in fold:
+            group_of[lid] = canonical
+
+    sug_map: dict = {}
+    for a, b, level, reasons in info["suggestions"]:
+        sug_map.setdefault(a, []).append({"other": b, "level": level, "reasons": reasons})
+        sug_map.setdefault(b, []).append({"other": a, "level": level, "reasons": reasons})
+
+    pair_by_id = {l.id: (l, s) for l, s in pairs}
+    present = set(pair_by_id)
+    rows, seen = [], set()
+    for (l, s) in pairs:
+        g = group_of.get(l.id)
+        if g is None:
+            rows.append({"listing": l, "score": s, "fold": None, "suggestions": sug_map.get(l.id, [])})
+            continue
+        if g in seen:
+            continue                                   # group already emitted at its best member
+        seen.add(g)
+        member_ids = [mid for mid in members_of[g] if mid in present]
+        if len(member_ids) <= 1:                        # only one survives the filter -> plain card
+            rows.append({"listing": l, "score": s, "fold": None, "suggestions": sug_map.get(l.id, [])})
+            continue
+        member_listings = [pair_by_id[mid][0] for mid in member_ids]
+        overlay, conflicts = dedup.union_view(member_listings)
+        primary = copy.deepcopy(l)                      # display overlay; underlying row untouched
+        for field, val in overlay.items():
+            setattr(primary, field, val)
+        other = next((ml for ml in member_listings if ml.id != l.id), None)
+        reasons = dedup.dup_confidence(l, other)[1] if other else []
+        rows.append({"listing": primary, "score": s, "suggestions": [], "fold": {
+            "n": len(member_ids), "group_id": f"dg-{g}", "reasons": reasons, "conflicts": conflicts,
+            "members": [{"listing": pair_by_id[mid][0], "score": pair_by_id[mid][1]} for mid in member_ids],
+        }})
+    return rows
+
+
+def dedup_action(repo: Repository, action: str, pair=None, members=None, note: str = "") -> None:
+    """Append a dedup decision to the append-only decision_log (I6): action is
+    'dismiss' (a pair), 'merge' (a pair), 'split' (a group's members), or 'confirm'
+    (acknowledge a fold). This is the AUTHORITY; grouping is re-derived from it."""
+    payload = {"action": action}
+    if pair:
+        payload["pair"] = sorted(int(x) for x in pair)
+    if members:
+        payload["members"] = sorted(int(x) for x in members)
+    repo.log_decision(DecisionLog(
+        event_type="dedup",
+        summary=f"Dedup {action}" + (f" — {note}" if note else ""),
+        payload=payload,
+    ))
+
+
 def _known(field: str, val) -> bool:
     """Is this value a *known* value (not the unknown sentinel for its kind)?
     Used by capture enrichment so a detail page fills a stub's unknowns without

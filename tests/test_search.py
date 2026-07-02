@@ -67,6 +67,34 @@ def test_discovered_rentcast_stub_is_saved_unverified(monkeypatch, repo):
     assert any(f["code"] == "fees_unverified" for f in score.flags)
 
 
+def test_tristate_filters_exclude_unknown(repo):
+    """G4 Track B: verified_only / rent_stabilized_only / max_deposit must treat
+    NULL (unknown) as unknown — never sweep it into a positive OR a 'false' view."""
+    from nest.models import Listing
+
+    def add(**kw):
+        listing = Listing(**kw)
+        listing.id = repo.add_listing(listing)
+        return listing.id
+
+    verified = add(address="A", rent=3000, is_no_fee=True)                 # fee KNOWN
+    stub = add(address="B", rent=3000)                                     # is_no_fee NULL (unknown)
+    stab = add(address="C", rent=3000, is_no_fee=True, is_rent_stabilized=True)
+    has_fee = add(address="E", rent=3000, is_no_fee=False, is_rent_stabilized=False)
+
+    ver = {l.id for l in repo.query_listings(verified_only=True)}
+    assert verified in ver and stab in ver and has_fee in ver
+    assert stub not in ver                                                 # unknown excluded
+
+    st = {l.id for l in repo.query_listings(rent_stabilized_only=True)}
+    assert stab in st
+    assert stub not in st and has_fee not in st                           # NULL and False both excluded
+
+    dep = add(address="D", rent=3000, security_deposit=2000)
+    md = {l.id for l in repo.query_listings(max_deposit=2500)}
+    assert dep in md and stub not in md                                   # NULL deposit never passes
+
+
 def test_brave_leads_are_not_saved(monkeypatch, repo):
     from nest import services
 

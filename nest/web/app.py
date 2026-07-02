@@ -149,7 +149,8 @@ def home(request: Request, status: str = "shortlist",
          price_min: Optional[float] = None, price_max: Optional[float] = None,
          beds_min: Optional[float] = None, beds_max: Optional[float] = None,
          area: str = "", q: str = "", no_fee: bool = False, sort: str = "fit",
-         hood: list[str] = Query(default=[])):
+         verified_only: bool = False, rent_stabilized_only: bool = False,
+         max_deposit: Optional[float] = None, hood: list[str] = Query(default=[])):
     r = repo()
     if status == "all":
         statuses = None
@@ -172,26 +173,117 @@ def home(request: Request, status: str = "shortlist",
         filters["q"] = q.strip()
     if no_fee:
         filters["no_fee"] = True
+    if verified_only:
+        filters["verified_only"] = True
+    if rent_stabilized_only:
+        filters["rent_stabilized_only"] = True
+    if max_deposit is not None:
+        filters["max_deposit"] = max_deposit
     hoods = [h for h in hood if h and h.strip()]
     if hoods:
         filters["neighborhoods"] = hoods
 
-    pairs = services.ranked(r, statuses=statuses, filters=filters or None)
-    # services.ranked sorts by fit; re-order for the other sidebar sort choices.
+    # ranked_grouped folds high-confidence duplicates into one primary card (G4);
+    # folding runs AFTER filtering, so a filtered-out member is simply absent.
+    rows = services.ranked_grouped(r, statuses=statuses, filters=filters or None)
     if sort == "recent":
-        pairs = sorted(pairs, key=lambda p: p[0].created_at or "", reverse=True)
+        rows.sort(key=lambda row: row["listing"].created_at or "", reverse=True)
     elif sort in _SORT_KEYS:
-        pairs = sorted(pairs, key=_SORT_KEYS[sort])
-    rows = [{"listing": l, "score": s} for l, s in pairs]
+        rows.sort(key=lambda row: _SORT_KEYS[sort]((row["listing"], row["score"])))
+    n_dupes = sum(1 for row in rows if row.get("fold")) + sum(
+        len(row.get("suggestions") or []) for row in rows)
 
     return templates.TemplateResponse(request, "listings.html", _ctx(
         request, rows=rows, status=status,
         filters={"price_min": price_min, "price_max": price_max,
                  "beds_min": beds_min, "beds_max": beds_max, "area": area,
-                 "q": q, "no_fee": no_fee, "hoods": hoods, "sort": sort},
-        facets=r.facets(statuses), sort_labels=_SORT_LABELS,
+                 "q": q, "no_fee": no_fee, "hoods": hoods, "sort": sort,
+                 "verified_only": verified_only, "rent_stabilized_only": rent_stabilized_only,
+                 "max_deposit": max_deposit},
+        facets=r.facets(statuses), sort_labels=_SORT_LABELS, n_dupes=n_dupes,
         settings=r.get_settings(), have_any=r.count_listings() > 0,
     ))
+
+
+def _int(value):
+    try:
+        return int(value) if value not in (None, "") else None
+    except (TypeError, ValueError):
+        return None
+
+
+# ---------------------------------------------------------------------------
+# Deduplication review (G4 Track A)
+# ---------------------------------------------------------------------------
+@app.get("/duplicates", response_class=HTMLResponse)
+def duplicates(request: Request):
+    from ..domain import dedup
+
+    r = repo()
+    info = services.compute_dedup(r)
+    by_id = {l.id: l for l in info["active"]}
+    scores = {l.id: r.latest_score(l.id) for l in info["active"]}
+
+    groups = []
+    for fold in info["folds"]:
+        present = [i for i in fold if i in by_id]
+        if len(present) < 2:
+            continue
+        _, conflicts = dedup.union_view([by_id[i] for i in present])
+        groups.append({
+            "group_id": f"dg-{min(present)}",
+            "members": [{"listing": by_id[i], "score": scores.get(i)} for i in present],
+            "conflicts": conflicts,
+        })
+
+    buckets = {"medium": [], "low": []}
+    for a, b, level, reasons in info["suggestions"]:
+        if a in by_id and b in by_id:
+            buckets.setdefault(level, []).append({
+                "a": {"listing": by_id[a], "score": scores.get(a)},
+                "b": {"listing": by_id[b], "score": scores.get(b)},
+                "reasons": reasons,
+            })
+    return templates.TemplateResponse(request, "duplicates.html", _ctx(
+        request, groups=groups, medium=buckets["medium"], low=buckets["low"],
+        n_active=len(info["active"]),
+    ))
+
+
+@app.post("/duplicates/dismiss")
+async def dup_dismiss(request: Request):
+    form = await request.form()
+    a, b = _int(form.get("a")), _int(form.get("b"))
+    if a and b:
+        services.dedup_action(repo(), "dismiss", pair=(a, b))
+    return RedirectResponse(form.get("next") or "/duplicates", status_code=303)
+
+
+@app.post("/duplicates/merge")
+async def dup_merge(request: Request):
+    form = await request.form()
+    a, b = _int(form.get("a")), _int(form.get("b"))
+    if a and b:
+        services.dedup_action(repo(), "merge", pair=(a, b))
+    return RedirectResponse(form.get("next") or "/duplicates", status_code=303)
+
+
+@app.post("/duplicates/split")
+async def dup_split(request: Request):
+    form = await request.form()
+    members = [i for i in (_int(x) for x in form.getlist("member")) if i]
+    if len(members) >= 2:
+        services.dedup_action(repo(), "split", members=members)
+    return RedirectResponse(form.get("next") or "/duplicates", status_code=303)
+
+
+@app.post("/duplicates/confirm")
+async def dup_confirm(request: Request):
+    form = await request.form()
+    members = [i for i in (_int(x) for x in form.getlist("member")) if i]
+    if len(members) >= 2:
+        services.dedup_action(repo(), "confirm", members=members, note="fold acknowledged")
+    return RedirectResponse(form.get("next") or "/duplicates", status_code=303)
 
 
 # ---------------------------------------------------------------------------

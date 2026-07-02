@@ -1,0 +1,86 @@
+{% extends "base.html" %}
+{% import "_macros.html" as m %}
+{% block title %}Duplicates{% endblock %}
+{% block content %}
+<section class="page-head">
+  <h1>Duplicate review</h1>
+  <p class="sub">Detection is deliberately loose (宁多勿漏); what we dare to <em>collapse</em> is
+    confidence-gated. High-confidence matches fold automatically (reversible, below); everything else is
+    only flagged — both cards stay visible. Nothing is ever hidden, and a known fee or red flag is never
+    dropped. Over {{ n_active }} active listings.</p>
+</section>
+
+<section class="panel">
+  <h3>Folded groups <small>— high confidence (same building + beds + rent within band + unit matches)</small></h3>
+  {% if not groups %}
+    <p class="hint">No high-confidence duplicate groups. (That's the honest outcome when the data is
+      thin or units differ — a fold needs a positive unit match.)</p>
+  {% else %}
+  <ul class="dupgroups">
+    {% for g in groups %}
+    <li class="dupgroup">
+      <div class="dghead">&#9636; {{ g.members|length }} listings folded into one card</div>
+      {% for c in g.conflicts %}
+        <div class="dup-conflict">&#9888; {{ c.field.replace('_', ' ') }}: {{ c.values|join(' vs ') }} — shown, not merged</div>
+      {% endfor %}
+      <ul class="dupmembers">
+        {% for mm in g.members %}
+        <li>{{ m.fit_pill(mm.score) }}
+          <a href="/listings/{{ mm.listing.id }}">{{ mm.listing.address or mm.listing.title or ('listing ' ~ mm.listing.id) }}</a>
+          {% if mm.listing.rent and mm.listing.rent > 0 %} · {{ mm.listing.rent|money }}{% endif %}
+          {% if mm.listing.neighborhood %} · {{ mm.listing.neighborhood }}{% endif %}
+          {% if mm.listing.url %} · <a href="{{ mm.listing.url }}" target="_blank" rel="noopener">source &#8599;</a>{% endif %}
+        </li>
+        {% endfor %}
+      </ul>
+      <div class="dupctl">
+        <form method="post" action="/duplicates/confirm" style="display:inline">
+          {% for mm in g.members %}<input type="hidden" name="member" value="{{ mm.listing.id }}">{% endfor %}
+          <button class="btn ghost" type="submit">confirm — same place</button>
+        </form>
+        <form method="post" action="/duplicates/split" style="display:inline">
+          {% for mm in g.members %}<input type="hidden" name="member" value="{{ mm.listing.id }}">{% endfor %}
+          <button class="link" type="submit">split — these aren't the same</button>
+        </form>
+      </div>
+    </li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+</section>
+
+{% macro suggestion_list(items, title, note) %}
+<section class="panel">
+  <h3>{{ title }} <small>— {{ note }}</small></h3>
+  {% if not items %}
+    <p class="hint">None.</p>
+  {% else %}
+  <ul class="dupsuggestions">
+    {% for s in items %}
+    <li class="dupsuggestion">
+      <div class="reason">{{ s.reasons|join('; ') }}</div>
+      <div class="pair">
+        <span>{{ m.fit_pill(s.a.score) }} <a href="/listings/{{ s.a.listing.id }}">{{ s.a.listing.address or ('listing ' ~ s.a.listing.id) }}</a>{% if s.a.listing.rent and s.a.listing.rent > 0 %} · {{ s.a.listing.rent|money }}{% endif %}</span>
+        <span class="vs">↔</span>
+        <span>{{ m.fit_pill(s.b.score) }} <a href="/listings/{{ s.b.listing.id }}">{{ s.b.listing.address or ('listing ' ~ s.b.listing.id) }}</a>{% if s.b.listing.rent and s.b.listing.rent > 0 %} · {{ s.b.listing.rent|money }}{% endif %}</span>
+      </div>
+      <div class="dupctl">
+        <form method="post" action="/duplicates/merge" style="display:inline">
+          <input type="hidden" name="a" value="{{ s.a.listing.id }}"><input type="hidden" name="b" value="{{ s.b.listing.id }}">
+          <button class="btn ghost" type="submit">merge — same place</button>
+        </form>
+        <form method="post" action="/duplicates/dismiss" style="display:inline">
+          <input type="hidden" name="a" value="{{ s.a.listing.id }}"><input type="hidden" name="b" value="{{ s.b.listing.id }}">
+          <button class="link" type="submit">dismiss — not the same</button>
+        </form>
+      </div>
+    </li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+</section>
+{% endmacro %}
+
+{{ suggestion_list(medium, "Possible duplicates", "same building, but the unit or rent isn't confirmed — flagged, never folded") }}
+{{ suggestion_list(low, "Weak matches", "same building + beds only, or a conflicting field — kept separate") }}
+{% endblock %}

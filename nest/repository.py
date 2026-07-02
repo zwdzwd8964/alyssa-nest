@@ -220,7 +220,8 @@ class Repository:
 
     def query_listings(self, statuses=None, price_min=None, price_max=None,
                        beds_min=None, beds_max=None, area=None,
-                       q=None, no_fee=None, neighborhoods=None) -> list:
+                       q=None, no_fee=None, neighborhoods=None,
+                       verified_only=None, rent_stabilized_only=None, max_deposit=None) -> list:
         """List listings with optional price / bedroom / neighborhood / text filters.
         Pure SQL over stored listings — never touches the network.
 
@@ -249,6 +250,13 @@ class Repository:
             args += hoods
         if no_fee is True:
             clauses.append("is_no_fee = 1")
+        if verified_only:                              # decisive fee status is KNOWN (not a stub)
+            clauses.append("is_no_fee IS NOT NULL")
+        if rent_stabilized_only:                       # tri-state: NULL/unknown AND False both excluded
+            clauses.append("is_rent_stabilized = 1")
+        if max_deposit is not None:                    # an unknown deposit never silently passes (I2)
+            clauses.append("security_deposit IS NOT NULL AND security_deposit <= ?")
+            args.append(float(max_deposit))
         if q and str(q).strip():
             # Escape LIKE metacharacters so a literal % / _ in the box is not a wildcard.
             s = str(q).strip().lower().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
@@ -498,6 +506,109 @@ class Repository:
             conn.commit()
         finally:
             conn.close()
+
+    # -- deduplication (G4) — fold groups; listing rows are never touched --------
+    def replace_dup_group(self, group_id: str, members: list) -> None:
+        """Set a fold group's member links (delete + reinsert). ``members`` is a
+        list of {listing_id, role, confidence, reasons}. A group already CONFIRMED
+        by Alyssa keeps that status across a rescan (I7)."""
+        from .models import utcnow_iso
+
+        conn = self._conn()
+        try:
+            prior = conn.execute(
+                "SELECT status FROM duplicate_links WHERE group_id = ? LIMIT 1", (group_id,)
+            ).fetchone()
+            status = "confirmed" if (prior and prior["status"] == "confirmed") else "suggested"
+            conn.execute("DELETE FROM duplicate_links WHERE group_id = ?", (group_id,))
+            for m in members:
+                conn.execute(
+                    "INSERT INTO duplicate_links (group_id, listing_id, role, confidence, status, "
+                    "reasons, created_at) VALUES (?,?,?,?,?,?,?)",
+                    (group_id, m["listing_id"], m.get("role", "member"),
+                     m.get("confidence", "high"), status, json.dumps(m.get("reasons", [])),
+                     utcnow_iso()),
+                )
+            conn.commit()
+        finally:
+            conn.close()
+
+    def clear_all_dup_links(self) -> None:
+        conn = self._conn()
+        try:
+            conn.execute("DELETE FROM duplicate_links")
+            conn.commit()
+        finally:
+            conn.close()
+
+    def list_dup_links(self) -> list:
+        conn = self._conn()
+        try:
+            return [dict(r) for r in conn.execute("SELECT * FROM duplicate_links").fetchall()]
+        finally:
+            conn.close()
+
+    def confirm_dup_group(self, group_id: str) -> None:
+        conn = self._conn()
+        try:
+            conn.execute("UPDATE duplicate_links SET status = 'confirmed' WHERE group_id = ?", (group_id,))
+            conn.commit()
+        finally:
+            conn.close()
+
+    def delete_dup_group(self, group_id: str) -> None:
+        conn = self._conn()
+        try:
+            conn.execute("DELETE FROM duplicate_links WHERE group_id = ?", (group_id,))
+            conn.commit()
+        finally:
+            conn.close()
+
+    def dismissed_pairs(self) -> set:
+        """Pairs Alyssa dismissed as 'not the same' — read from the append-only
+        decision_log so a rejected pair is never re-suggested or re-folded (I6/I7)."""
+        conn = self._conn()
+        try:
+            rows = conn.execute(
+                "SELECT payload FROM decision_log WHERE event_type = 'dedup'"
+            ).fetchall()
+        finally:
+            conn.close()
+        out = set()
+        for r in rows:
+            try:
+                p = json.loads(r["payload"] or "{}")
+            except (TypeError, ValueError):
+                continue
+            act = p.get("action")
+            if act == "dismiss" and isinstance(p.get("pair"), list) and len(p["pair"]) == 2:
+                out.add(frozenset(p["pair"]))
+            elif act == "split" and isinstance(p.get("members"), list):
+                m = [x for x in p["members"] if isinstance(x, int)]
+                for i in range(len(m)):
+                    for j in range(i + 1, len(m)):
+                        out.add(frozenset((m[i], m[j])))
+        return out
+
+    def confirmed_pairs(self) -> set:
+        """Pairs Alyssa merged ('yes, the same') — from the append-only decision_log.
+        A merged pair force-folds even at less-than-high confidence (I7)."""
+        conn = self._conn()
+        try:
+            rows = conn.execute(
+                "SELECT payload FROM decision_log WHERE event_type = 'dedup'"
+            ).fetchall()
+        finally:
+            conn.close()
+        out = set()
+        for r in rows:
+            try:
+                p = json.loads(r["payload"] or "{}")
+            except (TypeError, ValueError):
+                continue
+            if p.get("action") == "merge" and isinstance(p.get("pair"), list) and len(p["pair"]) == 2:
+                out.add(frozenset(p["pair"]))
+        return out
 
     def count_listings(self) -> int:
         conn = self._conn()
