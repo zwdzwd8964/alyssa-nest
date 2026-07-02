@@ -1,0 +1,226 @@
+"""NYC rental rules (system prompt §5), encoded as heuristics.
+
+These reflect NYC rules as understood at build time, but laws change. Where a
+finding is legally significant, the returned flag carries a ``verify_hint`` so
+the UI can tell Alyssa to confirm with an official source (e.g. NYC DCWP). This
+is decision support, **not** legal advice — and honesty is a hard limit, so every
+red flag here is meant to be surfaced, never hidden.
+"""
+from __future__ import annotations
+
+from typing import Optional
+
+# FARE Act took effect 2025-06-11: a tenant-paid broker fee is now the exception.
+FARE_ACT_EFFECTIVE = "2025-06-11"
+
+# Heuristic thresholds (soft — tune as the law/market shifts).
+INCOME_RENT_MULTIPLE = 40          # landlords typically want ~40x monthly rent (annual)
+GUARANTOR_RENT_MULTIPLE = 80       # guarantors typically need ~80x monthly rent (annual)
+APPLICATION_FEE_CAP = 20           # NY caps application/credit-check fees around $20
+WALKUP_FLOOR_LIMIT = 5             # a 5th-floor (or higher) walk-up is a real cost
+
+# Keywords that often signal a broker fee relabeled to dodge the FARE Act.
+_DISGUISED_FEE_HINTS = ("admin fee", "administrative fee", "processing fee", "move-in fee", "amenity fee")
+
+
+def _flag(level: str, code: str, message: str, verify_hint: str = "") -> dict:
+    """level: 'red' (likely problem / illegal) | 'warn' (caution) | 'info' (fyi)."""
+    return {"level": level, "code": code, "message": message, "verify_hint": verify_hint}
+
+
+# ---------------------------------------------------------------------------
+# Named rules referenced by preferences (see scoring.weighted_rule_scorer).
+# ---------------------------------------------------------------------------
+def is_high_walkup(listing, config: Optional[dict] = None) -> bool:
+    limit = (config or {}).get("walkup_floor_limit", WALKUP_FLOOR_LIMIT)
+    return listing.walkup_or_elevator == "walkup" and (listing.floor or 0) >= limit
+
+
+def tenant_owes_broker_fee(listing) -> bool:
+    """True when the tenant is on the hook for a broker fee at all."""
+    return (listing.tenant_broker_fee or 0) > 0
+
+
+RULES = {
+    "high_walkup": is_high_walkup,
+    "tenant_owes_broker_fee": lambda l, cfg=None: tenant_owes_broker_fee(l),
+}
+
+
+def check_rule(name: str, listing, config: Optional[dict] = None) -> Optional[bool]:
+    fn = RULES.get(name)
+    if fn is None:
+        return None
+    return bool(fn(listing, config))
+
+
+# ---------------------------------------------------------------------------
+# Cost math
+# ---------------------------------------------------------------------------
+def legitimate_broker_fee(listing) -> float:
+    """Post-FARE, a broker fee is only legitimately owed if Alyssa herself hired
+    the broker. Otherwise it should not be part of her move-in cost."""
+    if listing.tenant_hired_broker:
+        return float(listing.tenant_broker_fee or 0)
+    return 0.0
+
+
+def upfront_cost(listing) -> dict:
+    """The real barrier to moving in: first month + deposit + legitimate fees.
+
+    Post-FARE this normally excludes a broker fee. If a fee is charged but she did
+    not hire the broker, it is reported separately as ``contested_broker_fee``.
+    """
+    first_month = float(listing.rent or 0)
+    deposit = float(listing.security_deposit or 0)
+    app_fee = float(listing.application_fee or 0)
+    legit_broker = legitimate_broker_fee(listing)
+    contested = float(listing.tenant_broker_fee or 0) - legit_broker
+
+    total = first_month + deposit + app_fee + legit_broker
+    return {
+        "first_month": first_month,
+        "security_deposit": deposit,
+        "application_fee": app_fee,
+        "legitimate_broker_fee": legit_broker,
+        "total": round(total, 2),
+        "contested_broker_fee": round(contested, 2),
+    }
+
+
+def total_cost_over_lease(listing) -> dict:
+    """Compare places on the whole lease term, not just move-in — a 'no-fee' unit
+    can carry higher rent that costs more over 12 months. Deposit is refundable, so
+    it is reported but not folded into the rent total."""
+    months = listing.lease_length_months or 12
+    rent_total = float(listing.rent or 0) * months
+    nonrefundable = float(listing.application_fee or 0) + legitimate_broker_fee(listing)
+    return {
+        "months": months,
+        "rent_total": round(rent_total, 2),
+        "nonrefundable_fees": round(nonrefundable, 2),
+        "grand_total_ex_deposit": round(rent_total + nonrefundable, 2),
+        "refundable_deposit": float(listing.security_deposit or 0),
+    }
+
+
+def income_qualification(listing, config: dict) -> dict:
+    """Warn early when a listing likely exceeds what Alyssa would be approved for,
+    so she doesn't fall for places she can't get."""
+    rent = float(listing.rent or 0)
+    income = config.get("income_annual")
+    has_guarantor = bool(config.get("has_guarantor"))
+    required_self = INCOME_RENT_MULTIPLE * rent          # annual income for ~40x
+    required_guarantor = GUARANTOR_RENT_MULTIPLE * rent  # guarantor annual for ~80x
+
+    result = {
+        "required_income_40x": round(required_self, 2),
+        "required_guarantor_80x": round(required_guarantor, 2),
+        "income_annual": income,
+        "has_guarantor": has_guarantor,
+    }
+    if income is None:
+        result["status"] = "unknown"
+        return result
+    if income >= required_self:
+        result["status"] = "ok"
+    elif has_guarantor:
+        result["status"] = "guarantor"
+    else:
+        result["status"] = "unlikely"
+    return result
+
+
+# ---------------------------------------------------------------------------
+# Full assessment (flags + costs) used by the scorer and the UI.
+# ---------------------------------------------------------------------------
+def assess_listing(listing, config: dict) -> dict:
+    """Produce every NYC flag and derived number for a listing in one place."""
+    flags: list = []
+    rent = float(listing.rent or 0)
+
+    # --- Broker fee / FARE Act -------------------------------------------
+    if tenant_owes_broker_fee(listing) and not listing.tenant_hired_broker:
+        flags.append(_flag(
+            "red", "broker_fee_fare",
+            f"This charges the tenant a ${listing.tenant_broker_fee:,.0f} broker fee, but the "
+            f"FARE Act (effective {FARE_ACT_EFFECTIVE}) means a landlord's agent generally cannot "
+            "charge the tenant. You'd only owe a fee for a broker YOU hired.",
+            "Confirm with NYC DCWP before paying any tenant broker fee.",
+        ))
+    elif tenant_owes_broker_fee(listing) and listing.tenant_hired_broker:
+        flags.append(_flag(
+            "info", "broker_fee_self_hired",
+            f"A ${listing.tenant_broker_fee:,.0f} broker fee applies because you hired this broker "
+            "to represent you. That is allowed under the FARE Act.",
+        ))
+
+    # --- Disguised fees ---------------------------------------------------
+    haystack = f"{listing.notes} {listing.utilities_included}".lower()
+    hit = next((h for h in _DISGUISED_FEE_HINTS if h in haystack), None)
+    if hit:
+        flags.append(_flag(
+            "warn", "disguised_fee",
+            f"Mentions a '{hit}'. Since the FARE Act, some listings relabel a broker fee as an "
+            "'administrative' or 'processing' fee. Check what this charge actually is.",
+            "Ask for an itemized, written breakdown of every move-in charge.",
+        ))
+
+    # --- Security deposit cap --------------------------------------------
+    if rent > 0 and listing.security_deposit > rent + 0.5:
+        flags.append(_flag(
+            "red", "deposit_over_cap",
+            f"Security deposit is ${listing.security_deposit:,.0f}, more than one month's rent "
+            f"(${rent:,.0f}). NY law generally caps residential deposits at one month.",
+            "Deposits above one month's rent are generally not allowed — verify with NYC DCWP.",
+        ))
+
+    # --- Application / credit-check fee ----------------------------------
+    if listing.application_fee > APPLICATION_FEE_CAP:
+        flags.append(_flag(
+            "warn", "application_fee_high",
+            f"Application fee is ${listing.application_fee:,.0f}. NY generally caps application / "
+            f"credit-check fees around ${APPLICATION_FEE_CAP} with documentation.",
+            "Ask for the receipt/documentation; anything much over $20 is a red flag.",
+        ))
+
+    # --- Income qualification --------------------------------------------
+    income = income_qualification(listing, config)
+    if income["status"] == "unlikely":
+        flags.append(_flag(
+            "warn", "income_unlikely",
+            f"To qualify solo you'd typically need about ${income['required_income_40x']:,.0f}/yr "
+            f"(~{INCOME_RENT_MULTIPLE}x rent), more than your current figure. Without a guarantor "
+            "this application may be rejected.",
+            f"A guarantor usually needs ~${income['required_guarantor_80x']:,.0f}/yr ({GUARANTOR_RENT_MULTIPLE}x).",
+        ))
+    elif income["status"] == "guarantor":
+        flags.append(_flag(
+            "info", "income_guarantor",
+            f"Your income is below the ~{INCOME_RENT_MULTIPLE}x threshold "
+            f"(~${income['required_income_40x']:,.0f}/yr), so you'd likely lean on your guarantor "
+            f"(guarantors usually need ~${income['required_guarantor_80x']:,.0f}/yr).",
+        ))
+
+    # --- Budget (informational; the hard preference lives in scoring) -----
+    budget_max = config.get("budget_max")
+    if budget_max and rent > budget_max:
+        flags.append(_flag(
+            "warn", "over_budget",
+            f"Rent ${rent:,.0f} is over your stated budget ceiling of ${budget_max:,.0f}.",
+        ))
+
+    # --- Positive signal --------------------------------------------------
+    if listing.is_rent_stabilized:
+        flags.append(_flag(
+            "info", "rent_stabilized",
+            "Rent-stabilized — a long-term plus, with protected, limited increases.",
+        ))
+
+    return {
+        "flags": flags,
+        "upfront_cost": upfront_cost(listing),
+        "lease_cost": total_cost_over_lease(listing),
+        "income": income,
+        "has_red_flag": any(f["level"] == "red" for f in flags),
+    }

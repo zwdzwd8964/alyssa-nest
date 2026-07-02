@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}{{ app_name }}{% endblock %} · {{ app_name }}</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/vendor/htmx.min.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="/">&#129706; {{ app_name }}</a>
+    <nav>
+      <a href="/">Listings</a>
+      <a href="/intake">Add a place</a>
+      <a href="/preferences">Preferences</a>
+      <a href="/fossils">Fossils</a>
+      <a href="/memory">Memory</a>
+    </nav>
+  </header>
+  <main>
+    {% block content %}{% endblock %}
+  </main>
+  <footer class="foot">
+    {{ app_name }} is on Alyssa's side — fully local &amp; private. It shows the good and the
+    bad of every place clearly, and never hides a red flag.
+  </footer>
+</body>
+</html>

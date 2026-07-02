@@ -1,0 +1,17 @@
+# Alyssa's private data — never leaves this machine, never committed.
+/data/
+/data_test/
+scratch_smoke/
+
+# Director's Chinese-language design notes (human source input) — kept local only, excluded from the
+# English-only tracked repo (I8). Still referenced during evolution; never shipped. Matched by an
+# ASCII pattern so this file itself stays English.
+*Agentic*.md
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+*.egg-info/
+.venv/
+venv/

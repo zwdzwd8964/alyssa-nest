@@ -1,0 +1,373 @@
+"""Data-layer boundary.
+
+Everything above this module works with dataclasses from ``models``; everything
+below is SQLite. All JSON (de)serialization for the flexible columns lives here,
+so no other layer has to know how storage is shaped.
+"""
+from __future__ import annotations
+
+import json
+import sqlite3
+from typing import Optional
+
+from . import db
+from .models import (
+    DecisionLog,
+    FeedbackEvent,
+    Listing,
+    Preference,
+    Score,
+)
+
+
+# ---------------------------------------------------------------------------
+# Row <-> model mapping
+# ---------------------------------------------------------------------------
+def _b(value) -> bool:
+    return bool(value)
+
+
+def _listing_from_row(r: sqlite3.Row) -> Listing:
+    return Listing(
+        id=r["id"],
+        title=r["title"],
+        address=r["address"],
+        neighborhood=r["neighborhood"],
+        unit_type=r["unit_type"],
+        bedrooms=r["bedrooms"],
+        sqft=r["sqft"],
+        rent=r["rent"],
+        is_no_fee=_b(r["is_no_fee"]),
+        tenant_broker_fee=r["tenant_broker_fee"],
+        tenant_hired_broker=_b(r["tenant_hired_broker"]),
+        is_rent_stabilized=_b(r["is_rent_stabilized"]),
+        floor=r["floor"],
+        walkup_or_elevator=r["walkup_or_elevator"],
+        laundry=r["laundry"],
+        nearest_subway=r["nearest_subway"],
+        subway_lines=r["subway_lines"],
+        security_deposit=r["security_deposit"],
+        application_fee=r["application_fee"],
+        utilities_included=r["utilities_included"],
+        lease_length_months=r["lease_length_months"],
+        source=r["source"],
+        url=r["url"],
+        notes=r["notes"],
+        attributes=json.loads(r["attributes"] or "{}"),
+        status=r["status"],
+        created_at=r["created_at"],
+    )
+
+
+def _preference_from_row(r: sqlite3.Row) -> Preference:
+    return Preference(
+        id=r["id"],
+        key=r["key"],
+        label=r["label"],
+        tier=r["tier"],
+        weight=r["weight"],
+        params=json.loads(r["params"] or "{}"),
+        active=_b(r["active"]),
+        rationale=r["rationale"],
+        created_at=r["created_at"],
+        updated_at=r["updated_at"],
+    )
+
+
+def _score_from_row(r: sqlite3.Row) -> Score:
+    return Score(
+        id=r["id"],
+        listing_id=r["listing_id"],
+        total=r["total"],
+        blocked=_b(r["blocked"]),
+        breakdown=json.loads(r["breakdown"] or "[]"),
+        flags=json.loads(r["flags"] or "[]"),
+        metrics=json.loads(r["metrics"] or "{}"),
+        engine_version=r["engine_version"],
+        created_at=r["created_at"],
+    )
+
+
+def _feedback_from_row(r: sqlite3.Row) -> FeedbackEvent:
+    return FeedbackEvent(
+        id=r["id"],
+        listing_id=r["listing_id"],
+        kind=r["kind"],
+        reason=r["reason"],
+        created_at=r["created_at"],
+    )
+
+
+class Repository:
+    """Thin CRUD over the SQLite database. One instance per request is fine."""
+
+    # -- lifecycle ----------------------------------------------------------
+    def __init__(self) -> None:
+        db.init_db()
+
+    def _conn(self) -> sqlite3.Connection:
+        return db.connect()
+
+    # -- listings -----------------------------------------------------------
+    def add_listing(self, listing: Listing) -> int:
+        conn = self._conn()
+        try:
+            cur = conn.execute(
+                """
+                INSERT INTO listings (
+                    title, address, neighborhood, unit_type, bedrooms, sqft, rent,
+                    is_no_fee, tenant_broker_fee, tenant_hired_broker, is_rent_stabilized,
+                    floor, walkup_or_elevator, laundry, nearest_subway, subway_lines,
+                    security_deposit, application_fee, utilities_included, lease_length_months,
+                    source, url, notes, attributes, status, created_at
+                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                """,
+                (
+                    listing.title, listing.address, listing.neighborhood, listing.unit_type,
+                    listing.bedrooms, listing.sqft, listing.rent,
+                    int(listing.is_no_fee), listing.tenant_broker_fee,
+                    int(listing.tenant_hired_broker), int(listing.is_rent_stabilized),
+                    listing.floor, listing.walkup_or_elevator, listing.laundry,
+                    listing.nearest_subway, listing.subway_lines, listing.security_deposit,
+                    listing.application_fee, listing.utilities_included, listing.lease_length_months,
+                    listing.source, listing.url, listing.notes,
+                    json.dumps(listing.attributes), listing.status, listing.created_at,
+                ),
+            )
+            conn.commit()
+            return int(cur.lastrowid)
+        finally:
+            conn.close()
+
+    def get_listing(self, listing_id: int) -> Optional[Listing]:
+        conn = self._conn()
+        try:
+            r = conn.execute("SELECT * FROM listings WHERE id = ?", (listing_id,)).fetchone()
+            return _listing_from_row(r) if r else None
+        finally:
+            conn.close()
+
+    def list_listings(self, statuses: Optional[list] = None) -> list:
+        conn = self._conn()
+        try:
+            if statuses:
+                placeholders = ",".join("?" for _ in statuses)
+                rows = conn.execute(
+                    f"SELECT * FROM listings WHERE status IN ({placeholders}) ORDER BY created_at DESC",
+                    tuple(statuses),
+                ).fetchall()
+            else:
+                rows = conn.execute("SELECT * FROM listings ORDER BY created_at DESC").fetchall()
+            return [_listing_from_row(r) for r in rows]
+        finally:
+            conn.close()
+
+    def set_listing_status(self, listing_id: int, status: str) -> None:
+        conn = self._conn()
+        try:
+            conn.execute("UPDATE listings SET status = ? WHERE id = ?", (status, listing_id))
+            conn.commit()
+        finally:
+            conn.close()
+
+    # -- preferences --------------------------------------------------------
+    def list_preferences(self, active_only: bool = False) -> list:
+        conn = self._conn()
+        try:
+            sql = "SELECT * FROM preferences"
+            if active_only:
+                sql += " WHERE active = 1"
+            sql += " ORDER BY tier, id"
+            return [_preference_from_row(r) for r in conn.execute(sql).fetchall()]
+        finally:
+            conn.close()
+
+    def get_preference(self, pref_id: int) -> Optional[Preference]:
+        conn = self._conn()
+        try:
+            r = conn.execute("SELECT * FROM preferences WHERE id = ?", (pref_id,)).fetchone()
+            return _preference_from_row(r) if r else None
+        finally:
+            conn.close()
+
+    def upsert_preference(self, pref: Preference) -> int:
+        """Insert a preference or update it by its unique ``key``."""
+        from .models import utcnow_iso
+
+        conn = self._conn()
+        try:
+            cur = conn.execute(
+                """
+                INSERT INTO preferences (key, label, tier, weight, params, active, rationale, created_at, updated_at)
+                VALUES (?,?,?,?,?,?,?,?,?)
+                ON CONFLICT(key) DO UPDATE SET
+                    label=excluded.label, tier=excluded.tier, weight=excluded.weight,
+                    params=excluded.params, active=excluded.active, rationale=excluded.rationale,
+                    updated_at=excluded.updated_at
+                """,
+                (
+                    pref.key, pref.label, pref.tier, pref.weight, json.dumps(pref.params),
+                    int(pref.active), pref.rationale, pref.created_at, utcnow_iso(),
+                ),
+            )
+            conn.commit()
+            if cur.lastrowid:
+                return int(cur.lastrowid)
+            row = conn.execute("SELECT id FROM preferences WHERE key = ?", (pref.key,)).fetchone()
+            return int(row["id"])
+        finally:
+            conn.close()
+
+    def update_preference_fields(self, pref_id: int, *, weight=None, active=None) -> None:
+        from .models import utcnow_iso
+
+        conn = self._conn()
+        try:
+            sets, args = [], []
+            if weight is not None:
+                sets.append("weight = ?")
+                args.append(weight)
+            if active is not None:
+                sets.append("active = ?")
+                args.append(int(active))
+            if not sets:
+                return
+            sets.append("updated_at = ?")
+            args.append(utcnow_iso())
+            args.append(pref_id)
+            conn.execute(f"UPDATE preferences SET {', '.join(sets)} WHERE id = ?", tuple(args))
+            conn.commit()
+        finally:
+            conn.close()
+
+    # -- feedback -----------------------------------------------------------
+    def add_feedback(self, event: FeedbackEvent) -> int:
+        conn = self._conn()
+        try:
+            cur = conn.execute(
+                "INSERT INTO feedback_events (listing_id, kind, reason, created_at) VALUES (?,?,?,?)",
+                (event.listing_id, event.kind, event.reason, event.created_at),
+            )
+            conn.commit()
+            return int(cur.lastrowid)
+        finally:
+            conn.close()
+
+    def list_feedback(self, listing_id: int) -> list:
+        conn = self._conn()
+        try:
+            rows = conn.execute(
+                "SELECT * FROM feedback_events WHERE listing_id = ? ORDER BY created_at DESC",
+                (listing_id,),
+            ).fetchall()
+            return [_feedback_from_row(r) for r in rows]
+        finally:
+            conn.close()
+
+    def latest_reject_reason(self, listing_id: int) -> Optional[str]:
+        conn = self._conn()
+        try:
+            r = conn.execute(
+                "SELECT reason FROM feedback_events WHERE listing_id = ? AND kind = 'reject' "
+                "ORDER BY created_at DESC LIMIT 1",
+                (listing_id,),
+            ).fetchone()
+            return r["reason"] if r else None
+        finally:
+            conn.close()
+
+    # -- scores -------------------------------------------------------------
+    def save_score(self, score: Score) -> int:
+        conn = self._conn()
+        try:
+            cur = conn.execute(
+                """
+                INSERT INTO scores (listing_id, total, blocked, breakdown, flags, metrics, engine_version, created_at)
+                VALUES (?,?,?,?,?,?,?,?)
+                """,
+                (
+                    score.listing_id, score.total, int(score.blocked),
+                    json.dumps(score.breakdown), json.dumps(score.flags),
+                    json.dumps(score.metrics), score.engine_version, score.created_at,
+                ),
+            )
+            conn.commit()
+            return int(cur.lastrowid)
+        finally:
+            conn.close()
+
+    def latest_score(self, listing_id: int) -> Optional[Score]:
+        conn = self._conn()
+        try:
+            r = conn.execute(
+                "SELECT * FROM scores WHERE listing_id = ? ORDER BY created_at DESC, id DESC LIMIT 1",
+                (listing_id,),
+            ).fetchone()
+            return _score_from_row(r) if r else None
+        finally:
+            conn.close()
+
+    # -- decision log (memory / fossils) ------------------------------------
+    def log_decision(self, entry: DecisionLog) -> int:
+        conn = self._conn()
+        try:
+            cur = conn.execute(
+                "INSERT INTO decision_log (event_type, summary, listing_id, payload, created_at) VALUES (?,?,?,?,?)",
+                (entry.event_type, entry.summary, entry.listing_id, json.dumps(entry.payload), entry.created_at),
+            )
+            conn.commit()
+            return int(cur.lastrowid)
+        finally:
+            conn.close()
+
+    def list_decisions(self, limit: int = 200) -> list:
+        conn = self._conn()
+        try:
+            rows = conn.execute(
+                "SELECT * FROM decision_log ORDER BY created_at DESC, id DESC LIMIT ?", (limit,)
+            ).fetchall()
+            return [
+                DecisionLog(
+                    id=r["id"], event_type=r["event_type"], summary=r["summary"],
+                    listing_id=r["listing_id"], payload=json.loads(r["payload"] or "{}"),
+                    created_at=r["created_at"],
+                )
+                for r in rows
+            ]
+        finally:
+            conn.close()
+
+    # -- settings -----------------------------------------------------------
+    def get_settings(self) -> dict:
+        conn = self._conn()
+        try:
+            rows = conn.execute("SELECT key, value FROM settings").fetchall()
+            return {r["key"]: json.loads(r["value"]) for r in rows}
+        finally:
+            conn.close()
+
+    def set_setting(self, key: str, value) -> None:
+        conn = self._conn()
+        try:
+            conn.execute(
+                "INSERT INTO settings (key, value) VALUES (?, ?) "
+                "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (key, json.dumps(value)),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+    def count_listings(self) -> int:
+        conn = self._conn()
+        try:
+            return int(conn.execute("SELECT COUNT(*) AS c FROM listings").fetchone()["c"])
+        finally:
+            conn.close()
+
+    def count_preferences(self) -> int:
+        conn = self._conn()
+        try:
+            return int(conn.execute("SELECT COUNT(*) AS c FROM preferences").fetchone()["c"])
+        finally:
+            conn.close()

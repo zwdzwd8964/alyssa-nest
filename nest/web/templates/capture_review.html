@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block title %}Review capture{% endblock %}
+{% block content %}
+<section class="page-head">
+  <h1>Captured from your browser</h1>
+  <p class="sub">Read straight from the page you had open{% if source_url %}
+    (<a href="{{ source_url }}" target="_blank" rel="noopener">source ↗</a>){% endif %}.
+    Check the details — anything Nest couldn't confidently read is left blank — then add &amp; score it.</p>
+</section>
+
+{% include "_listing_form.html" %}
+{% endblock %}

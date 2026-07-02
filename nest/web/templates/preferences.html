@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% block title %}Preferences{% endblock %}
+{% block content %}
+<section class="page-head">
+  <h1>Preferences</h1>
+  <p class="sub">Tune what matters. Weights set how much each must / nice dimension counts;
+    deal-breakers are gates. Feedback nudges these automatically — here you can adjust by hand.</p>
+</section>
+
+<form method="post" action="/preferences">
+  <section class="panel">
+    <h3>Your situation</h3>
+    <div class="grid3">
+      <label>Budget min<input name="budget_min" type="number" value="{{ settings.get('budget_min', '') }}"></label>
+      <label>Budget max<input name="budget_max" type="number" value="{{ settings.get('budget_max', '') }}"></label>
+      <label>Income (annual)<input name="income_annual" type="number" value="{{ settings.get('income_annual', '') }}"></label>
+      <label>Sqft min<input name="sqft_min" type="number" value="{{ settings.get('sqft_min', '') }}"></label>
+      <label>Sqft max<input name="sqft_max" type="number" value="{{ settings.get('sqft_max', '') }}"></label>
+      <label>Walk-up floor limit<input name="walkup_floor_limit" type="number" value="{{ settings.get('walkup_floor_limit', 5) }}"></label>
+      <label>Unit type<input name="unit_type" value="{{ settings.get('unit_type', '') }}"></label>
+      <label>Living setup<input name="living_setup" value="{{ settings.get('living_setup', '') }}"></label>
+      <label>Target area<input name="target_area" value="{{ settings.get('target_area', '') }}"></label>
+      <label class="check"><input type="checkbox" name="has_guarantor" {{ 'checked' if settings.get('has_guarantor') else '' }}> Has a guarantor</label>
+    </div>
+    <label class="wide">Commute anchor (her work / school)<input name="commute_anchor" value="{{ settings.get('commute_anchor', '') }}"></label>
+    <p class="hint">Income of {{ settings.get('income_annual', 0)|money }} qualifies solo for rent up to
+      about {{ (settings.get('income_annual', 0) / 40)|money }}/mo (~40x rule).</p>
+  </section>
+
+  {% for tier in tiers %}
+  <section class="panel">
+    <h3 class="tier tier-{{ tier }}">{{ tier.replace('_', ' ') }}</h3>
+    <ul class="pref-list">
+      {% for p in by_tier.get(tier, []) %}
+      <li class="pref">
+        <label class="check"><input type="checkbox" name="active_{{ p.id }}" {{ 'checked' if p.active else '' }}></label>
+        <div class="pref-body">
+          <strong>{{ p.label }}</strong>
+          <span class="pref-why">{{ p.rationale }}</span>
+        </div>
+        {% if tier != 'deal_breaker' %}
+        <label class="weight">weight <input name="weight_{{ p.id }}" type="number" step="0.1" value="{{ p.weight }}"></label>
+        {% else %}
+        <span class="gate">gate</span>
+        {% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+  </section>
+  {% endfor %}
+
+  <div class="save-bar"><button class="btn" type="submit">Save &amp; re-rank</button></div>
+</form>
+{% endblock %}

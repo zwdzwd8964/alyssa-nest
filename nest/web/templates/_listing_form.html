@@ -1,0 +1,52 @@
+{% import "_macros.html" as m %}
+<section class="panel" id="listing-form">
+  <h3>Details{% if parsed %} <small class="parsed-note">— pre-filled from your paste; please review before saving</small>{% endif %}</h3>
+  <form method="post" action="/intake" class="listing-form">
+    <div class="grid2">
+      <label>Title<input name="title" value="{{ listing.title }}"></label>
+      <label>Source URL<input name="url" value="{{ listing.url }}"></label>
+      <label>Address<input name="address" value="{{ listing.address }}"></label>
+      <label>Neighborhood<input name="neighborhood" value="{{ listing.neighborhood }}"></label>
+      <label>Unit type<input name="unit_type" value="{{ listing.unit_type }}" placeholder="studio / 1BR / 2BR"></label>
+      <label>Bedrooms<input name="bedrooms" type="number" step="0.5" value="{{ listing.bedrooms or '' }}"></label>
+      <label>Sqft<input name="sqft" type="number" value="{{ listing.sqft or '' }}"></label>
+      <label>Rent (monthly)<input name="rent" type="number" step="1" value="{{ listing.rent or '' }}"></label>
+      <label>Security deposit<input name="security_deposit" type="number" value="{{ listing.security_deposit or '' }}"></label>
+      <label>Application fee<input name="application_fee" type="number" value="{{ listing.application_fee or '' }}"></label>
+      <label>Tenant broker fee<input name="tenant_broker_fee" type="number" value="{{ listing.tenant_broker_fee or '' }}"></label>
+      <label>Lease length (months)<input name="lease_length_months" type="number" value="{{ listing.lease_length_months if listing.lease_length_months is not none else '' }}"></label>
+      <label>Floor<input name="floor" type="number" value="{{ listing.floor if listing.floor is not none else '' }}"></label>
+      <label>Nearest subway<input name="nearest_subway" value="{{ listing.nearest_subway }}"></label>
+      <label>Subway lines<input name="subway_lines" value="{{ listing.subway_lines }}" placeholder="e.g. L, G"></label>
+      <label>Subway walk (min)<input name="subway_walk_min" type="number" value="{{ listing.attributes.get('subway_walk_min', '') }}"></label>
+      <label>Utilities included<input name="utilities_included" value="{{ listing.utilities_included }}" placeholder="e.g. heat, hot water"></label>
+    </div>
+
+    <div class="grid3 selects">
+      <label>Laundry
+        <select name="laundry">
+          {% for o in laundry_options %}<option value="{{ o }}" {{ 'selected' if listing.laundry == o else '' }}>{{ o.replace('_', ' ') }}</option>{% endfor %}
+        </select>
+      </label>
+      <label>Building
+        <select name="walkup_or_elevator">
+          {% for o in walkup_options %}<option value="{{ o }}" {{ 'selected' if listing.walkup_or_elevator == o else '' }}>{{ o }}</option>{% endfor %}
+        </select>
+      </label>
+      <label>Bedroom window? {{ m.tristate_select('has_bedroom_window', listing.attributes.get('has_bedroom_window')) }}</label>
+      <label>Ground floor on busy st? {{ m.tristate_select('ground_floor_busy_street', listing.attributes.get('ground_floor_busy_street')) }}</label>
+      <label>Dishwasher? {{ m.tristate_select('dishwasher', listing.attributes.get('dishwasher')) }}</label>
+      <label>Good natural light? {{ m.tristate_select('good_light', listing.attributes.get('good_light')) }}</label>
+      <label>Cat-friendly? {{ m.tristate_select('cat_friendly', listing.attributes.get('cat_friendly')) }}</label>
+    </div>
+
+    <div class="checks">
+      <label class="check"><input type="checkbox" name="is_no_fee" {{ 'checked' if listing.is_no_fee else '' }}> No broker fee to tenant</label>
+      <label class="check"><input type="checkbox" name="tenant_hired_broker" {{ 'checked' if listing.tenant_hired_broker else '' }}> I hired this broker myself</label>
+      <label class="check"><input type="checkbox" name="is_rent_stabilized" {{ 'checked' if listing.is_rent_stabilized else '' }}> Rent-stabilized</label>
+    </div>
+
+    <label class="wide">Notes<textarea name="notes" rows="3">{{ listing.notes }}</textarea></label>
+    <button class="btn" type="submit">Add &amp; score this place</button>
+  </form>
+</section>

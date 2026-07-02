@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% import "_macros.html" as m %}
+{% block title %}Fossils{% endblock %}
+{% block content %}
+<section class="page-head">
+  <h1>Fossils</h1>
+  <p class="sub">Rejected places, kept forever with the reason at the time. Conditions change — a
+    place can become relevant again, so nothing is ever deleted.</p>
+</section>
+{% if not rows %}
+  <p class="empty">No fossils yet. Rejected places will rest here.</p>
+{% else %}
+<div class="cards">
+{% for row in rows %}
+  <article class="card fossil">
+    <div class="card-top">{{ m.fit_pill(row.score) }}</div>
+    <h2><a href="/listings/{{ row.listing.id }}">{{ row.listing.title or row.listing.address }}</a></h2>
+    <p class="meta">{{ row.listing.neighborhood }} · {{ row.listing.rent|money }}/mo</p>
+    {% if row.reason %}<p class="fossil-why">Rejected: “{{ row.reason }}”</p>{% endif %}
+    <form method="post" action="/listings/{{ row.listing.id }}/reconsider">
+      <button class="btn ghost" type="submit">Reconsider</button>
+    </form>
+  </article>
+{% endfor %}
+</div>
+{% endif %}
+{% endblock %}

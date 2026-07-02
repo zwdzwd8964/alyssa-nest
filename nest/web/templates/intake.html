@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block title %}Add a place{% endblock %}
+{% block content %}
+<section class="page-head">
+  <h1>Add a place</h1>
+  <p class="sub">Capture with one click from a listing you're viewing, paste the text, or type it in.
+    Nothing is invented — unknown fields stay blank for you to fill.</p>
+</section>
+
+<section class="panel">
+  <h3>One-click capture <small>— recommended</small></h3>
+  <p>Drag this button up to your bookmarks bar:
+    <a class="bookmarklet" href="{{ capture_bookmarklet }}" onclick="return false">🪺 Capture to Nest</a>
+  </p>
+  <p class="hint">Then, on any StreetEasy / Zillow / Apartments.com listing you have open, click it —
+    the page's details (including the itemized costs) come straight into Nest for review. It only ever
+    reads the page <em>you</em> chose to open: no crawling, and nothing that evades a site's
+    protections. Keep Nest running at <code>127.0.0.1:8000</code> for the button to reach it.</p>
+</section>
+
+<section class="panel">
+  <h3>Paste from a listing</h3>
+  <form hx-post="/intake/paste" hx-target="#listing-form" hx-swap="outerHTML">
+    <textarea name="text" rows="6" placeholder="Paste the listing text (rent, fees, laundry, subway, floor…) here"></textarea>
+    <button class="btn" type="submit">Parse &amp; fill the form ↓</button>
+  </form>
+  <p class="hint">Post-FARE, StreetEasy shows an itemized cost breakdown — copy that in and we'll read
+    it. We respect each platform's terms of service; no scraping.</p>
+</section>
+
+{% include "_listing_form.html" %}
+{% endblock %}

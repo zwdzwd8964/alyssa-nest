@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block title %}Memory{% endblock %}
+{% block content %}
+<section class="page-head">
+  <h1>Memory</h1>
+  <p class="sub">Everything {{ app_name }} has done and learned — intake, scores, feedback, weight
+    changes. Append-only; this is the fossil record of the system itself.</p>
+</section>
+{% if not decisions %}
+  <p class="empty">Nothing recorded yet.</p>
+{% else %}
+<ul class="log">
+{% for d in decisions %}
+  <li class="log-item log-{{ d.event_type }}">
+    <span class="log-type">{{ d.event_type.replace('_', ' ') }}</span>
+    <span class="log-sum">{{ d.summary }}</span>
+    <span class="log-when">{{ d.created_at }}</span>
+  </li>
+{% endfor %}
+</ul>
+{% endif %}
+{% endblock %}

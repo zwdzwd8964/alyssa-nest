@@ -1,0 +1,194 @@
+"""Nest v0 scoring engine: a transparent, data-driven weighted rule scorer.
+
+Every preference is a small spec (``Preference.params``) this engine interprets,
+so the preference set can grow from the UI without code changes. Nothing here is a
+black box — each preference produces exactly one ``DimensionScore`` explaining what
+it added and why, and NYC red flags from ``domain.nyc_rules`` are always attached.
+
+Supported ``params`` shapes:
+    {"mode": "category", "field": F, "good": [...], "ok": [...]}
+    {"mode": "condition", "cond": COND}
+
+Where COND is one of:
+    {"kind": "field_true",   "field": F}
+    {"kind": "field_false",  "field": F}
+    {"kind": "field_equals", "field": F, "value": V}
+    {"kind": "field_in",     "field": F, "values": [...]}
+    {"kind": "num_lte",      "field": F, "value": V | "value_from": SETTING}
+    {"kind": "num_gte",      "field": F, "value": V | "value_from": SETTING}
+    {"kind": "rule",         "rule": NAME}        # delegates to domain.nyc_rules
+
+Tier semantics:
+    must / nice     -> params describe the DESIRED state; earn a fraction of weight.
+    deal_breaker    -> params (condition) describe the BAD state; if present, block.
+"""
+from __future__ import annotations
+
+from ..domain import nyc_rules
+from ..models import get_field
+from .base import DimensionScore, ScoreResult, ScoringEngine
+from .registry import register
+
+
+@register
+class WeightedRuleScorer(ScoringEngine):
+    name = "weighted_rule_v0"
+    version = "weighted_rule_v0"
+
+    # -- public -------------------------------------------------------------
+    def score(self, listing, preferences: list, config: dict) -> ScoreResult:
+        nyc = nyc_rules.assess_listing(listing, config)
+        flags = list(nyc["flags"])          # NYC flags are always surfaced (honesty)
+        breakdown: list = []
+        earned = 0.0
+        possible = 0.0
+        blocked = False
+
+        for pref in preferences:
+            if not pref.active:
+                continue
+
+            if pref.tier == "deal_breaker":
+                dim, triggered = self._score_dealbreaker(pref, listing, config)
+                breakdown.append(dim)
+                if triggered is True:
+                    blocked = True
+                    flags.append({
+                        "level": "red", "code": f"dealbreaker_{pref.key}",
+                        "message": f"Deal-breaker present: {pref.label}.",
+                        "verify_hint": pref.rationale,
+                    })
+                elif triggered is None:
+                    flags.append({
+                        "level": "warn", "code": f"dealbreaker_unknown_{pref.key}",
+                        "message": f"Could not verify the '{pref.label}' deal-breaker — data missing.",
+                        "verify_hint": "Fill in this field to be sure.",
+                    })
+                continue
+
+            # must / nice
+            state, frac, detail = self._evaluate(pref, listing, config)
+            possible += pref.weight
+            if frac is None:
+                breakdown.append(DimensionScore(
+                    pref.key, pref.label, pref.tier, "unknown", 0.0, pref.weight,
+                    f"{detail} — no data yet, 0 of {pref.weight:g} pts.",
+                ))
+                if pref.tier == "must":
+                    flags.append({
+                        "level": "info", "code": f"must_unknown_{pref.key}",
+                        "message": f"Must-have '{pref.label}' is unverified (missing data).",
+                        "verify_hint": "",
+                    })
+            else:
+                pts = round(pref.weight * frac, 2)
+                earned += pts
+                breakdown.append(DimensionScore(
+                    pref.key, pref.label, pref.tier, state, pts, pref.weight,
+                    f"{detail} — {pts:g} of {pref.weight:g} pts.",
+                ))
+                if pref.tier == "must" and frac == 0:
+                    flags.append({
+                        "level": "warn", "code": f"must_unmet_{pref.key}",
+                        "message": f"Must-have not met: {pref.label}.",
+                        "verify_hint": pref.rationale,
+                    })
+
+        fit = round(100.0 * earned / possible, 1) if possible > 0 else 0.0
+        metrics = {
+            "fit": fit,
+            "earned": round(earned, 2),
+            "possible": round(possible, 2),
+            "upfront_cost": nyc["upfront_cost"]["total"],
+            "upfront_breakdown": nyc["upfront_cost"],
+            "lease_cost": nyc["lease_cost"],
+            "income": nyc["income"],
+            "income_status": nyc["income"]["status"],
+            "has_red_flag": nyc["has_red_flag"] or blocked,
+        }
+        return ScoreResult(
+            total=fit, blocked=blocked, breakdown=breakdown,
+            flags=flags, metrics=metrics, engine_version=self.version,
+        )
+
+    # -- deal-breakers ------------------------------------------------------
+    def _score_dealbreaker(self, pref, listing, config):
+        cond = pref.params.get("cond", {})
+        triggered = self._eval_cond(cond, listing, config)
+        if triggered is True:
+            dim = DimensionScore(pref.key, pref.label, pref.tier, "triggered", 0.0, 0.0,
+                                 f"Triggered: {pref.rationale or pref.label}.")
+        elif triggered is None:
+            dim = DimensionScore(pref.key, pref.label, pref.tier, "unknown", 0.0, 0.0,
+                                 "Could not check — data missing.")
+        else:
+            dim = DimensionScore(pref.key, pref.label, pref.tier, "clear", 0.0, 0.0,
+                                 "Clear — not triggered.")
+        return dim, triggered
+
+    # -- must / nice evaluation --------------------------------------------
+    def _evaluate(self, pref, listing, config):
+        params = pref.params or {}
+        mode = params.get("mode", "condition")
+        if mode == "category":
+            field = params["field"]
+            val = get_field(listing, field)
+            if val in (None, "", "unknown"):
+                return "unknown", None, f"{field} unknown"
+            if val in params.get("good", []):
+                return "good", 1.0, f"{field}: {val} (great)"
+            if val in params.get("ok", []):
+                return "ok", 0.5, f"{field}: {val} (acceptable)"
+            return "bad", 0.0, f"{field}: {val} (not ideal)"
+
+        # condition mode
+        cond = params.get("cond", {})
+        res = self._eval_cond(cond, listing, config)
+        field = cond.get("field")
+        val = get_field(listing, field) if field else None
+        tag = f" ({field}={val})" if field else ""
+        if res is None:
+            return "unknown", None, f"not enough data to check{tag}"
+        if res:
+            return "good", 1.0, f"met{tag}"
+        return "bad", 0.0, f"not met{tag}"
+
+    # -- condition evaluator (returns True / False / None=unknown) ----------
+    def _eval_cond(self, cond: dict, listing, config: dict):
+        kind = cond.get("kind")
+        if kind is None:
+            return None
+        if kind == "rule":
+            return nyc_rules.check_rule(cond.get("rule"), listing, config)
+
+        field = cond.get("field")
+        val = get_field(listing, field) if field else None
+
+        if kind == "field_true":
+            return None if val is None else bool(val) is True
+        if kind == "field_false":
+            return None if val is None else not bool(val)
+        if kind == "field_equals":
+            return None if val in (None, "", "unknown") else val == cond.get("value")
+        if kind == "field_in":
+            return None if val in (None, "", "unknown") else val in cond.get("values", [])
+        if kind in ("num_lte", "num_gte"):
+            if val in (None, ""):
+                return None
+            threshold = self._resolve_value(cond, config)
+            if threshold is None:
+                return None
+            try:
+                v = float(val)
+            except (TypeError, ValueError):
+                return None
+            return v <= float(threshold) if kind == "num_lte" else v >= float(threshold)
+        return None
+
+    @staticmethod
+    def _resolve_value(cond: dict, config: dict):
+        if "value" in cond:
+            return cond["value"]
+        if "value_from" in cond:
+            return config.get(cond["value_from"])
+        return None

@@ -1,0 +1,6 @@
+# Nest v0 — local-first, no cloud.
+# Storage is stdlib sqlite3; the rest is a thin FastAPI + Jinja2 web layer.
+fastapi>=0.110
+uvicorn>=0.29
+jinja2>=3.1
+python-multipart>=0.0.9

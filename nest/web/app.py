@@ -1,0 +1,314 @@
+"""FastAPI application: routes wiring the heart loop together.
+
+    set preferences -> add/paste listings -> score & rank -> compare
+        -> feedback (like/reject/save/undecided + reason) -> flows back -> record
+
+Every route is a thin adapter over ``repository`` / ``services`` / ``feedback``.
+"""
+from __future__ import annotations
+
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI, Query, Request
+from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
+from fastapi.templating import Jinja2Templates
+
+from .. import services
+from ..config import APP_NAME, STATIC_DIR, TEMPLATES_DIR
+from ..feedback import apply_feedback
+from ..models import FEEDBACK_KINDS, PREFERENCE_TIERS, Listing
+from ..repository import Repository
+from ..seed import DEFAULT_SETTINGS, ensure_seeded, load_samples
+from ..sources import available_sources, get_source
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # Seed default preferences + NYC placeholder settings on first run (never
+    # clobbers Alyssa's edits). No samples — her data stays clean.
+    ensure_seeded(Repository())
+    yield
+
+
+app = FastAPI(title=f"{APP_NAME} — apartment finder for Alyssa", lifespan=lifespan)
+app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
+
+
+# ---------------------------------------------------------------------------
+# Template helpers
+# ---------------------------------------------------------------------------
+def _money(value) -> str:
+    try:
+        return f"${float(value):,.0f}"
+    except (TypeError, ValueError):
+        return "—"
+
+
+templates.env.filters["money"] = _money
+templates.env.globals["app_name"] = APP_NAME
+templates.env.globals["tiers"] = PREFERENCE_TIERS
+
+# Fields the intake form exposes as select options.
+LAUNDRY_OPTIONS = ["unknown", "in_unit", "in_building", "none"]
+WALKUP_OPTIONS = ["unknown", "elevator", "walkup"]
+TRISTATE_OPTIONS = ["unknown", "yes", "no"]
+
+# One-click capture bookmarklet (North Star I4, amended): runs in the page Alyssa
+# is viewing, reads its JSON-LD + text, and POSTs to this local server. No crawling,
+# no anti-bot evasion — it only ever acts on a page she chose to open.
+CAPTURE_BOOKMARKLET = (
+    "javascript:(function(){var l=[];"
+    "document.querySelectorAll('script[type=\"application/ld+json\"]')"
+    ".forEach(function(s){l.push(s.textContent);});"
+    "var f=document.createElement('form');f.method='POST';"
+    "f.action='http://127.0.0.1:8000/capture';f.target='_blank';"
+    "function a(n,v){var i=document.createElement('input');i.type='hidden';"
+    "i.name=n;i.value=v;f.appendChild(i);}"
+    "a('url',location.href);a('title',document.title);"
+    "a('jsonld',JSON.stringify(l));"
+    "a('text',(document.body.innerText||'').slice(0,20000));"
+    "document.body.appendChild(f);f.submit();})();"
+)
+templates.env.globals["capture_bookmarklet"] = CAPTURE_BOOKMARKLET
+
+
+def repo() -> Repository:
+    return Repository()
+
+
+def _ctx(request: Request, **kw) -> dict:
+    base = {"request": request}
+    base.update(kw)
+    return base
+
+
+def _breakdown_by_tier(score) -> dict:
+    groups = {t: [] for t in PREFERENCE_TIERS}
+    if score:
+        for dim in score.breakdown:
+            groups.setdefault(dim.get("tier", "nice"), []).append(dim)
+    return groups
+
+
+# ---------------------------------------------------------------------------
+# Ranked listings (home)
+# ---------------------------------------------------------------------------
+@app.get("/", response_class=HTMLResponse)
+def home(request: Request, status: str = "shortlist"):
+    r = repo()
+    if status == "all":
+        statuses = None
+    elif status == "rejected":
+        statuses = ["rejected"]
+    else:  # "shortlist" — everything still in play
+        statuses = ["active", "liked", "saved", "undecided"]
+    pairs = services.ranked(r, statuses=statuses)
+    rows = [{"listing": l, "score": s} for l, s in pairs]
+    return templates.TemplateResponse(request, "listings.html", _ctx(
+        request, rows=rows, status=status,
+        settings=r.get_settings(), have_any=r.count_listings() > 0,
+    ))
+
+
+# ---------------------------------------------------------------------------
+# Listing detail + feedback
+# ---------------------------------------------------------------------------
+@app.get("/listings/{listing_id}", response_class=HTMLResponse)
+def listing_detail(request: Request, listing_id: int, fb: str = ""):
+    r = repo()
+    listing = r.get_listing(listing_id)
+    if listing is None:
+        return RedirectResponse("/", status_code=303)
+    score = r.latest_score(listing_id)
+    return templates.TemplateResponse(request, "listing_detail.html", _ctx(
+        request, listing=listing, score=score,
+        groups=_breakdown_by_tier(score),
+        feedback_history=r.list_feedback(listing_id),
+        reject_reason=r.latest_reject_reason(listing_id),
+        fb=fb,
+    ))
+
+
+@app.post("/listings/{listing_id}/feedback")
+async def submit_feedback(listing_id: int, request: Request):
+    form = await request.form()
+    kind = (form.get("kind") or "").strip()
+    reason = (form.get("reason") or "").strip()
+    r = repo()
+    # Guard against a malformed kind or a stale listing id — redirect gracefully
+    # rather than 500 (consistent with the detail route).
+    if kind not in FEEDBACK_KINDS or r.get_listing(listing_id) is None:
+        return RedirectResponse(f"/listings/{listing_id}", status_code=303)
+    apply_feedback(r, listing_id, kind, reason)
+    return RedirectResponse(f"/listings/{listing_id}?fb=ok", status_code=303)
+
+
+@app.post("/listings/{listing_id}/reconsider")
+def reconsider(listing_id: int):
+    r = repo()
+    from ..models import DecisionLog
+
+    r.set_listing_status(listing_id, "active")
+    r.log_decision(DecisionLog(
+        event_type="feedback", summary=f"Reconsidering listing {listing_id} (back to active).",
+        listing_id=listing_id, payload={"kind": "reconsider"},
+    ))
+    services.rescore_all(r, reason="reconsider")
+    return RedirectResponse(f"/listings/{listing_id}", status_code=303)
+
+
+# ---------------------------------------------------------------------------
+# Intake (manual + paste)
+# ---------------------------------------------------------------------------
+@app.get("/intake", response_class=HTMLResponse)
+def intake(request: Request):
+    return templates.TemplateResponse(request, "intake.html", _ctx(
+        request, listing=Listing(), sources=available_sources(),
+        laundry_options=LAUNDRY_OPTIONS, walkup_options=WALKUP_OPTIONS,
+        tristate_options=TRISTATE_OPTIONS,
+    ))
+
+
+@app.post("/intake/paste", response_class=HTMLResponse)
+async def intake_paste(request: Request):
+    form = await request.form()
+    fields = get_source("paste").build({"text": form.get("text", "")})
+    prefilled = Listing(**fields)
+    return templates.TemplateResponse(request, "_listing_form.html", _ctx(
+        request, listing=prefilled,
+        laundry_options=LAUNDRY_OPTIONS, walkup_options=WALKUP_OPTIONS,
+        tristate_options=TRISTATE_OPTIONS, parsed=True,
+    ))
+
+
+@app.post("/intake")
+async def intake_create(request: Request):
+    form = await request.form()
+    fields = get_source("manual").build(dict(form))
+    listing = Listing(**fields)
+    r = repo()
+    listing.id = r.add_listing(listing)
+    from ..models import DecisionLog
+
+    r.log_decision(DecisionLog(
+        event_type="intake", summary=f"Added '{listing.title or listing.address}' via {listing.source}.",
+        listing_id=listing.id, payload={"source": listing.source, "rent": listing.rent},
+    ))
+    services.score_and_store(r, listing)
+    return RedirectResponse(f"/listings/{listing.id}", status_code=303)
+
+
+@app.post("/capture", response_class=HTMLResponse)
+async def capture(request: Request):
+    """Receive a page captured by the browser bookmarklet, parse it, and show the
+    prefilled form for review before saving (honoring I2: nothing is auto-saved,
+    unknowns stay blank)."""
+    form = await request.form()
+    raw = {
+        "url": form.get("url", ""),
+        "title": form.get("title", ""),
+        "jsonld": form.get("jsonld", ""),
+        "text": form.get("text", ""),
+    }
+    fields = get_source("browser_capture").build(raw)
+    prefilled = Listing(**fields)
+    return templates.TemplateResponse(request, "capture_review.html", _ctx(
+        request, listing=prefilled, source_url=raw["url"],
+        laundry_options=LAUNDRY_OPTIONS, walkup_options=WALKUP_OPTIONS,
+        tristate_options=TRISTATE_OPTIONS, parsed=True,
+    ))
+
+
+# ---------------------------------------------------------------------------
+# Preferences + settings
+# ---------------------------------------------------------------------------
+@app.get("/preferences", response_class=HTMLResponse)
+def preferences(request: Request):
+    r = repo()
+    prefs = r.list_preferences()
+    by_tier = {t: [p for p in prefs if p.tier == t] for t in PREFERENCE_TIERS}
+    return templates.TemplateResponse(request, "preferences.html", _ctx(
+        request, by_tier=by_tier, settings=r.get_settings(), defaults=DEFAULT_SETTINGS,
+    ))
+
+
+@app.post("/preferences")
+async def update_preferences(request: Request):
+    form = await request.form()
+    r = repo()
+    # Update weights + active flags for each preference.
+    for pref in r.list_preferences():
+        weight_raw = form.get(f"weight_{pref.id}")
+        active = f"active_{pref.id}" in form
+        weight = None
+        if weight_raw not in (None, ""):
+            try:
+                weight = float(weight_raw)
+            except ValueError:
+                weight = None
+        r.update_preference_fields(pref.id, weight=weight, active=active)
+    # Update editable settings (numbers/bools/text).
+    for key in ("budget_min", "budget_max", "income_annual", "sqft_min", "sqft_max", "walkup_floor_limit"):
+        if form.get(key) not in (None, ""):
+            try:
+                r.set_setting(key, float(form.get(key)))
+            except ValueError:
+                pass
+    for key in ("commute_anchor", "living_setup", "unit_type", "target_area"):
+        if form.get(key) is not None:
+            r.set_setting(key, str(form.get(key)).strip())
+    r.set_setting("has_guarantor", "has_guarantor" in form)
+
+    from ..models import DecisionLog
+
+    r.log_decision(DecisionLog(
+        event_type="preference_edit", summary="Preferences / settings updated by hand.", payload={},
+    ))
+    services.rescore_all(r, reason="preferences edited")
+    return RedirectResponse("/preferences", status_code=303)
+
+
+# ---------------------------------------------------------------------------
+# Compare
+# ---------------------------------------------------------------------------
+@app.get("/compare", response_class=HTMLResponse)
+def compare(request: Request, ids: list[str] = Query(default=[])):
+    # The listings form submits repeated ?ids=1&ids=2&ids=3; also accept a single
+    # comma-separated value so hand-built /compare?ids=1,2 links keep working.
+    r = repo()
+    id_list = []
+    for chunk in ids:
+        for x in str(chunk).split(","):
+            if x.strip().isdigit():
+                id_list.append(int(x))
+    rows = []
+    for lid in id_list:
+        listing = r.get_listing(lid)
+        if listing:
+            rows.append({"listing": listing, "score": r.latest_score(lid)})
+    return templates.TemplateResponse(request, "compare.html", _ctx(request, rows=rows, ids=ids))
+
+
+# ---------------------------------------------------------------------------
+# Fossils (archived / rejected) + memory (decision log)
+# ---------------------------------------------------------------------------
+@app.get("/fossils", response_class=HTMLResponse)
+def fossils(request: Request):
+    r = repo()
+    pairs = services.ranked(r, statuses=["rejected"])
+    rows = [{"listing": l, "score": s, "reason": r.latest_reject_reason(l.id)} for l, s in pairs]
+    return templates.TemplateResponse(request, "fossils.html", _ctx(request, rows=rows))
+
+
+@app.get("/memory", response_class=HTMLResponse)
+def memory(request: Request):
+    return templates.TemplateResponse(request, "memory.html", _ctx(
+        request, decisions=repo().list_decisions(limit=300),
+    ))
+
+
+@app.post("/dev/load-samples")
+def dev_load_samples():
+    load_samples(repo())
+    return RedirectResponse("/", status_code=303)

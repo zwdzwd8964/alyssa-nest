@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% import "_macros.html" as m %}
+{% block title %}Compare{% endblock %}
+{% block content %}
+<a class="back" href="/">← all places</a>
+<h1>Side by side</h1>
+{% if not rows %}
+  <p class="empty">Pick a couple of places on the listings page and hit “Compare selected”.</p>
+{% else %}
+<div class="compare-wrap">
+<table class="compare">
+  <tr><th>Dimension</th>{% for r in rows %}<th><a href="/listings/{{ r.listing.id }}">{{ r.listing.title or r.listing.address }}</a></th>{% endfor %}</tr>
+  <tr><td>Fit</td>{% for r in rows %}<td>{{ m.fit_pill(r.score) }}</td>{% endfor %}</tr>
+  <tr><td>Rent / mo</td>{% for r in rows %}<td>{{ r.listing.rent|money }}</td>{% endfor %}</tr>
+  <tr><td>Move-in cost</td>{% for r in rows %}<td>{{ (r.score.metrics.get('upfront_cost') if r.score else None)|money }}</td>{% endfor %}</tr>
+  <tr><td>Neighborhood</td>{% for r in rows %}<td>{{ r.listing.neighborhood or '—' }}</td>{% endfor %}</tr>
+  <tr><td>Unit</td>{% for r in rows %}<td>{{ r.listing.unit_type or '—' }} · {{ r.listing.sqft or '—' }} sqft</td>{% endfor %}</tr>
+  <tr><td>Broker fee</td>{% for r in rows %}<td>{{ 'none' if r.listing.tenant_broker_fee == 0 else (r.listing.tenant_broker_fee|money) }}</td>{% endfor %}</tr>
+  <tr><td>Laundry</td>{% for r in rows %}<td>{{ r.listing.laundry.replace('_', ' ') }}</td>{% endfor %}</tr>
+  <tr><td>Building</td>{% for r in rows %}<td>{{ r.listing.walkup_or_elevator }}{% if r.listing.floor %}, fl {{ r.listing.floor }}{% endif %}</td>{% endfor %}</tr>
+  <tr><td>Subway</td>{% for r in rows %}<td>{{ r.listing.nearest_subway or '—' }}</td>{% endfor %}</tr>
+  <tr><td>Rent-stabilized</td>{% for r in rows %}<td>{{ 'yes' if r.listing.is_rent_stabilized else 'no' }}</td>{% endfor %}</tr>
+  <tr><td>Red flags</td>{% for r in rows %}<td>{% if r.score %}{{ r.score.flags|selectattr('level', 'equalto', 'red')|list|length }}{% else %}—{% endif %}</td>{% endfor %}</tr>
+  <tr><td>Deal-breaker</td>{% for r in rows %}<td>{{ 'BLOCKED' if r.score and r.score.blocked else 'clear' }}</td>{% endfor %}</tr>
+</table>
+</div>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,28 @@
+{# Shared UI fragments: fit pill, flag item, tri-state select. #}
+
+{% macro fit_pill(score) %}
+  {% if score is none %}
+    <span class="pill pill-none">not scored</span>
+  {% elif score.blocked %}
+    <span class="pill pill-blocked" title="A deal-breaker was triggered">&#9940; {{ score.total }}</span>
+  {% else %}
+    {% set cls = 'good' if score.total >= 70 else ('ok' if score.total >= 45 else 'low') %}
+    <span class="pill pill-{{ cls }}">{{ score.total }}<small>fit</small></span>
+  {% endif %}
+{% endmacro %}
+
+{% macro flag_item(f) %}
+  <li class="flag flag-{{ f.level }}">
+    <span class="flag-dot"></span>
+    <span class="flag-msg">{{ f.message }}{% if f.verify_hint %} <em class="verify">{{ f.verify_hint }}</em>{% endif %}</span>
+  </li>
+{% endmacro %}
+
+{% macro tristate_select(name, value) %}
+  {% set cur = 'yes' if value is true else ('no' if value is false else 'unknown') %}
+  <select name="{{ name }}">
+    {% for o in ['unknown', 'yes', 'no'] %}
+      <option value="{{ o }}" {{ 'selected' if cur == o else '' }}>{{ o }}</option>
+    {% endfor %}
+  </select>
+{% endmacro %}

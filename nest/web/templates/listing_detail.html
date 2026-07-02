@@ -1,0 +1,114 @@
+{% extends "base.html" %}
+{% import "_macros.html" as m %}
+{% block title %}{{ listing.title or 'Listing' }}{% endblock %}
+{% block content %}
+<a class="back" href="/">← all places</a>
+<article class="detail">
+  <header class="detail-head">
+    <div>
+      <h1>{{ listing.title or listing.address or 'Untitled place' }}</h1>
+      <p class="meta">{{ listing.neighborhood }} · {{ listing.unit_type }} · {{ listing.rent|money }}/mo
+        · <span class="status s-{{ listing.status }}">{{ listing.status }}</span></p>
+      {% if listing.url %}<p><a href="{{ listing.url }}" target="_blank" rel="noopener">source link ↗</a></p>{% endif %}
+    </div>
+    <div class="detail-score">{{ m.fit_pill(score) }}</div>
+  </header>
+
+  {% if fb == 'ok' %}
+  <div class="toast">Thanks — your feedback updated the preference model and re-ranked everything.
+    See <a href="/memory">Memory</a> for exactly what changed.</div>
+  {% endif %}
+
+  {% if score and score.blocked %}
+  <div class="banner blocked">This place trips a deal-breaker. It's kept here, honestly — so you
+    can decide with open eyes rather than being steered.</div>
+  {% endif %}
+
+  {% if score %}
+  <section class="panel">
+    <h3>The real numbers</h3>
+    {% set u = score.metrics.get('upfront_breakdown', {}) %}
+    <div class="cost-grid">
+      <div class="cost big"><span class="k">Move-in (upfront)</span><span class="v">{{ score.metrics.get('upfront_cost')|money }}</span></div>
+      <div class="cost"><span class="k">First month</span><span class="v">{{ u.get('first_month')|money }}</span></div>
+      <div class="cost"><span class="k">Security deposit</span><span class="v">{{ u.get('security_deposit')|money }}</span></div>
+      <div class="cost"><span class="k">Application fee</span><span class="v">{{ u.get('application_fee')|money }}</span></div>
+      {% if u.get('legitimate_broker_fee') %}<div class="cost"><span class="k">Broker fee (you hired)</span><span class="v">{{ u.get('legitimate_broker_fee')|money }}</span></div>{% endif %}
+      {% if u.get('contested_broker_fee') %}<div class="cost warn"><span class="k">Contested broker fee</span><span class="v">{{ u.get('contested_broker_fee')|money }}</span></div>{% endif %}
+    </div>
+    {% set lc = score.metrics.get('lease_cost', {}) %}
+    <p class="fine">Over a {{ lc.get('months') }}-month lease: ≈ {{ lc.get('grand_total_ex_deposit')|money }}
+      in rent + non-refundable fees (the {{ lc.get('refundable_deposit')|money }} deposit is refundable).
+      Income check: <strong class="inc-{{ score.metrics.get('income_status') }}">{{ score.metrics.get('income_status') }}</strong>.</p>
+  </section>
+  {% endif %}
+
+  {% if score and score.flags %}
+  <section class="panel">
+    <h3>What to know — the good and the bad</h3>
+    <ul class="flags">
+      {% for f in score.flags %}{{ m.flag_item(f) }}{% endfor %}
+    </ul>
+  </section>
+  {% endif %}
+
+  {% if score %}
+  <section class="panel">
+    <h3>Why this score
+      <small>({{ score.metrics.get('earned') }} of {{ score.metrics.get('possible') }} pts → {{ score.total }} fit)</small></h3>
+    {% for tier in tiers %}
+      {% set dims = groups.get(tier, []) %}
+      {% if dims %}
+      <h4 class="tier tier-{{ tier }}">{{ tier.replace('_', ' ') }}</h4>
+      <ul class="breakdown">
+        {% for d in dims %}
+        <li class="dim dim-{{ d.state }}">
+          <span class="dim-label">{{ d.label }}</span>
+          <span class="dim-detail">{{ d.detail }}</span>
+        </li>
+        {% endfor %}
+      </ul>
+      {% endif %}
+    {% endfor %}
+  </section>
+  {% endif %}
+
+  <section class="panel feedback">
+    <h3>How do you feel about it?</h3>
+    <form method="post" action="/listings/{{ listing.id }}/feedback">
+      <input class="reason" name="reason" placeholder="One line — what draws you in, or what puts you off? (optional)">
+      <div class="fb-buttons">
+        <button name="kind" value="like" class="btn like">♥ Like</button>
+        <button name="kind" value="save" class="btn save">☆ Save</button>
+        <button name="kind" value="undecided" class="btn undecided">? Undecided</button>
+        <button name="kind" value="reject" class="btn reject">✕ Reject</button>
+      </div>
+      <p class="hint">Your reason teaches {{ app_name }}: name a feature and it weighs that more.
+        Rejections are kept as fossils, never deleted.</p>
+    </form>
+    {% if reject_reason %}
+    <p class="fossil-note">Last rejected because: “{{ reject_reason }}” —
+      <form method="post" action="/listings/{{ listing.id }}/reconsider" style="display:inline">
+        <button class="link" type="submit">reconsider</button>
+      </form>
+    </p>
+    {% endif %}
+  </section>
+
+  {% if feedback_history %}
+  <section class="panel">
+    <h3>Your history with this place</h3>
+    <ul class="history">
+      {% for e in feedback_history %}
+      <li><span class="fb-kind k-{{ e.kind }}">{{ e.kind }}</span>
+        <span class="when">{{ e.created_at }}</span>{% if e.reason %} — “{{ e.reason }}”{% endif %}</li>
+      {% endfor %}
+    </ul>
+  </section>
+  {% endif %}
+
+  {% if listing.notes %}
+  <section class="panel"><h3>Notes</h3><p class="notes">{{ listing.notes }}</p></section>
+  {% endif %}
+</article>
+{% endblock %}

@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% import "_macros.html" as m %}
+{% block title %}Listings{% endblock %}
+{% block content %}
+<section class="page-head">
+  <h1>Places for {{ settings.get('user', 'Alyssa') }}</h1>
+  <p class="sub">Ranked by how well they fit right now. Deal-breakers sink to the bottom but stay
+    visible — nothing is hidden.</p>
+  <div class="filters">
+    <a class="chip {{ 'on' if status == 'shortlist' else '' }}" href="/?status=shortlist">Shortlist</a>
+    <a class="chip {{ 'on' if status == 'all' else '' }}" href="/?status=all">All</a>
+    <a class="chip {{ 'on' if status == 'rejected' else '' }}" href="/?status=rejected">Fossils</a>
+  </div>
+</section>
+
+{% if not rows %}
+  <div class="empty">
+    <p>No places here yet.</p>
+    <p>
+      <a class="btn" href="/intake">Add the first place</a>
+      {% if not have_any %}
+      <form method="post" action="/dev/load-samples" style="display:inline">
+        <button class="btn ghost" type="submit">Load 3 sample listings</button>
+      </form>
+      {% endif %}
+    </p>
+  </div>
+{% else %}
+<form action="/compare" method="get" id="cmp">
+  <div class="cards">
+  {% for row in rows %}
+    {% set l = row.listing %}{% set s = row.score %}
+    <article class="card {{ 'blocked' if s and s.blocked else '' }}">
+      <div class="card-top">
+        {{ m.fit_pill(s) }}
+        <label class="cmp"><input type="checkbox" name="ids" value="{{ l.id }}"> compare</label>
+      </div>
+      <h2><a href="/listings/{{ l.id }}">{{ l.title or l.address or 'Untitled place' }}</a></h2>
+      <p class="meta">{{ l.neighborhood }} · {{ l.unit_type }} · {{ l.rent|money }}/mo
+        · <span class="status s-{{ l.status }}">{{ l.status }}</span></p>
+      <ul class="quickfacts">
+        <li>{{ 'No fee' if l.is_no_fee and l.tenant_broker_fee == 0 else 'Has fee' }}</li>
+        <li>Laundry: {{ l.laundry.replace('_', ' ') }}</li>
+        <li>{{ l.walkup_or_elevator }}</li>
+        {% if s %}<li>Move-in ≈ {{ s.metrics.get('upfront_cost')|money }}</li>{% endif %}
+      </ul>
+      {% if s and s.flags %}
+        {% set reds = s.flags|selectattr('level', 'equalto', 'red')|list %}
+        {% if reds %}<p class="redflag">⚠ {{ reds[0].message }}</p>{% endif %}
+      {% endif %}
+    </article>
+  {% endfor %}
+  </div>
+  <div class="cmp-bar"><button class="btn" type="submit">Compare selected</button></div>
+</form>
+{% endif %}
+{% endblock %}
