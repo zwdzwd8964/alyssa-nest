@@ -2,8 +2,9 @@
 
 A small bookmarklet (served from the intake page) runs in the context of the
 listing page she already has open — logged in, viewing it as a normal human — and
-posts the page's structured data to Nest. This is the North Star's I4 (amended)
-data pathway: active acquisition within a lawful, non-abusive floor. It does no
+posts the page's structured data to Nest. This is the amended data pathway (North
+Star M3; the former immutable I4 was removed in v1.2): active acquisition within a
+lawful, non-abusive floor. It does no
 crawling, defeats no anti-bot measure, and only ever acts on a page she chose to
 open.
 

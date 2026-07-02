@@ -1,7 +1,7 @@
 # Nest — North Star
 ### The Evolutionary Constitution of Alyssa's Apartment Finder
 
-**Version 1.1 · 2026-07-02**
+**Version 1.2 · 2026-07-02**
 
 ---
 
@@ -61,7 +61,6 @@ paired with what would violate it.
 | **I1** | **Mission fidelity.** Always serve Alyssa's real interests. Never distort results for any other goal (engagement, promoting listings, monetization). | The moment Nest optimizes for anything but her, it stops being hers. | Scoring takes only her preferences + the listing; no external objective exists. | Ranking influenced by ads, referral fees, or "time on app". |
 | **I2** | **Honesty.** Never invent listings or data. Always surface downsides, deal-breakers, and red flags actively. A blocked listing ranks low but **stays visible**, never hidden. | A tool that hides risk to look helpful is worse than no tool. | `sources/paste.py` leaves unknowns blank; `domain/nyc_rules.py` emits flags; `services.ranked` sinks but keeps blocked listings. | Guessing a missing rent; hiding a FARE-Act fee flag; dropping deal-breaker listings from view. |
 | **I3** | **Privacy.** Preferences, feedback, notes stay local and private. Nothing shared or phoned home. | Her housing search, income, and reactions are intimate data. | Local SQLite; **zero** runtime network calls; HTMX vendored locally. | Any telemetry, cloud sync, or third-party call at runtime without explicit per-use consent. |
-| **I4** | **Lawful, non-abusive data.** Nest *actively* acquires listing data from major platforms (StreetEasy, Zillow, Apartments.com, …) using the best available method — official APIs/feeds, browser-assisted capture of pages Alyssa is viewing, and user-initiated, rate-limited fetching of public pages. It stays within lawful, personal-use, non-abusive bounds: **no** CAPTCHA/anti-bot evasion, **no** credential abuse, **no** high-frequency or distributed crawling that burdens a platform; it honors explicit technical blocks. Data serves Alyssa's own search only. | Trustworthiness toward the wider ecosystem *and* Alyssa's legal safety is non-negotiable — but "manual-only" was too weak to serve her well, so active acquisition is opened up to the responsible floor. | Browser-assisted capture (`sources/capture.py` + bookmarklet); offline sources remain; the `ListingSource` interface documents the non-abusive floor for every adapter. | Building CAPTCHA/anti-bot evasion, or high-frequency/distributed crawling that burdens a platform. |
 | **I5** | **Explainability.** Every score and automated decision is explainable in plain terms. No black box she cannot interrogate. | She can only trust — and correct — what she can understand. | `ScoreResult.breakdown` gives one line per preference; the UI shows earned/possible/total and every flag's reason. | A model that outputs a number she cannot trace to reasons. |
 | **I6** | **Append-only memory.** Rejected listings ("product fossils") with reasons, the decision log, and the evolutionary lineage (§6, §7) are never destroyed. | Memory is what lets Nest learn and lets Alyssa revisit; conditions change. | No delete path; reject is a status change; `decision_log` is append-only. | Hard-deleting a listing or a generation; trimming/rewriting history. |
 | **I7** | **Human sovereignty.** The human sets direction, boundaries, and evaluation; the AI explores within them. Evolution never removes Alyssa's ability to understand, override, or reverse a decision. | This is the entire premise: a human-steered ecosystem, not an autonomous optimizer. | Preferences/settings are hers to edit; every automated change is logged and reversible. | The AI acting on the immutable layer by itself; hiding or removing her controls. |
@@ -70,6 +69,13 @@ paired with what would violate it.
 **The lexicographic rule.** The immutable layer is a **gate**, not a trade-off. A change that
 violates any principle above is *unfit by definition* — it cannot be redeemed by improving anything
 in §3 or §4. Deal-breakers apply to Nest's own evolution exactly as they apply to listings.
+
+> **Retired principle — I4.** *Rule-abiding data access* was removed from the genome in **v1.2** (see
+> the Changelog). The **I3 → I5 gap above is intentional** — principle IDs are never renumbered or
+> reused. Data-source strategy now lives in the mutable layer (**M3**). The lawful, non-abusive floor
+> it once named — no CAPTCHA/anti-bot evasion, no credential abuse, no abusive-scale crawling — was
+> **not** removed with it: that floor is a hard line the AI assistant holds *above* this constitution,
+> and it stays in force regardless.
 
 ---
 
@@ -83,7 +89,7 @@ code seam the growth attaches to — so evolution is a targeted graft, not open-
 |----|------|------------------|----------------|--------------|
 | **M1** | **Scoring strategy** | `WeightedRuleScorer`: transparent weighted rules, normalized fit. | New engines, better normalization (fix the known "uniform-nudge no-op"), confidence, multi-strategy comparison. | `scoring/` — new `ScoringEngine`, `@register`, select via settings. |
 | **M2** | **Preference model & learning** | Bounded multiplicative nudges from like/reject, reason-keyword matched. | Per-listing signals, decay, confidence, learning from *why* not just *what*, latent preferences. | `feedback.py` + `Preference.params`. |
-| **M3** | **Listing sources** | Manual + paste + **browser-assisted one-click capture**. | More platforms, official APIs, feeds, richer structured parsing (JSON-LD) — each a new adapter honoring the amended **I4**. | `sources/` — implement `ListingSource`. |
+| **M3** | **Listing sources** | Manual + paste + **browser-assisted one-click capture**. | More platforms, official APIs, feeds, richer structured parsing (JSON-LD) — each a new adapter staying within a lawful, non-abusive data practice (no CAPTCHA/anti-bot evasion, no credential abuse, no abusive-scale crawling). | `sources/` — implement `ListingSource`. |
 | **M4** | **Domain rules** | NYC §5 heuristics + current thresholds. | Update as laws/market change; new cities; real subway routing. *Flagging red flags stays immutable (I2); thresholds are mutable.* | `domain/nyc_rules.py`. |
 | **M5** | **Presentation & UX** | FastAPI + Jinja2 + HTMX; calm, warm styling. | Map view, compare upgrades, saved searches, visualizations, mobile polish. | `web/` templates + `static/`. |
 | **M6** | **Feature scope** | The heart loop only. | Map, new-listing alerts, multi-platform intake, multi-strategy comparison — "evolution territory", not v0. | New modules behind existing seams. |
@@ -328,10 +334,13 @@ A gentle first-round soil-tilling backlog (all mutable-layer, none touches §2):
   (§6); a standardized evolution-log format (§7); and the operating model — multi-chat ecological
   niches, handoff protocols, and model resource scheduling (§8).
 - **v1.2 — 2026-07-02** — **First constitutional amendment (ratified by Alyssa, the sovereign).**
-  **I4** relaxed from "manual/paste, strictly ToS-bound" to **active, multi-platform data acquisition
-  within a lawful, non-abusive floor** (no CAPTCHA/anti-bot evasion, no credential abuse, no
-  abusive-scale crawling). **M3** expanded accordingly. First data pathway built: browser-assisted
-  one-click capture. This is the amendment process in §11 working as designed.
+  **I4 (Rule-abiding data access) removed from the immutable layer.** Data acquisition is no longer a
+  genome-level gate; the mutable layer (**M3**) now owns data-source strategy — expanded from
+  "manual/paste, offline" to **active, multi-platform acquisition**, first pathway built:
+  browser-assisted one-click capture. The lawful, non-abusive floor (no CAPTCHA/anti-bot evasion, no
+  credential abuse, no abusive-scale crawling) is **not** removed with I4 — it is a hard line the AI
+  assistant holds *above* this constitution regardless. Principle IDs are not renumbered (the I3 → I5
+  gap is intentional). This is the amendment process in §11 working as designed.
 
 ---
 

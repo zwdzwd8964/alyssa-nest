@@ -54,7 +54,7 @@ LAUNDRY_OPTIONS = ["unknown", "in_unit", "in_building", "none"]
 WALKUP_OPTIONS = ["unknown", "elevator", "walkup"]
 TRISTATE_OPTIONS = ["unknown", "yes", "no"]
 
-# One-click capture bookmarklet (North Star I4, amended): runs in the page Alyssa
+# One-click capture bookmarklet (North Star M3; former immutable I4 removed in v1.2): runs in the page Alyssa
 # is viewing, reads its JSON-LD + text, and POSTs to this local server. No crawling,
 # no anti-bot evasion — it only ever acts on a page she chose to open.
 CAPTURE_BOOKMARKLET = (

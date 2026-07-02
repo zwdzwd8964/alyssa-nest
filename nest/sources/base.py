@@ -5,11 +5,13 @@ Adding a real platform later (StreetEasy, Zillow, ...) means writing a new
 into a dict of ``Listing`` field values (partial is fine; unknown fields are left
 for hand-filling, honoring "leave them hand-fillable").
 
-Data-access hard limit (North Star I4, amended v1.2): a source may actively acquire
-data from major platforms, but only within a lawful, personal-use, non-abusive
-floor — no CAPTCHA/anti-bot evasion, no credential abuse, no high-frequency or
-distributed crawling that burdens a platform. Prefer browser-assisted capture and
-official APIs. Sources: manual entry, paste parse, and browser-assisted capture.
+Data-access practice (North Star M3, mutable — the former immutable I4 was removed in
+v1.2): a source may actively acquire data from major platforms, but only within a
+lawful, personal-use, non-abusive floor — no CAPTCHA/anti-bot evasion, no credential
+abuse, no high-frequency or distributed crawling that burdens a platform. That floor
+is a hard line the assistant holds above the constitution, not an I4 gate. Prefer
+browser-assisted capture and official APIs. Sources: manual entry, paste parse, and
+browser-assisted capture.
 """
 from __future__ import annotations
 

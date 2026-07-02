@@ -132,7 +132,9 @@ re-score-all).
 - **Privacy** — all data is local; there is no network call at runtime.
 - **Lawful, non-abusive data** — Nest may actively fetch from major platforms (browser-assisted
   one-click capture first), within a lawful, personal-use, non-abusive floor: no CAPTCHA/anti-bot
-  evasion and no abusive-scale crawling (see [NORTH_STAR.md](NORTH_STAR.md) I4).
+  evasion and no abusive-scale crawling. Data-source strategy is the mutable layer's
+  ([NORTH_STAR.md](NORTH_STAR.md) M3); the non-abusive floor is a line the assistant holds regardless.
+  (The former immutable principle I4 was removed in v1.2.)
 
 ---
 
