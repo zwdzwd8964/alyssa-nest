@@ -8,14 +8,25 @@
 </section>
 
 <section class="panel">
-  <h3>One-click capture <small>— recommended</small></h3>
-  <p>Drag this button up to your bookmarks bar:
-    <a class="bookmarklet" href="{{ capture_bookmarklet }}" onclick="return false">🪺 Capture to Nest</a>
-  </p>
-  <p class="hint">Then, on any StreetEasy / Zillow / Apartments.com listing you have open, click it —
-    the page's details (including the itemized costs) come straight into Nest for review. It only ever
-    reads the page <em>you</em> chose to open: no crawling, and nothing that evades a site's
-    protections. Keep Nest running at <code>127.0.0.1:8000</code> for the button to reach it.</p>
+  <h3>Capture from StreetEasy <small>— browse, and candidates come to you</small></h3>
+  <p>You browse StreetEasy in your <em>own</em> browser (where you pass its checks naturally, as a
+    human); Nest reads the page you're looking at and pulls the listings out of it. It never fetches
+    StreetEasy from code and defeats no anti-bot — a person loads every page. Three ways, most
+    automatic first:</p>
+  <ol class="channels">
+    <li><b>Browser extension (automatic).</b> Load the unpacked <code>extension/</code> folder at
+      <code>chrome://extensions</code> (turn on Developer mode → Load unpacked). Then just browse
+      StreetEasy — search and listing pages are captured on their own.</li>
+    <li><b>Bookmarklet (one click).</b> Drag this to your bookmarks bar:
+      <a class="bookmarklet" href="{{ capture_bookmarklet }}" onclick="return false">🪺 Capture to Nest</a>
+      then click it on any StreetEasy search or listing page.</li>
+    <li><b>Save-As import (fallback).</b> Save the page (Ctrl+S → "Webpage, Complete") and drop the
+      file at <a href="/import">/import</a>.</li>
+  </ol>
+  <p class="hint">A <b>search</b> page adds many <b>unverified</b> stubs (rent / beds / address); open a
+    listing's own <b>detail</b> page and capture it to fill the FARE-Act broker fee, deposit, and
+    rent-stabilized truth — those live only on the detail page. Unknown fields stay blank; nothing is
+    invented. Keep Nest running at <code>127.0.0.1:8000</code>.</p>
 </section>
 
 <section class="panel">

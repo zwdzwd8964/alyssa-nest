@@ -1,6 +1,11 @@
-# Nest v0 — local-first, no cloud.
+# Nest — local-first, no cloud.
 # Storage is stdlib sqlite3; the rest is a thin FastAPI + Jinja2 web layer.
 fastapi>=0.110
 uvicorn>=0.29
 jinja2>=3.1
 python-multipart>=0.0.9
+# G3: robust parsing of captured StreetEasy pages (search cards + detail
+# __NEXT_DATA__). lxml is the preferred backend; se_parser falls back to the
+# stdlib html.parser if it is absent.
+beautifulsoup4>=4.12
+lxml>=5.0

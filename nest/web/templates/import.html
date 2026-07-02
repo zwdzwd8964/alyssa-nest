@@ -1,0 +1,53 @@
+{% extends "base.html" %}
+{% block title %}Import a saved page{% endblock %}
+{% block content %}
+<section class="page-head">
+  <h1>Import a saved StreetEasy page</h1>
+  <p class="sub">The Save-As fallback — for when the extension isn't installed and the bookmarklet
+    can't reach Nest. Save the page from your browser (<b>Ctrl+S</b> → "Webpage, Complete", or "Single
+    File" if offered), then choose the <code>.html</code> file here. It is read locally in your browser
+    and sent straight to Nest — nothing leaves your machine.</p>
+</section>
+
+<section class="panel">
+  <p><input type="file" id="nestFile" accept=".html,.htm"></p>
+  <p id="nestStatus" class="hint"></p>
+  <p class="hint">This works because <em>you</em> saved the page from your own browser session — there is
+    no automated request and no anti-bot to defeat.</p>
+</section>
+
+<script>
+(function () {
+  var input = document.getElementById('nestFile');
+  var status = document.getElementById('nestStatus');
+  input.addEventListener('change', function () {
+    var file = input.files && input.files[0];
+    if (!file) { return; }
+    status.textContent = 'Reading ' + file.name + ' ...';
+    var reader = new FileReader();
+    reader.onerror = function () { status.textContent = 'Could not read that file.'; };
+    reader.onload = function () {
+      var payload = { url: '', title: file.name, kind: 'auto', html: String(reader.result || '') };
+      status.textContent = 'Importing ' + file.name + ' ...';
+      fetch('/capture', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      }).then(function (r) {
+        return r.json().catch(function () { return null; });
+      }).then(function (j) {
+        if (j && j.ok !== false) {
+          status.innerHTML = 'Imported: +' + j.added + ' new, ' + j.enriched +
+            ' enriched. Total ' + j.total + '. <a href="/">See your Listings →</a>';
+        } else {
+          status.textContent = 'Import failed.';
+        }
+      }).catch(function (e) {
+        status.textContent = 'Import failed: ' + (e && e.message ? e.message : e);
+      });
+    };
+    reader.readAsText(file, 'utf-8');
+  });
+})();
+</script>
+{% endblock %}

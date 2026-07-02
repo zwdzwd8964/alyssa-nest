@@ -158,6 +158,51 @@ class Repository:
         finally:
             conn.close()
 
+    def get_listing_by_url(self, url: str) -> Optional[Listing]:
+        """The earliest listing stored under this exact url, or None. Used to
+        dedupe/enrich captures (a detail capture finds the search-created stub)."""
+        if not url:
+            return None
+        conn = self._conn()
+        try:
+            r = conn.execute(
+                "SELECT * FROM listings WHERE url = ? ORDER BY id LIMIT 1", (url,)
+            ).fetchone()
+            return _listing_from_row(r) if r else None
+        finally:
+            conn.close()
+
+    def update_listing(self, listing: Listing) -> None:
+        """Overwrite a stored listing's columns by id (used to persist an
+        enrichment merge). Tri-state fee columns store NULL for unknown."""
+        conn = self._conn()
+        try:
+            conn.execute(
+                """
+                UPDATE listings SET
+                    title=?, address=?, neighborhood=?, unit_type=?, bedrooms=?, sqft=?, rent=?,
+                    is_no_fee=?, tenant_broker_fee=?, tenant_hired_broker=?, is_rent_stabilized=?,
+                    floor=?, walkup_or_elevator=?, laundry=?, nearest_subway=?, subway_lines=?,
+                    security_deposit=?, application_fee=?, utilities_included=?, lease_length_months=?,
+                    source=?, url=?, notes=?, attributes=?, status=?
+                WHERE id=?
+                """,
+                (
+                    listing.title, listing.address, listing.neighborhood, listing.unit_type,
+                    listing.bedrooms, listing.sqft, listing.rent,
+                    _ib(listing.is_no_fee), listing.tenant_broker_fee,
+                    _ib(listing.tenant_hired_broker), _ib(listing.is_rent_stabilized),
+                    listing.floor, listing.walkup_or_elevator, listing.laundry,
+                    listing.nearest_subway, listing.subway_lines, listing.security_deposit,
+                    listing.application_fee, listing.utilities_included, listing.lease_length_months,
+                    listing.source, listing.url, listing.notes,
+                    json.dumps(listing.attributes), listing.status, listing.id,
+                ),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
     def list_listings(self, statuses: Optional[list] = None) -> list:
         conn = self._conn()
         try:

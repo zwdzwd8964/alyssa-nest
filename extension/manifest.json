@@ -1,0 +1,28 @@
+{
+  "manifest_version": 3,
+  "name": "Nest StreetEasy Capture",
+  "version": "1.0.0",
+  "description": "Locally captures the StreetEasy pages you browse and sends the rendered HTML to your private Nest server (127.0.0.1:8000). No external calls, no automation.",
+  "permissions": [
+    "webNavigation"
+  ],
+  "host_permissions": [
+    "http://127.0.0.1:8000/*",
+    "http://localhost:8000/*",
+    "*://*.streeteasy.com/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "*://*.streeteasy.com/*"
+      ],
+      "js": [
+        "content.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ]
+}

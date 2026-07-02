@@ -123,6 +123,89 @@ def discover_and_stage(repo: Repository, provider_names, criteria: dict) -> dict
     return summary
 
 
+def _known(field: str, val) -> bool:
+    """Is this value a *known* value (not the unknown sentinel for its kind)?
+    Used by capture enrichment so a detail page fills a stub's unknowns without
+    ever overwriting an already-known value (I2)."""
+    if val is None:
+        return False
+    if field in ("laundry", "walkup_or_elevator"):
+        return str(val) != "unknown"
+    if isinstance(val, str):
+        return val.strip() != ""
+    if field == "rent":
+        return val != 0
+    return True
+
+
+def _merge_enrich(existing, new_fields: dict):
+    """Fill only currently-UNKNOWN columns of ``existing`` with new known values,
+    and merge new attribute keys. Never clobbers a known value. Returns
+    (merged_listing, changed)."""
+    import copy
+
+    merged = copy.deepcopy(existing)
+    changed = False
+    for field, val in new_fields.items():
+        if field == "attributes":
+            for ak, av in (val or {}).items():
+                if av is not None and ak not in merged.attributes:
+                    merged.attributes[ak] = av
+                    changed = True
+            continue
+        if field in ("id", "status", "source", "created_at") or not hasattr(merged, field):
+            continue
+        if _known(field, getattr(merged, field)):
+            continue                      # already known — never clobber
+        if _known(field, val):
+            setattr(merged, field, val)
+            changed = True
+    return merged, changed
+
+
+def ingest_capture(repo: Repository, url, title, kind, html) -> dict:
+    """Turn a captured StreetEasy page (human-loaded in the user's OWN browser —
+    never fetched by code) into Nest listings.
+
+    A SEARCH page yields many candidate stubs (rent/beds/address, fee fields left
+    unknown -> they show as 'unverified'); a DETAIL page yields one listing whose
+    fee/deposit/stabilization fields ENRICH the matching stub (search -> unverified,
+    detail -> verified) without clobbering known values. Every new/updated listing
+    is scored. Returns {ok, parsed, added, enriched, total}."""
+    import dataclasses
+
+    from .sources.streeteasy import parse_and_map
+
+    config = get_config(repo)
+    valid = {f.name for f in dataclasses.fields(Listing)}
+    parsed = parse_and_map(html or "", url or "", kind or "auto")
+
+    added = enriched = 0
+    for fields in parsed:
+        u = (fields.get("url") or "").strip()
+        existing = repo.get_listing_by_url(u) if u else None
+        if existing is not None:
+            merged, changed = _merge_enrich(existing, fields)
+            if changed:
+                repo.update_listing(merged)
+                score_and_store(repo, merged, config=config, log=False)
+                enriched += 1
+            continue
+        listing = Listing(**{k: v for k, v in fields.items() if k in valid})
+        listing.status = "active"
+        listing.id = repo.add_listing(listing)
+        repo.log_decision(DecisionLog(
+            event_type="intake",
+            summary=f"Captured '{listing.title or listing.address or u}' from StreetEasy "
+                    f"({kind or 'auto'} page, human-loaded).",
+            listing_id=listing.id, payload={"source": "streeteasy", "kind": kind},
+        ))
+        score_and_store(repo, listing, config=config, log=False)
+        added += 1
+    return {"ok": True, "parsed": len(parsed), "added": added,
+            "enriched": enriched, "total": repo.count_listings()}
+
+
 def ranked(repo: Repository, statuses: Optional[list] = None, filters: Optional[dict] = None) -> list:
     """Return [(listing, latest_score)] ordered for the ranked view: clear
     listings first by fit (desc); deal-breaker-blocked ones last but still shown

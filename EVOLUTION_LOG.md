@@ -154,3 +154,59 @@ Conventions:
   capture against post-FARE StreetEasy lazy-loaded cost panels (JSON-LD lacks the fee fields; text
   heuristics need updating); consider a preference-learning generation that learns from search / save /
   feedback behavior. Pick mode remains reserved for the scoring-strategy (M1) head-to-head.
+
+### G3 — StreetEasy capture toolkit (direct integration)
+
+- **Generation ID:** G3
+- **Parent version(s):** G2
+- **Child variants:** none — a direct, human-specified integration, not a competitive round. Target:
+  merge the lawful, human-assisted StreetEasy capture toolkit prototyped in `data_test/` into the main
+  program. (G2's RentCast/Brave discovery was kept, not deleted — reserved for future use.)
+- **Mutation description:** §5 *New-source / intake-first* + a bold restructure of capture. Port the
+  LAWFUL half of the `data_test/` toolkit into Nest: the robust `se_parser` (search cards → many stubs;
+  detail `__NEXT_DATA__`/ld+json → the FARE-Act fee / deposit / rent-stabilized fields), a browser
+  extension, a rewritten html bookmarklet, and a Save-As import — all wired into Nest's own FastAPI
+  `/capture` + repository so captures become first-class, scored Nest listings. New dependency:
+  beautifulsoup4 + lxml (M8, stated reason: reliable detail-page parsing).
+- **Mode:** Open — a single human-approved integration (the design was already settled by the prior
+  informed HYBRID decision), not a tournament.
+- **The hard boundary (held):** the `data_test/` EVASION half (patchright stealth defeating PerimeterX:
+  `scrape_streeteasy.py`, `probe_streeteasy.py`, `discover.py`, `scrape_detail_clickthrough.py`) was
+  **NOT productionized** — it stays a local, git-ignored feasibility fossil. The "no CAPTCHA/anti-bot
+  evasion" floor (the assistant's hard line above the constitution) holds, faithful to
+  `data_test/EVASION_DECISION.md`. The lawful toolkit is in fact STRICTLY BETTER for the goal: because
+  a human loads each page, it reaches the DETAIL pages (where the fee/deposit data lives) that the
+  evasion path was blocked from.
+- **What shipped:**
+  - `nest/sources/se_parser.py` (BeautifulSoup): search-card + defensive detail `__NEXT_DATA__`/ld+json
+    parsing, token-aware key matching (no fabricated values), unknown → None.
+  - `nest/sources/streeteasy.py`: maps se_parser output onto Nest tri-state fields. A search card only
+    asserts `is_no_fee` when a "no fee" badge is present (absence = unknown, never "has fee"); the
+    decisive fee fields are detail-only.
+  - `repository.get_listing_by_url` + `update_listing`; `services.ingest_capture` — a SEARCH page adds
+    many unverified stubs; a DETAIL page ENRICHES the matching stub (fill-unknowns-only, never clobber),
+    turning it verified. Every new/updated listing is scored.
+  - `/capture` route rewritten: accepts `{url,title,kind,html}` (JSON or form), parses + ingests,
+    returns `{ok,added,enriched,total}`; CORS scoped to the StreetEasy origins the bookmarklet posts
+    from + an OPTIONS / Private-Network preflight. New html bookmarklet; a Save-As `/import` page; the
+    ported browser extension (`extension/`, endpoint → 127.0.0.1:8000). Intake page rewritten to explain
+    the three lawful capture channels.
+  - Composes with the G2 honesty foundation: a captured search stub is "unverified — capture to
+    confirm" until a detail capture fills its fees.
+- **Scores (§4):** Gate PASS — no evasion; honesty preserved end-to-end (verified on the real saved
+  StreetEasy page: 14 stubs, zero fabricated fees); privacy held (captures are human-loaded pages, no
+  code fetch; CORS loopback-only); English; explainable. Not a competitive round → no head-to-head
+  weighting. Fitness: a large jump in *serves-her-real-interest* (real NYC listings + the detail fee
+  data the evasion path couldn't reach) and *evolvability*, at the cost of one new dependency (M8).
+- **Selection result:** survived — integrated on `main`.
+- **Fossil status:** living = the lawful capture toolkit inside Nest. Fossil (kept local, git-ignored,
+  NOT merged): the `data_test/` evasion scrapers.
+- **Tests:** 54 pass (se_parser mapping honesty, search→detail enrichment, `/capture` route + CORS).
+  End-to-end smoke verified against the real saved StreetEasy search page.
+- **Human notes:** Director changed course from G2's RentCast/Brave discovery focus (kept for future)
+  to the `data_test/` capture approach; the useful lawful half was merged, the evasion half declined at
+  the assistant's hard line.
+- **Next-generation recommendation:** smoother in-app review of extension auto-captures; soft-duplicate
+  FLAGGING (building + beds + rent, never auto-merge) from capture_db's design; broaden capture parsing
+  to other lawful sources. The standing G2/G3 backlog holds: per-BBL DHCR enrichment, capture robustness
+  vs. lazy-loaded cost panels, and a preference-learning generation.

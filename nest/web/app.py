@@ -11,7 +11,7 @@ from contextlib import asynccontextmanager
 from typing import Optional
 
 from fastapi import FastAPI, Query, Request
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
@@ -55,23 +55,44 @@ LAUNDRY_OPTIONS = ["unknown", "in_unit", "in_building", "none"]
 WALKUP_OPTIONS = ["unknown", "elevator", "walkup"]
 TRISTATE_OPTIONS = ["unknown", "yes", "no"]
 
-# One-click capture bookmarklet (North Star M3; former immutable I4 removed in v1.2): runs in the page Alyssa
-# is viewing, reads its JSON-LD + text, and POSTs to this local server. No crawling,
-# no anti-bot evasion — it only ever acts on a page she chose to open.
+# One-click capture bookmarklet (North Star M3; the non-abusive floor holds): runs
+# in the StreetEasy page the user is viewing, reads the ALREADY-RENDERED HTML, and
+# POSTs it to this local server for se_parser to parse. It never fetches StreetEasy
+# from code and defeats no anti-bot check — a human loaded the page.
 CAPTURE_BOOKMARKLET = (
-    "javascript:(function(){var l=[];"
-    "document.querySelectorAll('script[type=\"application/ld+json\"]')"
-    ".forEach(function(s){l.push(s.textContent);});"
-    "var f=document.createElement('form');f.method='POST';"
-    "f.action='http://127.0.0.1:8000/capture';f.target='_blank';"
-    "function a(n,v){var i=document.createElement('input');i.type='hidden';"
-    "i.name=n;i.value=v;f.appendChild(i);}"
-    "a('url',location.href);a('title',document.title);"
-    "a('jsonld',JSON.stringify(l));"
-    "a('text',(document.body.innerText||'').slice(0,20000));"
-    "document.body.appendChild(f);f.submit();})();"
+    "javascript:(function(){"
+    "var P={url:location.href,title:document.title,kind:'auto',"
+    "html:document.documentElement.outerHTML};"
+    "function fb(){alert('Nest capture: could not reach the local server. Make sure Nest "
+    "is running (python run.py) at 127.0.0.1:8000, then retry \\u2014 or install the browser "
+    "extension, or save the page (Ctrl+S) and import it at 127.0.0.1:8000/import.');}"
+    "try{fetch('http://127.0.0.1:8000/capture',{method:'POST',mode:'cors',"
+    "headers:{'Content-Type':'application/json'},body:JSON.stringify(P)})"
+    ".then(function(r){if(!r.ok){throw new Error('bad');}return r.json().catch(function(){return null;});})"
+    ".then(function(j){var a=(j&&j.added!=null)?j.added:'?';var e=(j&&j.enriched!=null)?j.enriched:0;"
+    "var t=(j&&j.total!=null)?j.total:'?';"
+    "alert('Nest captured: +'+a+' new, '+e+' enriched. Total '+t+'. See your Listings.');})"
+    ".catch(fb);}catch(e){fb();}})();"
 )
 templates.env.globals["capture_bookmarklet"] = CAPTURE_BOOKMARKLET
+
+# CORS is scoped to the /capture route only, and only for the StreetEasy origins
+# the bookmarklet posts from (the browser extension / Save-As import are same-origin
+# or extension-origin and need no ACAO). Nest binds 127.0.0.1 only.
+_CAPTURE_ORIGINS = {"https://streeteasy.com", "https://www.streeteasy.com"}
+
+
+def _apply_capture_cors(response, request, preflight=False):
+    origin = request.headers.get("origin")
+    if origin in _CAPTURE_ORIGINS:
+        response.headers["Access-Control-Allow-Origin"] = origin
+        response.headers["Vary"] = "Origin"
+    response.headers["Access-Control-Allow-Methods"] = "POST, OPTIONS"
+    response.headers["Access-Control-Allow-Headers"] = "Content-Type"
+    if preflight:
+        # Chrome Private Network Access: let a public page reach this loopback server.
+        response.headers["Access-Control-Allow-Private-Network"] = "true"
+    return response
 
 
 def repo() -> Repository:
@@ -231,25 +252,40 @@ async def intake_create(request: Request):
     return RedirectResponse(f"/listings/{listing.id}", status_code=303)
 
 
-@app.post("/capture", response_class=HTMLResponse)
+@app.post("/capture")
 async def capture(request: Request):
-    """Receive a page captured by the browser bookmarklet, parse it, and show the
-    prefilled form for review before saving (honoring I2: nothing is auto-saved,
-    unknowns stay blank)."""
-    form = await request.form()
-    raw = {
-        "url": form.get("url", ""),
-        "title": form.get("title", ""),
-        "jsonld": form.get("jsonld", ""),
-        "text": form.get("text", ""),
-    }
-    fields = get_source("browser_capture").build(raw)
-    prefilled = Listing(**fields)
-    return templates.TemplateResponse(request, "capture_review.html", _ctx(
-        request, listing=prefilled, source_url=raw["url"],
-        laundry_options=LAUNDRY_OPTIONS, walkup_options=WALKUP_OPTIONS,
-        tristate_options=TRISTATE_OPTIONS, parsed=True,
-    ))
+    """Receive a StreetEasy page the user loaded in their OWN browser (via the
+    extension, the bookmarklet, or the Save-As import), parse it with se_parser,
+    and turn it into Nest listings: a search page adds many unverified stubs, a
+    detail page enriches the matching stub with its real fees. Nothing is fetched
+    or invented (I2/I3). Returns JSON {ok, added, enriched, total, parsed}."""
+    ctype = request.headers.get("content-type") or ""
+    if "application/json" in ctype:
+        try:
+            data = await request.json()
+        except Exception:
+            data = {}
+    else:
+        data = dict(await request.form())
+    result = services.ingest_capture(
+        repo(), data.get("url", ""), data.get("title", ""),
+        data.get("kind", "auto"), data.get("html", ""),
+    )
+    resp = JSONResponse({
+        "ok": True, "added": result["added"], "enriched": result["enriched"],
+        "total": result["total"], "parsed": result["parsed"],
+    })
+    return _apply_capture_cors(resp, request)
+
+
+@app.options("/capture")
+async def capture_preflight(request: Request):
+    return _apply_capture_cors(Response(status_code=204), request, preflight=True)
+
+
+@app.get("/import", response_class=HTMLResponse)
+def import_saved_page(request: Request):
+    return templates.TemplateResponse(request, "import.html", _ctx(request))
 
 
 # ---------------------------------------------------------------------------
