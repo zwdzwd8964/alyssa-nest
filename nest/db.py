@@ -120,12 +120,31 @@ CREATE TABLE IF NOT EXISTS commute_cache (
     created_at  TEXT    NOT NULL
 );
 
+-- G6 Alyssa->maker feedback channel. A Suggestion is her message ABOUT THE APP to
+-- the maker. It is DELIBERATELY SEPARATE from feedback_events (which are her
+-- like/reject reactions to LISTINGS, feeding the preference model) and is NEVER an
+-- input to scoring. Form-agnostic: kind + payload absorb any future input form with
+-- no migration. Append-only (I6): 'archived' is a status, never a delete. reply /
+-- replied_at are a reserved one-way -> two-way seam (built, unused).
+CREATE TABLE IF NOT EXISTS suggestions (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    body        TEXT    NOT NULL,
+    kind        TEXT    NOT NULL DEFAULT 'note',            -- note now; later rating / choice / ...
+    payload     TEXT    NOT NULL DEFAULT '{}',              -- JSON: future-form bag (no migration)
+    context     TEXT    NOT NULL DEFAULT '{}',              -- JSON: route / listing_id / app generation
+    status      TEXT    NOT NULL DEFAULT 'new',             -- new | read | archived (never deleted)
+    reply       TEXT,                                       -- reserved reply seam (unused — one-way)
+    replied_at  TEXT,                                       -- reserved
+    created_at  TEXT    NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_scores_listing ON scores(listing_id);
 CREATE INDEX IF NOT EXISTS idx_feedback_listing ON feedback_events(listing_id);
 CREATE INDEX IF NOT EXISTS idx_listings_status ON listings(status);
 CREATE INDEX IF NOT EXISTS idx_dup_links_group ON duplicate_links(group_id);
 CREATE INDEX IF NOT EXISTS idx_dup_links_listing ON duplicate_links(listing_id);
 CREATE INDEX IF NOT EXISTS idx_commute_cache ON commute_cache(listing_id, anchor_key, mode);
+CREATE INDEX IF NOT EXISTS idx_suggestions_status ON suggestions(status);
 """
 
 

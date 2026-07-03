@@ -15,7 +15,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Resp
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from .. import services
+from .. import services, suggestions
 from ..config import APP_NAME, STATIC_DIR, TEMPLATES_DIR, get_secret
 from ..feedback import apply_feedback
 from ..models import FEEDBACK_KINDS, PREFERENCE_TIERS, Listing
@@ -99,9 +99,62 @@ def repo() -> Repository:
     return Repository()
 
 
+# G6 navigation restructure (Variant B, two-tier "Layer Bands"). The old 8 flat
+# links collapse into 4 groups; the persistent second row shows the active group's
+# sub-pages. Group order is the primary bar order.
+NAV_GROUPS = [
+    {"key": "places", "label": "Places", "href": "/"},
+    {"key": "add", "label": "Add", "href": "/capture"},
+    {"key": "develop", "label": "Develop", "href": "/duplicates"},
+    {"key": "preferences", "label": "Preferences", "href": "/preferences"},
+]
+# Which group a request path belongs to (first match wins; exact or one-segment-deeper).
+_GROUP_PREFIXES = [
+    ("develop", ("/duplicates", "/fossils", "/memory", "/develop")),
+    ("add", ("/capture", "/search", "/import", "/intake")),
+    ("preferences", ("/preferences",)),
+    ("places", ("/", "/map", "/compare", "/listings")),
+]
+
+
+def _active_group(path: str) -> str:
+    for key, prefixes in _GROUP_PREFIXES:
+        for p in prefixes:
+            if p == "/":
+                if path == "/":
+                    return key
+            elif path == p or path.startswith(p + "/"):
+                return key
+    return "places"
+
+
+def _nav_context(request: Request) -> dict:
+    path = request.url.path
+    group = _active_group(path)
+    # The 'new suggestion' count powers the Inbox badge, which only appears in the
+    # Develop tier-2 row — so only count there. Guarded: a nav helper must never
+    # break a page render.
+    inbox_new = 0
+    if group == "develop":
+        try:
+            inbox_new = repo().count_suggestions("new")
+        except Exception:
+            inbox_new = 0
+    qs = request.url.query
+    return {
+        "nav_groups": NAV_GROUPS,
+        "active_group": group,
+        "active_page": "list" if path == "/" else ("map" if path.startswith("/map") else ""),
+        "lens_qs": ("?" + qs) if qs else "",
+        "tell_from": path,
+        "inbox_new": inbox_new,
+    }
+
+
 def _ctx(request: Request, **kw) -> dict:
     base = {"request": request}
-    base.update(kw)
+    base.update(_nav_context(request))
+    base.update(kw)                                  # a route may override (e.g. lens_count)
     return base
 
 
@@ -202,6 +255,7 @@ def home(request: Request, status: str = "shortlist",
                  "max_deposit": max_deposit},
         facets=r.facets(statuses), sort_labels=_SORT_LABELS, n_dupes=n_dupes,
         settings=r.get_settings(), have_any=r.count_listings() > 0,
+        lens_count=len(rows),                        # G6 Places lens toggle: in-view count
     ))
 
 
@@ -355,6 +409,10 @@ def map_page(request: Request, status: str = "shortlist",
         request, pins=data["pins"], no_coords=data["no_coords"], anchor=data["anchor"],
         online_enabled=data["online_enabled"], browser_key=browser_key or "",
         anchor_text=settings.get("commute_anchor", ""), audit=audit, status=status,
+        # G6 Places lens toggle: the SHARED filtered-set size (mapped + not-mapped),
+        # so the count never overstates the map — map.html keeps its own on-map /
+        # not-mapped disclosure.
+        lens_count=len(data["pins"]) + data["no_coords"],
     ))
 
 
@@ -489,6 +547,14 @@ async def intake_create(request: Request):
     ))
     services.score_and_store(r, listing)
     return RedirectResponse(f"/listings/{listing.id}", status_code=303)
+
+
+@app.get("/capture", response_class=HTMLResponse)
+def capture_landing(request: Request):
+    """The 'Capture' hub of the Add group (G6): the one-click bookmarklet, the browser
+    extension, and Save-As import gathered in one place, with a link to add a place by
+    hand. (POST /capture below is the bookmarklet's target and is unchanged.)"""
+    return templates.TemplateResponse(request, "capture.html", _ctx(request))
 
 
 @app.post("/capture")
@@ -640,6 +706,78 @@ def compare(request: Request, ids: list[str] = Query(default=[])):
         if listing:
             rows.append({"listing": listing, "score": r.latest_score(lid)})
     return templates.TemplateResponse(request, "compare.html", _ctx(request, rows=rows, ids=ids))
+
+
+# ---------------------------------------------------------------------------
+# Alyssa -> maker feedback channel (G6). The Suggestion path is fully isolated from
+# the listing-feedback loop: it never touches feedback_events, scoring or preferences.
+# ---------------------------------------------------------------------------
+@app.get("/suggestions/new", response_class=HTMLResponse)
+def suggestion_new(request: Request, from_: str = Query("/", alias="from"),
+                   listing_id: Optional[int] = None):
+    """The 'Tell the maker' form. HTMX loads it into the modal; a no-JS click renders
+    the same partial wrapped as a full page, so it never breaks or loses context."""
+    ctx = _ctx(request, from_path=from_ or "/", listing_id=listing_id, error=None)
+    if request.headers.get("hx-request") == "true":
+        return templates.TemplateResponse(request, "_suggestion_form.html", ctx)
+    return templates.TemplateResponse(request, "suggestion_page.html", ctx)
+
+
+@app.post("/suggestions", response_class=HTMLResponse)
+async def suggestion_create(request: Request):
+    form = await request.form()
+    body = (form.get("body") or "").strip()
+    from_path = (form.get("from_path") or "/").strip() or "/"
+    lid = _int(form.get("listing_id"))
+    hx = request.headers.get("hx-request") == "true"
+    if not body:
+        # Do not store an empty note — re-render the form honestly.
+        ctx = _ctx(request, from_path=from_path, listing_id=lid,
+                   error="Please write a note before sending.")
+        tmpl = "_suggestion_form.html" if hx else "suggestion_page.html"
+        return templates.TemplateResponse(request, tmpl, ctx)
+    context = {"route": from_path}
+    if lid:
+        context["listing_id"] = lid
+    # Stores FIRST, logs, then best-effort emails the maker (dormant by default).
+    result = suggestions.submit_suggestion(repo(), body, context=context)
+    ctx = _ctx(request, sent=result["suggestion"])
+    tmpl = "_suggestion_sent.html" if hx else "suggestion_sent_page.html"
+    return templates.TemplateResponse(request, tmpl, ctx)
+
+
+@app.get("/develop/inbox", response_class=HTMLResponse)
+def inbox(request: Request, show: str = "open"):
+    """The maker's inbox (under Develop — the system's self-observation area). Single-
+    user / no-auth, so Alyssa sees it too: honest — she watches her own notes land and
+    change status, confirming nothing was lost."""
+    r = repo()
+    if show == "archived":
+        items = r.list_suggestions("archived")
+    elif show == "all":
+        items = r.list_suggestions()
+    else:                                            # "open" = everything not archived
+        items = [s for s in r.list_suggestions() if s.status != "archived"]
+    settings = r.get_settings()
+    mailer = suggestions.MakerMailer(settings)
+    return templates.TemplateResponse(request, "inbox.html", _ctx(
+        request, items=items, show=show,
+        maker_email=settings.get("maker_email", ""),
+        email_live=mailer.available(settings),       # honest: is email delivery live or dormant?
+        counts={"new": r.count_suggestions("new"), "all": r.count_suggestions()},
+    ))
+
+
+@app.post("/develop/inbox/{sid}/status")
+async def inbox_status(sid: int, request: Request):
+    from ..models import SUGGESTION_STATUSES
+
+    form = await request.form()
+    status = (form.get("status") or "").strip()
+    r = repo()
+    if status in SUGGESTION_STATUSES and r.get_suggestion(sid) is not None:
+        r.set_suggestion_status(sid, status)         # 'archived' is a status change, never a delete (I6)
+    return RedirectResponse(form.get("next") or "/develop/inbox", status_code=303)
 
 
 # ---------------------------------------------------------------------------

@@ -8,25 +8,102 @@
   <script src="/static/vendor/htmx.min.js" defer></script>
 </head>
 <body>
-  <header class="topbar">
-    <a class="brand" href="/">&#129706; {{ app_name }}</a>
-    <nav>
-      <a href="/">Listings</a>
-      <a href="/map">Map</a>
-      <a href="/search">Search</a>
-      <a href="/duplicates">Duplicates</a>
-      <a href="/intake">Add a place</a>
-      <a href="/preferences">Preferences</a>
-      <a href="/fossils">Fossils</a>
-      <a href="/memory">Memory</a>
-    </nav>
+  {% set path = request.url.path %}
+  <header class="layerbands" data-group="{{ active_group }}">
+    <!-- Tier 1: the 4 co-equal groups + the persistent "Tell the maker" action -->
+    <div class="tier1">
+      <a class="brand" href="/">&#129706; {{ app_name }}</a>
+      <nav class="groups" aria-label="Sections">
+        {% for g in nav_groups %}
+          <a href="{{ g.href }}" data-g="{{ g.key }}"
+             class="group{% if g.key == active_group %} active{% endif %}"
+             {% if g.key == active_group %}aria-current="page"{% endif %}>{{ g.label }}</a>
+        {% endfor %}
+      </nav>
+      <div class="util">
+        {% set tell_href = "/suggestions/new?from=" ~ (tell_from|urlencode) ~ (("&listing_id=" ~ listing.id) if (listing is defined and listing and listing.id) else "") %}
+        <a class="tellmaker" href="{{ tell_href }}"
+           hx-get="{{ tell_href }}" hx-target="#modalbody" hx-swap="innerHTML"
+           title="Send the maker a note about the app">
+          <span class="ico" aria-hidden="true">&#9998;</span><span class="lbl">Tell the maker</span>
+        </a>
+      </div>
+    </div>
+    <!-- Tier 2: the active group's sub-pages, ALWAYS drawn at constant height -->
+    <div class="tier2" data-group="{{ active_group }}">
+      {% if active_group == 'places' %}
+        <div class="lens" role="tablist" aria-label="View listings as">
+          <a class="lensbtn{% if active_page == 'list' %} on{% endif %}" href="/{{ lens_qs }}">
+            List{% if lens_count is defined %} <b>{{ lens_count }}</b>{% endif %}</a>
+          <span class="lensdot">·</span>
+          <a class="lensbtn{% if active_page == 'map' %} on{% endif %}" href="/map{{ lens_qs }}">
+            <span aria-hidden="true">&#128205;</span> Map</a>
+        </div>
+        <button id="cmpAction" class="compareact" type="submit" form="cmp" disabled>Compare</button>
+      {% elif active_group == 'add' %}
+        <a class="tab{% if path == '/capture' or path.startswith('/intake') %} on{% endif %}" href="/capture">Capture</a>
+        <a class="tab{% if path.startswith('/search') %} on{% endif %}" href="/search">Search</a>
+        <a class="tab{% if path.startswith('/import') %} on{% endif %}" href="/import">Import</a>
+      {% elif active_group == 'develop' %}
+        <a class="tab{% if path.startswith('/duplicates') %} on{% endif %}" href="/duplicates">Duplicates</a>
+        <a class="tab{% if path.startswith('/fossils') %} on{% endif %}" href="/fossils">Fossils</a>
+        <a class="tab{% if path.startswith('/memory') %} on{% endif %}" href="/memory">Memory</a>
+        <a class="tab{% if path.startswith('/develop/inbox') %} on{% endif %}" href="/develop/inbox">
+          Inbox{% if inbox_new %} <b class="ct">{{ inbox_new }}</b>{% endif %}</a>
+      {% else %}
+        <span class="ctxstrip">Preferences &mdash; Alyssa's settings, hers to tune</span>
+      {% endif %}
+    </div>
   </header>
+
   <main>
     {% block content %}{% endblock %}
   </main>
+
   <footer class="foot">
-    {{ app_name }} is on Alyssa's side — fully local &amp; private. It shows the good and the
-    bad of every place clearly, and never hides a red flag.
+    {{ app_name }} is on Alyssa's side. It shows the good and the bad of every place
+    clearly, never hides a red flag, and logs anything it sends out so she can always
+    audit it.
   </footer>
+
+  <!-- Tell-the-maker modal (progressive enhancement: the pill is a real link that
+       renders the same form as a full page when JS/HTMX is off). -->
+  <dialog id="nestmodal" class="nestmodal"><div id="modalbody"></div></dialog>
+
+  <script>
+  (function () {
+    var dlg = document.getElementById('nestmodal');
+    // Open the modal once HTMX has swapped the form/confirmation into it.
+    document.body.addEventListener('htmx:afterSwap', function (e) {
+      if (e.detail && e.detail.target && e.detail.target.id === 'modalbody') {
+        if (dlg && typeof dlg.showModal === 'function' && !dlg.open) dlg.showModal();
+      }
+    });
+    if (dlg) {
+      dlg.addEventListener('click', function (e) { if (e.target === dlg) dlg.close(); });
+      document.body.addEventListener('click', function (e) {
+        var t = e.target.closest && e.target.closest('[data-close]');
+        if (t) { e.preventDefault(); if (dlg.open) dlg.close(); }
+      });
+    }
+    // Places "Compare" action: arm when >=2 cards are selected in the #cmp form;
+    // hide entirely on pages that have no compare checkboxes (e.g. the map).
+    var act = document.getElementById('cmpAction');
+    if (act) {
+      var boxes = document.querySelectorAll('#cmp input[name="ids"]');
+      if (!boxes.length) { act.style.display = 'none'; }
+      else {
+        var sync = function () {
+          var n = 0; boxes.forEach(function (b) { if (b.checked) n++; });
+          act.disabled = n < 2;
+          act.classList.toggle('armed', n >= 2);
+          act.textContent = n >= 2 ? ('Compare (' + n + ')') : 'Compare';
+        };
+        boxes.forEach(function (b) { b.addEventListener('change', sync); });
+        sync();
+      }
+    }
+  })();
+  </script>
 </body>
 </html>

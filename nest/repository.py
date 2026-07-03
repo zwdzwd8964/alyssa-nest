@@ -17,6 +17,7 @@ from .models import (
     Listing,
     Preference,
     Score,
+    Suggestion,
 )
 
 
@@ -105,6 +106,20 @@ def _feedback_from_row(r: sqlite3.Row) -> FeedbackEvent:
         listing_id=r["listing_id"],
         kind=r["kind"],
         reason=r["reason"],
+        created_at=r["created_at"],
+    )
+
+
+def _suggestion_from_row(r: sqlite3.Row) -> Suggestion:
+    return Suggestion(
+        id=r["id"],
+        body=r["body"],
+        kind=r["kind"],
+        payload=json.loads(r["payload"] or "{}"),
+        context=json.loads(r["context"] or "{}"),
+        status=r["status"],
+        reply=r["reply"],
+        replied_at=r["replied_at"],
         created_at=r["created_at"],
     )
 
@@ -504,6 +519,83 @@ class Repository:
                 (key, json.dumps(value)),
             )
             conn.commit()
+        finally:
+            conn.close()
+
+    # -- suggestions (G6) — Alyssa->maker channel; ISOLATED from feedback_events --
+    def add_suggestion(self, s: Suggestion) -> int:
+        conn = self._conn()
+        try:
+            cur = conn.execute(
+                "INSERT INTO suggestions (body, kind, payload, context, status, reply, "
+                "replied_at, created_at) VALUES (?,?,?,?,?,?,?,?)",
+                (s.body, s.kind, json.dumps(s.payload), json.dumps(s.context),
+                 s.status, s.reply, s.replied_at, s.created_at),
+            )
+            conn.commit()
+            return int(cur.lastrowid)
+        finally:
+            conn.close()
+
+    def list_suggestions(self, status: Optional[str] = None) -> list:
+        conn = self._conn()
+        try:
+            if status:
+                rows = conn.execute(
+                    "SELECT * FROM suggestions WHERE status = ? ORDER BY created_at DESC, id DESC",
+                    (status,),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT * FROM suggestions ORDER BY created_at DESC, id DESC"
+                ).fetchall()
+            return [_suggestion_from_row(r) for r in rows]
+        finally:
+            conn.close()
+
+    def get_suggestion(self, sid: int) -> Optional[Suggestion]:
+        conn = self._conn()
+        try:
+            r = conn.execute("SELECT * FROM suggestions WHERE id = ?", (sid,)).fetchone()
+            return _suggestion_from_row(r) if r else None
+        finally:
+            conn.close()
+
+    def set_suggestion_status(self, sid: int, status: str) -> None:
+        """Triage move: new -> read -> archived. Append-only spirit (I6): 'archived'
+        is a status change, NEVER a delete — the row and her words remain."""
+        conn = self._conn()
+        try:
+            conn.execute("UPDATE suggestions SET status = ? WHERE id = ?", (status, sid))
+            conn.commit()
+        finally:
+            conn.close()
+
+    def set_suggestion_reply(self, sid: int, reply: str) -> None:
+        """RESERVED two-way seam — built but unused in v1 (the channel is one-way and
+        the UI never surfaces a reply). Present so a future generation can upgrade
+        without a schema migration."""
+        from .models import utcnow_iso
+        conn = self._conn()
+        try:
+            conn.execute(
+                "UPDATE suggestions SET reply = ?, replied_at = ? WHERE id = ?",
+                (reply, utcnow_iso(), sid),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+    def count_suggestions(self, status: Optional[str] = None) -> int:
+        conn = self._conn()
+        try:
+            if status:
+                r = conn.execute(
+                    "SELECT COUNT(*) AS c FROM suggestions WHERE status = ?", (status,)
+                ).fetchone()
+            else:
+                r = conn.execute("SELECT COUNT(*) AS c FROM suggestions").fetchone()
+            return int(r["c"])
         finally:
             conn.close()
 

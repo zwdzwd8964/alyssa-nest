@@ -1,0 +1,58 @@
+{% extends "base.html" %}
+{% block title %}Inbox{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>Maker inbox</h1>
+  <p class="sub">Alyssa&rsquo;s notes to the maker about the app. Stored here word for word;
+    nothing is ever deleted &mdash; archiving just files it away.</p>
+</div>
+
+<div class="inboxbar">
+  <div class="mailstate">
+    Email notification:
+    {% if email_live %}<b class="live">live</b>{% else %}<b class="dormant">dormant</b>
+      &mdash; the inbox is the source of truth{% endif %}
+    &middot; maker: <span class="mono">{{ maker_email or 'not set' }}</span>
+  </div>
+  <div class="showtabs">
+    <a class="chip{% if show == 'open' %} on{% endif %}" href="/develop/inbox?show=open">Open</a>
+    <a class="chip{% if show == 'archived' %} on{% endif %}" href="/develop/inbox?show=archived">Archived</a>
+    <a class="chip{% if show == 'all' %} on{% endif %}" href="/develop/inbox?show=all">All ({{ counts.all }})</a>
+  </div>
+</div>
+
+{% if not items %}
+  <div class="panel empty">No suggestions {% if show == 'archived' %}archived{% else %}yet{% endif %}.
+    When Alyssa uses &ldquo;Tell the maker,&rdquo; her notes land here.</div>
+{% else %}
+  <div class="quotes">
+  {% for s in items %}
+    <article class="quotecard status-{{ s.status }}">
+      <div class="qmark" aria-hidden="true">&#10078;</div>
+      <blockquote class="qbody">{{ s.body }}</blockquote>
+      <div class="qmeta">
+        <span class="sgstatus sg-{{ s.status }}">{{ s.status }}</span>
+        <span class="qwhen">{{ s.created_at }}</span>
+        {% if s.context.get('listing_id') %}
+          <a class="qctx" href="/listings/{{ s.context.get('listing_id') }}">from listing #{{ s.context.get('listing_id') }}</a>
+        {% elif s.context.get('route') %}
+          <span class="qctx">from {{ s.context.get('route') }}</span>
+        {% endif %}
+        {% if s.kind and s.kind != 'note' %}<span class="qkind">{{ s.kind }}</span>{% endif %}
+      </div>
+      <form class="qactions" method="post" action="/develop/inbox/{{ s.id }}/status">
+        <input type="hidden" name="next" value="/develop/inbox?show={{ show }}">
+        {% if s.status == 'new' %}
+          <button class="btn tiny" name="status" value="read">Mark read</button>
+        {% endif %}
+        {% if s.status != 'archived' %}
+          <button class="btn tiny ghost" name="status" value="archived">Archive</button>
+        {% else %}
+          <button class="btn tiny ghost" name="status" value="read">Unarchive</button>
+        {% endif %}
+      </form>
+    </article>
+  {% endfor %}
+  </div>
+{% endif %}
+{% endblock %}

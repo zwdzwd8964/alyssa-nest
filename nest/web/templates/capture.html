@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% block title %}Capture{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>Capture a place</h1>
+  <p class="sub">Bring listings into Nest from a page you loaded yourself. Nest never fetches
+    StreetEasy on its own and defeats no anti-bot check &mdash; a human loads the page, Nest
+    just reads what&rsquo;s already on screen.</p>
+</div>
+
+<div class="capgrid">
+  <div class="panel">
+    <h3>1 &middot; One-click bookmarklet</h3>
+    <p>Drag this to your bookmarks bar, then click it while viewing a StreetEasy search or
+      listing page:</p>
+    <p><a class="btn" href="{{ capture_bookmarklet }}">&#129706; Capture to Nest</a></p>
+    <p class="fine">It reads the already-rendered page and posts it to your local Nest at
+      <span class="mono">127.0.0.1:8000</span>. Make sure Nest is running.</p>
+  </div>
+
+  <div class="panel">
+    <h3>2 &middot; Browser extension</h3>
+    <p>For repeated capture, install the bundled extension in <span class="mono">extension/</span>
+      (load it unpacked in your browser). Same lawful capture, one toolbar button.</p>
+  </div>
+
+  <div class="panel">
+    <h3>3 &middot; Save the page, then import</h3>
+    <p>Can&rsquo;t run the bookmarklet? Save the page (Ctrl+S) and
+      <a href="/import">import the saved HTML &rarr;</a></p>
+  </div>
+
+  <div class="panel">
+    <h3>Or add a place by hand</h3>
+    <p>Type or paste a listing in yourself &mdash;
+      <a href="/intake">add a place manually &rarr;</a></p>
+  </div>
+</div>
+{% endblock %}

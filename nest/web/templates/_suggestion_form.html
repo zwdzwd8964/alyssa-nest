@@ -1,0 +1,22 @@
+<form class="suggestform" method="post" action="/suggestions"
+      hx-post="/suggestions" hx-target="#modalbody" hx-swap="innerHTML">
+  <div class="modalhead">
+    <h2>Tell the maker</h2>
+    <button type="button" class="modalx" data-close aria-label="Close">&times;</button>
+  </div>
+  <p class="modalsub">A one-way line to the person who builds Nest &mdash; what you think,
+    what&rsquo;s broken, what you wish Nest did. Your exact words go straight to them.</p>
+  {% if error %}<p class="formerr">{{ error }}</p>{% endif %}
+  <textarea name="body" rows="6" autofocus
+            placeholder="What&rsquo;s on your mind about the app?"></textarea>
+  <p class="ctxline"><span aria-hidden="true">&#128206;</span>
+    Attaching where you are:
+    <b>{{ from_path or '/' }}</b>{% if listing_id %} &middot; listing #{{ listing_id }}{% endif %}
+  </p>
+  <input type="hidden" name="from_path" value="{{ from_path or '/' }}">
+  {% if listing_id %}<input type="hidden" name="listing_id" value="{{ listing_id }}">{% endif %}
+  <div class="modalfoot">
+    <button type="button" class="btn ghost" data-close>Cancel</button>
+    <button type="submit" class="btn">Send to the maker</button>
+  </div>
+</form>

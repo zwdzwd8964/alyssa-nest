@@ -343,3 +343,85 @@ Conventions:
   the new numbers); marker clustering + the inline map toggle; the fossilized isochrone/showcase surface once
   keyed; the standing G2/G3 backlog; and — per the brain-last strategy — the preference-learning brain (M2)
   as the eventual unifying generation, with the feedback-recording schema enriched EARLY.
+
+### G6 — Navigation restructure · Alyssa→maker feedback channel
+
+- **Generation ID:** G6
+- **Parent version(s):** G5
+- **Two tracks (complements, sequential spine §5 v1.4 — built Track A first, then B):**
+  A) **Navigation restructure** (Pick — Variant B "two-tier nav" was already selected by the director in the
+  guidance chat); B) **Alyssa→maker feedback channel** (Open, new feature; the input FORM stays deferred).
+- **Child variants / tournament:** the director again asked for "多子代 + 锦标赛 + 留前一半", reconciled (as in
+  G4/G5) as a **tournament of full-G6 DESIGN languages** (nav look/feel + the whole feedback surface), since the
+  nav IA and the Track B architecture were already fixed. A **6→8-agent design tournament** (8 lenses:
+  editorial, warm-nest, gallery, paper-pins, power-dense, calm-focus, bold-studio, blueprint) each produced a
+  full design dossier, each independently **§4-scored + adversarially refuted**; head-judge kept the **top 4**
+  (Bold Studio 8.5, Paper & Pins 8.5, Salon Hang 8.4, Editorial 8.2). Full record:
+  `evolution/G6-nav-and-feedback.md` (spec) + the tournament transcript.
+- **Mutation description:** §5 UX-first (A: 8 flat links → 4-group two-tier "Layer Bands" nav) + new-feature
+  (B: a Suggestion channel — form-agnostic, in-app inbox + email-on-submit, one-way with a reserved reply seam).
+  Touches M5 (nav shell + submit UI + maker inbox), M7 (new `suggestions` entity/table), M3-style outbound
+  email adapter. NO scoring / preference / listing-schema change.
+- **Mode:** A = Pick (resolved: Variant B); B = Open, with a Pick design-tournament over the combined surface.
+- **Director's decisions (Pick):** winner **Bold Studio "Layer Bands" + all grafts**; visual register **warm
+  base + confident accent colors** (loudness dialed down so honesty ink stays loudest); honesty basis
+  **honesty-by-construction** (single delivery-agnostic confirmation; reply seam **schema-only**, no visible
+  Reply button; delivery state shown only in the inbox); email transport **built but dormant** (inbox is the
+  source of truth); `maker_email` seeded to the director's address.
+- **Scores (§4) / gate:** Gate **PASS**. A: M5-only, every honesty marker preserved (the frozen honesty palette
+  is untouched; the 4 NEW group swatches are disjoint, WCAG-checked on the #faf6f0 cream, never inherited by
+  honesty tokens); reversible, small blast radius; English. B: honest confirmation copy (asserts only the
+  always-true storage fact, never delivery — structurally immune to the "dormant vs failed" I2 fabrication the
+  refuters flagged in two fossils); every outbound email logged to `decision_log` (I3 floor); only her
+  suggestion + its context reaches the maker (I1); suggestions append-only, archive is a status not a delete
+  (I6); the maker triages but never rewrites her words (I7); fully isolated from `feedback_events` / scoring /
+  the preference model.
+- **What shipped:**
+  - *Track A — Variant B two-tier "Layer Bands":* `base.html` rebuilt into two constant-height bands — Tier 1 =
+    the 4 groups (Places · Add · Develop · Preferences) + a persistent `✎ Tell the maker` action; Tier 2 = the
+    active group's sub-pages, ALWAYS drawn (Preferences degrades to a same-height context strip → zero layout
+    jump). Places tier-2 = a fused **List↔Map lens toggle** (carries the filter query-string across the swap +
+    a live in-view count, the Map lens keeping its own "N on map · M not mapped" disclosure — the honest
+    Command-Rail/Schematic graft) + a **Compare action** that arms only at ≥2 selected (reuses the existing
+    `#cmp` form; hidden where there are no checkboxes). Add tier-2 = **Capture · Search · Import** (new GET
+    `/capture` hub — bookmarklet + extension + Save-As + "add by hand", resolving the spec's open Capture-route
+    call). Develop tier-2 = Duplicates · Fossils · Memory · **Inbox** (with a new-count badge). Nav context
+    (`_active_group` / `_nav_context`) injected via `_ctx`. Fossil nav variants A & C stay fossils (grafts
+    taken). Register grafted calmer (Editorial); footer copy corrected — no longer claims "fully local" (v1.4).
+  - *Track B — the Suggestion channel:* new `Suggestion` model + `suggestions` table (idempotent
+    `CREATE TABLE IF NOT EXISTS`; **form-agnostic** `kind` + `payload` bag so any future form slots in with no
+    migration; `reply`/`replied_at` a reserved one-way→two-way seam) + repository CRUD; a dedicated
+    `nest/suggestions.py` (imports neither `feedback` nor scoring) whose `submit_suggestion` **stores FIRST**,
+    logs the submission (I6), then **best-effort** emails the maker via a `MakerMailer` (stdlib SMTP, **zero new
+    dependency**, ships **dormant** — lights up when SMTP secrets are added); every attempt (sent / dormant /
+    failed) logged to `decision_log`, never swallowed, never crashing submit. Routes: `GET /suggestions/new`
+    (HTMX modal / no-JS full-page fallback), `POST /suggestions` (store→sent partial with a **verbatim echo** of
+    her words — the Still-Water graft), `GET /develop/inbox` (editorial quote-cards; suggestion status badges in
+    their OWN quiet palette, never the sacred `.badge.unverified`; honest live/dormant email indicator + maker
+    address; NO visible Reply affordance), `POST /develop/inbox/{id}/status` (new→read→archived).
+- **Selection result:** implemented on a working branch, **all 98 tests pass**, real-data smoke (319 listings)
+  green — awaiting the director's explicit approval to merge to `main` (I7). *(fill on approval: survived)*
+- **Fossil status:** living = Bold Studio "Layer Bands" + 5 grafts (Editorial calmer register, Still Water
+  verbatim echo, Command Rail honest live count, Paper & Pins schema-only reply seam, Shelf & Feather distinct
+  suggestion badges). Fossils (recorded, not built): nav Variants A & C; tournament runners-up Paper & Pins /
+  Salon Hang / Editorial (kept top-4) + culled Still Water / Shelf & Feather / Command Rail / Schematic — the
+  last two carried **valid high-severity honesty refutes** (fabricating a delivery cause / a fake "QUEUED" state)
+  that directly shaped the winning honesty-by-construction copy.
+- **Tests:** **98 pass** (13 new in `test_suggestions.py`: store+context+log, verbatim storage, form-agnostic
+  seam round-trip, email dormant/sent/failed all logged + always stored, dormant-by-default adapter, reply-seam
+  reserved + archive-not-delete, isolation from feedback/preferences + no-coupling source check, two-tier nav,
+  honest one-way web flow, archive keeps the row). Smoke: nav regroups correctly on 319 listings, swatches cycle
+  per group, Places lens count = 318 (post-fold), a submitted suggestion stores + logs + degrades (dormant).
+- **Deviations (honest):** email ships **dormant** (director's choice — inbox is the source of truth; SMTP
+  secrets light it up later); the manual **/intake** add-form is reached from the Capture hub rather than being a
+  4th Add tab (spec named 3 channels); marker clustering + an inline listings-page map panel remain deferred
+  (from G5); the feedback **form** stays a single free-text box by design (deferred).
+- **Human notes:** director ran the design tournament (keep top half), picked Bold Studio + all grafts, warm
+  register, honesty-by-construction, dormant email. **Live maker email needs SMTP secrets** (`NEST_SMTP_HOST` /
+  `NEST_SMTP_USER` / `NEST_SMTP_PASS`, optional `NEST_SMTP_PORT` / `NEST_MAIL_FROM`); `maker_email` is seeded +
+  editable in Preferences.
+- **Next-generation recommendation:** decide the feedback **FORM** (rating / choice / long-form — the `kind` +
+  `payload` seam is ready); consider a two-way reply upgrade (the schema seam exists); surface the in-app
+  **evolution dashboard** under Develop (`docs/dashboard.html` + lineage); then the standing backlog — a
+  commute-based scoring preference (M1/M2), marker clustering + the inline map toggle, DHCR enrichment — and,
+  per the brain-last strategy, the preference-learning brain (M2) with the feedback schema enriched EARLY.

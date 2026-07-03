@@ -18,6 +18,8 @@ from typing import Any, Optional
 LISTING_STATUSES = ("active", "liked", "saved", "undecided", "rejected")
 FEEDBACK_KINDS = ("like", "save", "undecided", "reject")
 PREFERENCE_TIERS = ("must", "nice", "deal_breaker")
+# G6 Alyssa->maker suggestion triage. 'archived' is a STATUS, never a delete (I6).
+SUGGESTION_STATUSES = ("new", "read", "archived")
 
 # How feedback maps to a listing's stored status.
 FEEDBACK_TO_STATUS = {
@@ -137,6 +139,30 @@ class DecisionLog:
     summary: str
     listing_id: Optional[int] = None
     payload: dict = field(default_factory=dict)
+    id: Optional[int] = None
+    created_at: str = field(default_factory=utcnow_iso)
+
+
+@dataclass
+class Suggestion:
+    """Alyssa's suggestion to THE MAKER about the app itself.
+
+    This is DELIBERATELY NOT a ``FeedbackEvent``: a FeedbackEvent is her reaction to
+    a LISTING (which teaches the preference model); a Suggestion is her message to the
+    person who builds Nest, and it NEVER touches scoring or the preference model (I1).
+    Kept form-agnostic from day one — ``kind`` + ``payload`` let a future input form
+    (a rating, chosen options, tags) slot in with no schema migration; v1 is a single
+    free-text ``body`` with ``kind == "note"``. One-way for now: ``reply`` /
+    ``replied_at`` are a reserved seam, built but unused and never surfaced as an
+    affordance (the copy never promises a reply)."""
+
+    body: str                                        # her message, stored VERBATIM (I2/I7)
+    kind: str = "note"                               # form-agnostic: note now; later rating / choice / ...
+    payload: dict = field(default_factory=dict)      # flexible bag for any future form (no migration)
+    context: dict = field(default_factory=dict)      # auto-captured: route, optional listing_id, app gen
+    status: str = "new"                              # maker triage: new / read / archived (never deleted, I6)
+    reply: Optional[str] = None                      # reserved reply seam (built, unused — one-way)
+    replied_at: Optional[str] = None                 # reserved
     id: Optional[int] = None
     created_at: str = field(default_factory=utcnow_iso)
 

@@ -382,3 +382,133 @@ i.mk.anchor { background: #2B2724; }
 .lfoot { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 3px; border-top: 1px solid var(--line); padding-top: 8px; }
 .lbroker { font-size: .72rem; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 60%; }
 .lcard .cmp { font-size: .72rem; }
+
+/* ===========================================================================
+   G6 — Navigation restructure (Variant B "Layer Bands") + Alyssa->maker feedback.
+   Two stacked layer bands of constant height. Each of the 4 groups owns a NEW,
+   disjoint swatch (WCAG-checked on the #faf6f0 cream, NOT byte-identical to the
+   sage/terracotta accents, NOT hue-adjacent to --warn/--info). The register is
+   dialed toward warm-calm (Editorial graft): swatches appear as thin markers /
+   tinted rules, NEVER loud fills, so the FROZEN honesty layer (red-flag, dashed
+   'unverified', dedup-conflict red, fee pills, honesty map markers) stays the
+   loudest ink on every screen. The honesty palette is untouched here.
+   =========================================================================== */
+.layerbands { position: sticky; top: 0; z-index: 20; background: var(--panel);
+  border-bottom: 1px solid var(--line); }
+.layerbands[data-group="places"]      { --swatch:#4f6fb0; --swatch-soft:#eef1f8; }
+.layerbands[data-group="add"]         { --swatch:#7a5aa6; --swatch-soft:#f2eef7; }
+.layerbands[data-group="develop"]     { --swatch:#9e4f86; --swatch-soft:#f7eef3; }
+.layerbands[data-group="preferences"] { --swatch:#6b6675; --swatch-soft:#f0eff2; }
+
+/* Tier 1 — the 4 co-equal groups + the persistent Tell-the-maker action */
+.tier1 { display: flex; align-items: center; gap: 16px; padding: 11px 28px; }
+.tier1 .brand { font-size: 1.15rem; font-weight: 800; color: var(--ink); letter-spacing: .01em; }
+.groups { display: flex; gap: 6px; flex-wrap: wrap; }
+.groups .group {
+  position: relative; padding: 6px 12px 9px; color: var(--muted);
+  font-weight: 700; font-size: .82rem; letter-spacing: .06em; text-transform: uppercase;
+}
+.groups .group:hover { color: var(--ink); text-decoration: none; }
+.groups .group.active { color: var(--ink); }
+.groups .group.active::after {              /* swatch = a thin under-marker, not a loud fill */
+  content: ""; position: absolute; left: 10px; right: 10px; bottom: 0; height: 3px;
+  background: var(--swatch); border-radius: 3px 3px 0 0;
+}
+.util { margin-left: auto; }
+.tellmaker {
+  display: inline-flex; align-items: center; gap: 7px; padding: 7px 14px;
+  border: 1.5px solid var(--line); border-radius: 999px; color: var(--ink);
+  font-weight: 600; font-size: .85rem; background: var(--panel); white-space: nowrap;
+}
+.tellmaker:hover { border-color: var(--swatch); color: var(--swatch); text-decoration: none; }
+.tellmaker .ico { font-size: .95rem; }
+
+/* Tier 2 — active group's sub-pages, drawn at CONSTANT height on every group */
+.tier2 {
+  display: flex; align-items: center; gap: 4px; min-height: 44px;
+  padding: 0 28px; background: var(--swatch-soft); border-top: 1px solid var(--line);
+}
+.tier2 .tab { position: relative; padding: 11px 12px; color: var(--muted); font-weight: 600; font-size: .9rem; }
+.tier2 .tab:hover { color: var(--ink); text-decoration: none; }
+.tier2 .tab.on { color: var(--ink); }
+.tier2 .tab.on::after {
+  content: ""; position: absolute; left: 10px; right: 10px; bottom: 0; height: 2px; background: var(--swatch);
+}
+.tier2 .tab .ct {
+  display: inline-block; margin-left: 4px; min-width: 16px; padding: 0 5px; font-size: .7rem;
+  line-height: 16px; text-align: center; color: #fff; background: var(--swatch); border-radius: 999px;
+}
+.ctxstrip { color: var(--muted); font-size: .88rem; font-style: italic; padding: 11px 2px; }
+
+/* Places lens toggle (List <-> Map) — grafted lens feel + live in-view count */
+.lens { display: inline-flex; align-items: center; background: var(--panel);
+  border: 1px solid var(--line); border-radius: 999px; padding: 3px; }
+.lens .lensbtn { padding: 5px 13px; border-radius: 999px; color: var(--muted); font-weight: 600; font-size: .88rem; }
+.lens .lensbtn.on { background: var(--swatch); color: #fff; }
+.lens .lensbtn.on:hover { text-decoration: none; }
+.lens .lensbtn b { font-weight: 700; opacity: .9; }
+.lens .lensdot { display: none; }
+.compareact {
+  margin-left: 10px; padding: 6px 13px; border-radius: 999px; border: 1px solid var(--line);
+  background: var(--panel); color: var(--muted); font-weight: 600; font-size: .85rem; cursor: not-allowed;
+}
+.compareact.armed { color: #fff; background: var(--swatch); border-color: var(--swatch); cursor: pointer; }
+
+.mono { font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace; font-size: .9em; }
+
+/* Tell-the-maker modal (native <dialog>) */
+.nestmodal { border: none; border-radius: 16px; padding: 0; max-width: 540px; width: calc(100% - 32px);
+  box-shadow: 0 20px 60px rgba(60, 46, 33, .25); color: var(--ink); }
+.nestmodal::backdrop { background: rgba(47, 42, 38, .42); }
+.nestmodal #modalbody { padding: 22px 24px 20px; }
+.modalhead { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.modalhead h2 { margin: 0; font-size: 1.3rem; }
+.modalx { background: none; border: none; font-size: 1.5rem; line-height: 1; color: var(--muted); cursor: pointer; }
+.modalsub { color: var(--muted); font-size: .9rem; margin: 6px 0 14px; }
+.suggestform textarea {
+  width: 100%; border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px;
+  font: inherit; resize: vertical; background: #fffdfa;
+}
+.suggestform textarea:focus { outline: 2px solid var(--accent); border-color: transparent; }
+.ctxline { color: var(--muted); font-size: .82rem; margin: 10px 0 0; }
+.ctxline b { color: var(--ink); font-weight: 600; }
+.formerr { color: var(--red); font-size: .88rem; margin: 0 0 8px; }
+.modalfoot { display: flex; justify-content: flex-end; gap: 10px; margin-top: 16px; }
+.btn.tiny { padding: 5px 11px; font-size: .8rem; border-radius: 8px; }
+.modalpanel { max-width: 560px; }
+
+/* Sent confirmation — single delivery-agnostic copy + verbatim echo (Still Water graft) */
+.suggestsent .sentcopy { color: var(--ink); font-size: .96rem; margin: 8px 0 14px; }
+.echo { background: var(--accent-soft); border-radius: 12px; padding: 12px 14px; }
+.echolabel { font-size: .74rem; text-transform: uppercase; letter-spacing: .06em; color: var(--accent); margin-bottom: 6px; }
+.echobody { margin: 0; font-size: .98rem; line-height: 1.5; white-space: pre-wrap; }
+
+/* Maker inbox — editorial quote-cards; suggestion badges have their OWN quiet
+   treatment and NEVER reuse the sacred .badge.unverified / listing .status pills. */
+.inboxbar { display: flex; flex-wrap: wrap; gap: 12px; justify-content: space-between; align-items: center; margin-bottom: 16px; }
+.mailstate { color: var(--muted); font-size: .86rem; }
+.mailstate .live { color: var(--accent); }
+.mailstate .dormant { color: var(--muted); }
+.showtabs { display: flex; gap: 6px; }
+.quotes { display: grid; gap: 14px; }
+.quotecard { position: relative; background: var(--panel); border: 1px solid var(--line);
+  border-radius: var(--radius); padding: 16px 18px 14px 52px; box-shadow: var(--shadow); }
+.quotecard.status-new { border-left: 3px solid #9e4f86; }
+.quotecard .qmark { position: absolute; left: 16px; top: 10px; font-size: 2rem; color: var(--line); line-height: 1; }
+.qbody { margin: 0; font-size: 1.05rem; line-height: 1.5; white-space: pre-wrap; color: var(--ink); }
+.qmeta { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 10px; font-size: .8rem; color: var(--muted); }
+.sgstatus { padding: 2px 9px; border-radius: 999px; font-weight: 700; font-size: .72rem; text-transform: uppercase; letter-spacing: .04em; }
+.sg-new { background: #e9edf7; color: #3f5488; }
+.sg-read { background: #eef0ee; color: #5b6b60; }
+.sg-archived { background: #f0eef1; color: #7c7484; }
+.qactions { display: flex; gap: 8px; margin-top: 12px; }
+
+/* Capture hub */
+.capgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px; }
+
+@media (max-width: 640px) {
+  .tier1 { padding: 10px 16px; gap: 10px; }
+  .tier2 { padding: 0 16px; }
+  .tellmaker .lbl { display: none; }
+  .groups .group { font-size: .74rem; padding: 6px 8px 9px; letter-spacing: .03em; }
+}

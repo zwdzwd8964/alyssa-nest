@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block title %}Tell the maker{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>Tell the maker</h1>
+  <p class="sub">A one-way line to the person who builds Nest.</p>
+</div>
+<div class="panel modalpanel">
+  {% include "_suggestion_form.html" %}
+</div>
+{% endblock %}

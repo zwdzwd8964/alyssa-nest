@@ -36,6 +36,11 @@ DEFAULT_SETTINGS = {
     "commute_departure": "07:30",
     "map_online_enabled": True,
     "map_style": "nest-warm",
+    # G6 Alyssa->maker feedback channel. The maker (the director) is emailed on submit
+    # IF an SMTP transport is configured (secrets smtp_host/smtp_user/smtp_pass); it
+    # ships DORMANT — the inbox is the source of truth until then. Seeded to the
+    # director's address, editable in Preferences.
+    "maker_email": "zwdzwd1997@gmail.com",
 }
 
 
