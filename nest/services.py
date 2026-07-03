@@ -289,6 +289,158 @@ def ingest_capture(repo: Repository, url, title, kind, html) -> dict:
             "enriched": enriched, "total": repo.count_listings()}
 
 
+# ---------------------------------------------------------------------------
+# G5 — commute + map orchestration (online routing primary, subway fallback)
+# ---------------------------------------------------------------------------
+_STATE_ORDER = {"blocked": 3, "unverified": 2, "verified": 1, "none": 0}
+
+
+def _listing_coord(listing):
+    a = listing.attributes or {}
+    lat, lng = a.get("lat"), a.get("lng")
+    if lat is None or lng is None:
+        return None
+    try:
+        return (float(lat), float(lng))
+    except (TypeError, ValueError):
+        return None
+
+
+def anchor_coords(settings):
+    lat, lng = settings.get("commute_anchor_lat"), settings.get("commute_anchor_lng")
+    if lat is None or lng is None:
+        return None
+    try:
+        return (float(lat), float(lng))
+    except (TypeError, ValueError):
+        return None
+
+
+def _anchor_key(coord):
+    return f"{round(coord[0], 5)}:{round(coord[1], 5)}" if coord else "none"
+
+
+def _honesty_state(listing, score):
+    if score and score.blocked:
+        return "blocked"
+    if getattr(listing, "is_no_fee", None) is None:
+        return "unverified"          # decisive fee status unknown (a G4 stub)
+    return "verified"
+
+
+def _worse(a, b):
+    return a if _STATE_ORDER.get(a, 0) >= _STATE_ORDER.get(b, 0) else b
+
+
+def _freshness(created_at):
+    from datetime import datetime, timezone
+    if not created_at:
+        return "today"
+    try:
+        t = datetime.fromisoformat(created_at)
+        if t.tzinfo is None:
+            t = t.replace(tzinfo=timezone.utc)
+        days = (datetime.now(timezone.utc) - t).days
+    except Exception:
+        return "recent"
+    return "today" if days <= 0 else ("1d ago" if days == 1 else f"{days}d ago")
+
+
+def _commute_label(minutes, source, summary, created_at):
+    from .sources.routing import DEPARTURE_LABEL
+    if minutes is None:
+        return {"minutes": None, "source": source, "label": "—", "detail": summary or ""}
+    src_txt = {"google": "Google · transit", "subway_graph": "estimated · subway",
+               "rough": "rough"}.get(source, source)
+    fresh = _freshness(created_at)
+    stale = source == "google" and fresh not in ("today",)
+    return {"minutes": minutes, "source": source, "detail": summary or "", "stale": stale,
+            "label": f"{src_txt} · {minutes} min · {fresh}" + (" (stale)" if stale else ""),
+            "departure": DEPARTURE_LABEL if source == "google" else None}
+
+
+def commute_for_rows(repo: Repository, rows: list, settings=None) -> list:
+    """Attach a labelled commute to each display row. Cache first; then online Google
+    routing (logged, I3) for misses when enabled + keyed; else the offline subway
+    estimate (graceful degrade). Every number carries its source + freshness (I2).
+    The subway derivation is attached beneath a Google number as the I5 explanation."""
+    from .domain import subway_graph
+    from .sources import routing
+
+    settings = settings if settings is not None else repo.get_settings()
+    anchor = anchor_coords(settings)
+    akey = _anchor_key(anchor)
+    mode = "transit"
+    provider = routing.get_provider(settings)
+    use_online = bool(settings.get("map_online_enabled")) and provider.available(settings) and anchor is not None
+
+    pending = []
+    for row in rows:
+        coord = _listing_coord(row["listing"])
+        if anchor is None or coord is None:
+            row["commute"] = _commute_label(None, "none", "anchor or listing not located", None)
+            continue
+        cached = repo.get_commute(row["listing"].id, akey, mode)
+        if cached and cached.get("minutes") is not None:
+            row["commute"] = _commute_label(cached["minutes"], cached["source"],
+                                            cached["summary"], cached["created_at"])
+        else:
+            pending.append((row, coord))
+
+    if pending:
+        online = {}
+        if use_online:
+            dests = [(row["listing"].id, coord) for row, coord in pending]
+            for (row, _coord), m in zip(pending, provider.matrix(repo, anchor, dests, mode)):
+                if m is not None:
+                    online[row["listing"].id] = m
+        for row, coord in pending:
+            est = subway_graph.estimate(anchor, coord)     # always computed → I5 derivation
+            if row["listing"].id in online:
+                minutes, source, summary = online[row["listing"].id], "google", est["detail"]
+            else:
+                minutes, source, summary = est["minutes"], est["source"], est["detail"]
+            if minutes is not None:
+                repo.set_commute(row["listing"].id, akey, mode, minutes, source, summary)
+            row["commute"] = _commute_label(minutes, source, summary, None)
+    return rows
+
+
+def map_rows(repo: Repository, statuses=None, filters=None) -> dict:
+    """Map-ready data: the SAME ranked_grouped rows the list shows (fold-after-filter),
+    each with coords + a per-row honesty_state (a fold takes its WORST member's state)
+    + a labelled commute. Also the count of listings with no coordinates (never hidden —
+    surfaced as a 'not on map' tray)."""
+    rows = ranked_grouped(repo, statuses=statuses, filters=filters)
+    commute_for_rows(repo, rows)
+    pins, no_coords = [], 0
+    for row in rows:
+        listing, score = row["listing"], row["score"]
+        coord = _listing_coord(listing)
+        state = _honesty_state(listing, score)
+        members = []
+        if row.get("fold"):
+            for mm in row["fold"]["members"]:
+                ms = _honesty_state(mm["listing"], mm["score"])
+                members.append({"id": mm["listing"].id, "state": ms})
+                state = _worse(state, ms)     # cluster/fold inherits the worst honesty state
+        if coord is None:
+            no_coords += 1
+            continue
+        pins.append({
+            "id": listing.id, "lat": coord[0], "lng": coord[1],
+            "title": listing.title or listing.address or f"listing {listing.id}",
+            "rent": listing.rent if (listing.rent and listing.rent > 0) else None,
+            "neighborhood": listing.neighborhood or "", "url": listing.url or "",
+            "fit": score.total if score else None,
+            "honesty_state": state, "fold_n": row["fold"]["n"] if row.get("fold") else 0,
+            "members": members, "commute": row.get("commute"),
+        })
+    settings = repo.get_settings()
+    return {"pins": pins, "no_coords": no_coords, "anchor": anchor_coords(settings),
+            "online_enabled": bool(settings.get("map_online_enabled"))}
+
+
 def ranked(repo: Repository, statuses: Optional[list] = None, filters: Optional[dict] = None) -> list:
     """Return [(listing, latest_score)] ordered for the ranked view: clear
     listings first by fit (desc); deal-breaker-blocked ones last but still shown

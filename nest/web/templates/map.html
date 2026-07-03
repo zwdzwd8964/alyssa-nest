@@ -1,0 +1,172 @@
+{% extends "base.html" %}
+{% block title %}Map{% endblock %}
+{% block content %}
+<section class="page-head">
+  <h1>Map</h1>
+  <p class="sub">The same places your filters show, plotted. Detection of honesty state is loud, not
+    buried: verified / unverified / blocked / not-mapped each read differently, and every commute time
+    is labelled with where it came from. Nothing is hidden; no position or time is ever invented.</p>
+</section>
+
+<section class="panel mapctl">
+  <form method="post" action="/map/anchor" class="anchorform">
+    <label>Commute anchor (work / school)
+      <input name="address" value="{{ anchor_text }}" placeholder="address — geocoded online, or drop a pin on the map">
+    </label>
+    <button class="btn ghost" type="submit">Set anchor</button>
+    <span class="hint">or click the map to drop the anchor pin (no network).</span>
+  </form>
+  <form method="post" action="/map/toggle" class="togglegorm">
+    <label class="chk"><input type="checkbox" name="map_online_enabled" value="1"
+      {{ 'checked' if online_enabled else '' }} onchange="this.form.submit()"> Online maps &amp; routing</label>
+    <span class="hint">{{ 'on — Google tiles + transit routing (each outbound call is logged)' if online_enabled else 'off — offline pin-board + subway-graph estimate' }}</span>
+  </form>
+</section>
+
+<div class="maplayout">
+  <aside class="maplist">
+    <div class="mlhead">{{ pins|length }} on map{% if no_coords %} · <a href="/">{{ no_coords }} not mapped (no coordinates)</a>{% endif %}</div>
+    <ul id="mlist"></ul>
+  </aside>
+  <div class="mapwrap">
+    <div id="map"></div>
+    <div class="maplegend">
+      <span><i class="mk verified"></i> verified</span>
+      <span><i class="mk unverified"></i> unverified</span>
+      <span><i class="mk blocked"></i> blocked</span>
+      <span><i class="mk anchor"></i> anchor</span>
+      <small>commute: Google · transit / estimated · subway / rough — labelled on each pin</small>
+    </div>
+  </div>
+</div>
+
+{% if audit %}
+<section class="panel auditstrip">
+  <h3>What left this machine <small>— the transparency floor (I3), audit any time on <a href="/memory">Memory</a></small></h3>
+  <ul>{% for a in audit %}<li><span class="when">{{ a.when }}</span> {{ a.summary }}</li>{% endfor %}</ul>
+</section>
+{% endif %}
+
+<script id="mapdata" type="application/json">{{ {"pins": pins, "anchor": anchor, "key": browser_key}|tojson }}</script>
+<script>
+(function () {
+  var DATA = JSON.parse(document.getElementById('mapdata').textContent);
+  var pins = DATA.pins || [], anchor = DATA.anchor, KEY = DATA.key;
+  var COLOR = { verified: '#6E8B74', unverified: '#C2673F', blocked: '#b3261e', none: '#8A8178' };
+  function esc(s){ var d=document.createElement('div'); d.textContent=(s==null?'':String(s)); return d.innerHTML; }
+  function money(n){ return (n==null)?'—':('$'+Math.round(n).toLocaleString()); }
+
+  function popupHTML(p){
+    var c = p.commute || {};
+    var flags = { verified:'', unverified:' · <b>unverified</b>', blocked:' · <b>deal-breaker</b>', none:'' }[p.honesty_state] || '';
+    return '<div class="pop">'
+      + '<div class="pt">'+esc(p.title)+'</div>'
+      + '<div class="pm">'+money(p.rent)+'/mo · '+esc(p.neighborhood)+flags+'</div>'
+      + (p.fold_n>1 ? '<div class="pf">▤ '+p.fold_n+' folded sources</div>' : '')
+      + '<div class="pc">'+esc(c.label || '—')+(c.detail?('<br><small>'+esc(c.detail)+'</small>'):'')+'</div>'
+      + '<div class="pl"><a href="/listings/'+p.id+'">open in Nest →</a>'
+      + (p.url?(' · <a href="'+esc(p.url)+'" target="_blank" rel="noopener">source ↗</a>'):'')
+      + (KEY && anchor ? (' · <a href="#" data-sv="'+p.lat+','+p.lng+'">street view</a>') : '')
+      + '</div></div>';
+  }
+
+  // ---- side list (hover-sync) ----
+  var mlist = document.getElementById('mlist');
+  pins.forEach(function(p){
+    var li = document.createElement('li'); li.className='mli'; li.dataset.id=p.id;
+    li.innerHTML = '<i class="mk '+p.honesty_state+'"></i><a href="/listings/'+p.id+'">'+esc(p.title)+'</a>'
+      + '<span class="mlr">'+money(p.rent)+'</span><div class="mlc">'+esc((p.commute||{}).label||'—')+'</div>';
+    mlist.appendChild(li);
+  });
+  function highlight(id, on){
+    var li = mlist.querySelector('.mli[data-id="'+id+'"]'); if(li) li.classList.toggle('on', on);
+    if (window.__nestHi) window.__nestHi(id, on);
+  }
+  mlist.querySelectorAll('.mli').forEach(function(li){
+    li.addEventListener('mouseenter', function(){ highlight(li.dataset.id, true); });
+    li.addEventListener('mouseleave', function(){ highlight(li.dataset.id, false); });
+  });
+
+  // ---- anchor set by clicking (pin-drop, no network) ----
+  function dropAnchor(lat, lng){
+    var f=document.createElement('form'); f.method='post'; f.action='/map/anchor';
+    function h(n,v){ var i=document.createElement('input'); i.type='hidden'; i.name=n; i.value=v; f.appendChild(i); }
+    h('lat',lat); h('lng',lng); document.body.appendChild(f); f.submit();
+  }
+
+  if (KEY) { loadGoogle(); } else { renderSVG(); }
+
+  // ---- Google Maps path (activates when a browser tile key is present) ----
+  function loadGoogle(){
+    window.__nestInit = function(){
+      var g = google.maps;
+      var center = anchor ? {lat:anchor[0], lng:anchor[1]} : {lat:40.75, lng:-73.98};
+      var map = new g.Map(document.getElementById('map'), {center:center, zoom:12, mapId:'DEMO_MAP_ID',
+        clickableIcons:false, streetViewControl:false});
+      map.addListener('click', function(e){ dropAnchor(e.latLng.lat(), e.latLng.lng()); });
+      var info = new g.InfoWindow(), byId = {};
+      pins.forEach(function(p){
+        var dot = document.createElement('div'); dot.className='gmk '+p.honesty_state;
+        var mk = new g.marker.AdvancedMarkerElement({map:map, position:{lat:p.lat,lng:p.lng}, content:dot, title:p.title});
+        byId[p.id]=dot;
+        mk.addListener('gmp-click', function(){ info.setContent(popupHTML(p)); info.open(map, mk); });
+      });
+      if (anchor){ var a=document.createElement('div'); a.className='gmk anchor';
+        new g.marker.AdvancedMarkerElement({map:map, position:{lat:anchor[0],lng:anchor[1]}, content:a, title:'Commute anchor'}); }
+      window.__nestHi = function(id,on){ var d=byId[id]; if(d) d.classList.toggle('hi',on); };
+      document.addEventListener('click', function(e){ var t=e.target.closest('[data-sv]'); if(t){ e.preventDefault();
+        var ll=t.getAttribute('data-sv').split(','); map.setStreetView(new g.StreetViewPanorama(document.getElementById('map'),
+          {position:{lat:+ll[0],lng:+ll[1]}, visible:true})); } });
+    };
+    var s=document.createElement('script');
+    s.src='https://maps.googleapis.com/maps/api/js?key='+encodeURIComponent(KEY)+'&libraries=marker&callback=__nestInit&loading=async';
+    s.async=true; s.onerror=function(){ renderSVG(); }; document.head.appendChild(s);
+  }
+
+  // ---- SVG pin-board fallback (no key / offline — zero network, fully honest) ----
+  function renderSVG(){
+    var host=document.getElementById('map'); host.classList.add('svgboard');
+    var W=host.clientWidth||800, H=host.clientHeight||520, PAD=28;
+    var all=pins.map(function(p){return [p.lat,p.lng];}); if(anchor) all.push(anchor);
+    if(!all.length){ host.innerHTML='<div class="mapempty">No places to plot.</div>'; return; }
+    var lats=all.map(function(a){return a[0];}), lngs=all.map(function(a){return a[1];});
+    var minLa=Math.min.apply(0,lats), maxLa=Math.max.apply(0,lats), minLo=Math.min.apply(0,lngs), maxLo=Math.max.apply(0,lngs);
+    var dLa=(maxLa-minLa)||0.01, dLo=(maxLo-minLo)||0.01;
+    function X(lng){ return PAD+(lng-minLo)/dLo*(W-2*PAD); }
+    function Y(lat){ return PAD+(maxLa-lat)/dLa*(H-2*PAD); }   // north up
+    var svg='<svg viewBox="0 0 '+W+' '+H+'" class="pinboard" xmlns="http://www.w3.org/2000/svg">';
+    if(anchor){ svg+='<g class="anchorpin"><circle cx="'+X(anchor[1])+'" cy="'+Y(anchor[0])+'" r="8" class="mkanchor"/></g>'; }
+    pins.forEach(function(p){
+      var x=X(p.lng), y=Y(p.lat), col=COLOR[p.honesty_state]||COLOR.none;
+      var shape;
+      if(p.honesty_state==='unverified'){ shape='<circle cx="'+x+'" cy="'+y+'" r="6" fill="none" stroke="'+col+'" stroke-width="2" stroke-dasharray="3 2"/>'; }
+      else if(p.honesty_state==='blocked'){ shape='<circle cx="'+x+'" cy="'+y+'" r="7" fill="#fff" stroke="'+col+'" stroke-width="3"/><text x="'+x+'" y="'+(y+3.5)+'" text-anchor="middle" font-size="9" fill="'+col+'">!</text>'; }
+      else { shape='<circle cx="'+x+'" cy="'+y+'" r="6" fill="'+col+'"/>'; }
+      svg+='<g class="svgpin" data-id="'+p.id+'" tabindex="0">'+shape+'</g>';
+    });
+    svg+='</svg>';
+    host.innerHTML=svg;
+    var pop=document.createElement('div'); pop.className='svgpop'; pop.style.display='none'; host.appendChild(pop);
+    var byId={};
+    host.querySelectorAll('.svgpin').forEach(function(g){
+      byId[g.dataset.id]=g;
+      function show(){ var p=pins.filter(function(x){return String(x.id)===g.dataset.id;})[0]; if(!p) return;
+        pop.innerHTML=popupHTML(p); pop.style.display='block';
+        var c=g.querySelector('circle'); pop.style.left=(parseFloat(c.getAttribute('cx'))+10)+'px'; pop.style.top=(parseFloat(c.getAttribute('cy'))-8)+'px'; }
+      g.addEventListener('mouseenter', function(){ highlight(g.dataset.id,true); show(); });
+      g.addEventListener('mouseleave', function(){ highlight(g.dataset.id,false); });
+      g.addEventListener('click', show); g.addEventListener('focus', show);
+    });
+    host.querySelector('svg').addEventListener('click', function(e){
+      // click on empty board area -> drop the anchor at the projected coordinate
+      if(e.target.closest('.svgpin')) return;
+      var rect=host.querySelector('svg').getBoundingClientRect();
+      var px=(e.clientX-rect.left)/rect.width*W, py=(e.clientY-rect.top)/rect.height*H;
+      var lng=minLo+(px-PAD)/(W-2*PAD)*dLo, lat=maxLa-(py-PAD)/(H-2*PAD)*dLa;
+      dropAnchor(lat.toFixed(6), lng.toFixed(6));
+    });
+    window.__nestHi=function(id,on){ var g=byId[id]; if(g) g.classList.toggle('hi',on); };
+  }
+})();
+</script>
+{% endblock %}

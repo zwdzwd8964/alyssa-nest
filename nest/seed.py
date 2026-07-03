@@ -28,6 +28,14 @@ DEFAULT_SETTINGS = {
     "has_guarantor": False,
     "walkup_floor_limit": 5,
     "engine": "weighted_rule_v0",
+    # G5 map + commute. Anchor coords are set by geocoding the commute_anchor text or
+    # by a pin-drop; None until then. Online map/routing defaults ON (North Star v1.4
+    # waiver) but is a visible toggle. Departure is the weekday morning commute.
+    "commute_anchor_lat": None,
+    "commute_anchor_lng": None,
+    "commute_departure": "07:30",
+    "map_online_enabled": True,
+    "map_style": "nest-warm",
 }
 
 

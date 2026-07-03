@@ -610,6 +610,31 @@ class Repository:
                 out.add(frozenset(p["pair"]))
         return out
 
+    # -- commute cache (G5) — keyed (listing_id, anchor_key, mode) ---------------
+    def get_commute(self, listing_id: int, anchor_key: str, mode: str):
+        conn = self._conn()
+        try:
+            r = conn.execute(
+                "SELECT * FROM commute_cache WHERE listing_id=? AND anchor_key=? AND mode=? "
+                "ORDER BY id DESC LIMIT 1", (listing_id, anchor_key, mode),
+            ).fetchone()
+            return dict(r) if r else None
+        finally:
+            conn.close()
+
+    def set_commute(self, listing_id, anchor_key, mode, minutes, source, summary) -> None:
+        from .models import utcnow_iso
+        conn = self._conn()
+        try:
+            conn.execute(
+                "INSERT INTO commute_cache (listing_id, anchor_key, mode, minutes, source, "
+                "summary, created_at) VALUES (?,?,?,?,?,?,?)",
+                (listing_id, anchor_key, mode, minutes, source, summary or "", utcnow_iso()),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
     def count_listings(self) -> int:
         conn = self._conn()
         try:

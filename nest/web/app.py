@@ -16,7 +16,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
 from .. import services
-from ..config import APP_NAME, STATIC_DIR, TEMPLATES_DIR
+from ..config import APP_NAME, STATIC_DIR, TEMPLATES_DIR, get_secret
 from ..feedback import apply_feedback
 from ..models import FEEDBACK_KINDS, PREFERENCE_TIERS, Listing
 from ..repository import Repository
@@ -284,6 +284,123 @@ async def dup_confirm(request: Request):
     if len(members) >= 2:
         services.dedup_action(repo(), "confirm", members=members, note="fold acknowledged")
     return RedirectResponse(form.get("next") or "/duplicates", status_code=303)
+
+
+# ---------------------------------------------------------------------------
+# Map + commute (G5)
+# ---------------------------------------------------------------------------
+def _map_filters(price_min, price_max, beds_min, beds_max, area, q, no_fee,
+                 verified_only, rent_stabilized_only, max_deposit, hood):
+    filters = {}
+    if price_min is not None:
+        filters["price_min"] = price_min
+    if price_max is not None:
+        filters["price_max"] = price_max
+    if beds_min is not None:
+        filters["beds_min"] = beds_min
+    if beds_max is not None:
+        filters["beds_max"] = beds_max
+    if area and area.strip():
+        filters["area"] = area.strip()
+    if q and q.strip():
+        filters["q"] = q.strip()
+    if no_fee:
+        filters["no_fee"] = True
+    if verified_only:
+        filters["verified_only"] = True
+    if rent_stabilized_only:
+        filters["rent_stabilized_only"] = True
+    if max_deposit is not None:
+        filters["max_deposit"] = max_deposit
+    hoods = [h for h in hood if h and h.strip()]
+    if hoods:
+        filters["neighborhoods"] = hoods
+    return filters
+
+
+def _statuses_for(status):
+    if status == "all":
+        return None
+    if status == "rejected":
+        return ["rejected"]
+    return ["active", "liked", "saved", "undecided"]
+
+
+@app.get("/map", response_class=HTMLResponse)
+def map_page(request: Request, status: str = "shortlist",
+             price_min: Optional[float] = None, price_max: Optional[float] = None,
+             beds_min: Optional[float] = None, beds_max: Optional[float] = None,
+             area: str = "", q: str = "", no_fee: bool = False,
+             verified_only: bool = False, rent_stabilized_only: bool = False,
+             max_deposit: Optional[float] = None, hood: list[str] = Query(default=[])):
+    r = repo()
+    settings = r.get_settings()
+    filters = _map_filters(price_min, price_max, beds_min, beds_max, area, q, no_fee,
+                           verified_only, rent_stabilized_only, max_deposit, hood)
+    data = services.map_rows(r, statuses=_statuses_for(status), filters=filters or None)
+    browser_key = get_secret("gmaps_browser_key", settings)
+    # I3 transparency floor for the browser tile channel: one 'map session' log entry
+    # when the online tile map actually loads (graft 10, closes the per-tile viewport gap).
+    if browser_key and data["online_enabled"] and data["anchor"]:
+        from ..models import DecisionLog
+        r.log_decision(DecisionLog(
+            event_type="outbound_geo",
+            summary="Map session opened — online Google tiles active, viewport near the commute anchor.",
+            payload={"provider": "google", "endpoint": "tiles",
+                     "origin": list(data["anchor"]), "destinations_count": 0},
+        ))
+    audit = [{"summary": d.summary, "when": d.created_at}
+             for d in r.list_decisions(limit=200) if d.event_type == "outbound_geo"][:8]
+    return templates.TemplateResponse(request, "map.html", _ctx(
+        request, pins=data["pins"], no_coords=data["no_coords"], anchor=data["anchor"],
+        online_enabled=data["online_enabled"], browser_key=browser_key or "",
+        anchor_text=settings.get("commute_anchor", ""), audit=audit, status=status,
+    ))
+
+
+@app.get("/api/map-data")
+def api_map_data(request: Request, status: str = "shortlist",
+                 price_min: Optional[float] = None, price_max: Optional[float] = None,
+                 beds_min: Optional[float] = None, beds_max: Optional[float] = None,
+                 area: str = "", q: str = "", no_fee: bool = False,
+                 verified_only: bool = False, rent_stabilized_only: bool = False,
+                 max_deposit: Optional[float] = None, hood: list[str] = Query(default=[])):
+    r = repo()
+    filters = _map_filters(price_min, price_max, beds_min, beds_max, area, q, no_fee,
+                           verified_only, rent_stabilized_only, max_deposit, hood)
+    return JSONResponse(services.map_rows(r, statuses=_statuses_for(status), filters=filters or None))
+
+
+@app.post("/map/anchor")
+async def map_anchor(request: Request):
+    form = await request.form()
+    r = repo()
+    lat, lng = _num(form.get("lat")), _num(form.get("lng"))
+    from ..models import DecisionLog
+    if lat is not None and lng is not None:                 # pin-drop — ZERO network
+        r.set_setting("commute_anchor_lat", lat)
+        r.set_setting("commute_anchor_lng", lng)
+        r.log_decision(DecisionLog(event_type="preference_edit",
+                                   summary=f"Commute anchor set by pin-drop ({lat:.5f}, {lng:.5f}) — no network.",
+                                   payload={"lat": lat, "lng": lng}))
+    else:                                                    # geocode the address (online, logged)
+        address = (form.get("address") or "").strip()
+        if address:
+            r.set_setting("commute_anchor", address)
+            from ..sources import routing
+            coord = routing.get_provider(r.get_settings()).geocode(r, address)
+            if coord:
+                r.set_setting("commute_anchor_lat", coord[0])
+                r.set_setting("commute_anchor_lng", coord[1])
+    return RedirectResponse(form.get("next") or "/map", status_code=303)
+
+
+@app.post("/map/toggle")
+async def map_toggle(request: Request):
+    form = await request.form()
+    r = repo()
+    r.set_setting("map_online_enabled", "on" in form or form.get("map_online_enabled") == "1")
+    return RedirectResponse(form.get("next") or "/map", status_code=303)
 
 
 # ---------------------------------------------------------------------------

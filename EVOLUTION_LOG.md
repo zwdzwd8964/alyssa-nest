@@ -273,3 +273,73 @@ Conventions:
   lat/lng to first-class columns for a map view; a preference-learning generation (M2) from
   search/save/feedback; the standing G2/G3 backlog (per-BBL DHCR enrichment, capture robustness vs
   lazy-loaded cost panels); and the reserved M1 scoring-strategy Pick round.
+
+### G5 — Map view · Commute estimation
+
+- **Generation ID:** G5
+- **Parent version(s):** G4
+- **Child variants:** a **6-design full-G5 tournament** (the director's "多子代 + 锦标赛 + 留前一半") —
+  editorial-elegant, commute-first, honesty-forward, advanced-showcase, minimal-robust, analytical-dense.
+  Kept the top 3 (honesty-forward, commute-first, editorial-elegant); director picked **honesty-forward +
+  all grafts**. Full record: `evolution/G5-map-commute-tournament.md`.
+- **Constitutional context:** built on **North Star v1.4** (I3 minimized to a transparency floor, ratified
+  2026-07-03) — online geocoding/routing/commercial tiles/new deps/metered cost all approved; the surviving
+  privacy obligation is that every outbound location call is **logged to decision_log** (auditable, I6).
+- **Mutation description:** §5 UX + domain-intelligence (NYC/commute) + new-source. An advanced map over the
+  existing lat/lng with per-listing links; commute estimation (online Google routing primary, subway-graph
+  local fallback). Touches M5 (map page + commute UI), M7 (commute_cache + anchor coords), M3 (a
+  RoutingProvider adapter), M8 (map deps — approved this generation).
+- **Mode:** Open overall, with a **Pick tournament of full-G5 DESIGN approaches** — map AND commute are
+  COMPLEMENTS (both shipped); the competition was over the design, honoring v1.3 substitute-vs-complement.
+- **Scores (§4):** Gate PASS for all 6 (I3 logging, I1 location-only payload, I2 honesty, graceful degrade,
+  English). Totals: **honesty-forward 8.79 (winner)**, commute-first 8.36, editorial-elegant 8.29,
+  advanced-showcase 8.29 (refuter found a new I3 log-on-success-only bug), minimal-robust 8.21,
+  analytical-dense 7.79. The winner makes honesty the PRIMARY visual variable (marker SHAPE = trust state),
+  cluster inherits the WORST contained state, and an on-map audit strip exposes decision_log.
+- **Director's decisions:** honesty-forward + all 7 grafts; **Google Maps Platform** (two keys — browser
+  tile + server routing/geocoding, user-provided); commute departure = **weekday 7:30am ET**; online default
+  **ON** (with a visible toggle); **Street View peek IN, isochrone DEFERRED** (fossilized to the showcase sibling).
+- **What shipped:**
+  - *Offline-FIRST graceful degrade:* `nest/domain/subway_graph.py` (pure, tested) — walk+ride+walk over a
+    trimmed NYC station set, transfer penalty, 'rough' floor; EVERY result labelled 'estimated'/'rough' with
+    an I5 derivation string, never a bare number.
+  - *M3 routing adapter `nest/sources/routing.py`:* Google + Null providers; ONE logged choke-point that
+    logs AT SEND TIME (event_type='outbound_geo') so a call is recorded even if it then fails; I1 whitelist
+    request builders (coords/address only — a Listing/settings object can't be passed in); the key is never
+    in the log or a response; `available()` graceful-degrades without a key.
+  - *services:* `commute_for_rows` (cache → online Google → subway fallback; every number source+freshness
+    labelled) + `map_rows` (the SAME ranked_grouped fold-after-filter rows the list shows; per-row
+    honesty_state; a fold takes its WORST member's state).
+  - *M7:* `commute_cache` (anchor_key so a changed anchor invalidates stale rows, append-only) + settings
+    (anchor coords, `map_online_enabled` default ON, departure); idempotent additive (auto-created in SCHEMA).
+  - *M5 web:* `/map` + `/api/map-data` (same filter params as the list); anchor by geocode (logged) or
+    pin-drop (zero network); an online toggle; a **Google Maps JS advanced map** (Advanced Markers,
+    honesty-shaped pins, popups with the listing link + labelled commute, anchor pin, Street View peek,
+    hover-sync) that ACTIVATES with the browser key; a **pure-client SVG pin-board fallback** (same honesty
+    shapes + legend + hover-sync + click-to-drop-anchor) that works with NO key; an **on-map audit strip**
+    reading the outbound_geo log (the signature honesty surface); a persistent "N not on map (no coordinates)"
+    tray. Four marker SHAPES; blocked renders on top, never hidden; no-coords → tray not a fake pin; no route → "—".
+- **Selection result:** survived — both tracks integrated on `main`.
+- **Fossil status:** living = honesty-forward "Nest Atlas" (all grafts). Fossils (recorded, not built):
+  advanced-showcase (full wow surface — its log-on-success bug + the map-session viewport-log fix were
+  grafted NOW), analytical-dense (power-browsing board — revive at larger corpus), minimal-robust
+  (ships-first floor — its two best ideas grafted). Isochrone/reachability overlay deferred to the showcase fossil.
+- **Dependencies / cost:** Google Maps JS SDK (browser, via the user's referrer-restricted key) — activates
+  on demand; NO Python map dep added (routing uses the stdlib `get_json`). Metered Google spend once keyed
+  (transparency only; the director waived cost).
+- **Tests:** 85 pass (subway-graph pure; routing I3-logging + I1-payload + key-never-logged +
+  no-key/network-fail degrade; map honesty_state + no-fabricated-commute + fold-worst-state +
+  pin-drop-zero-network). Real-data smoke: 319 listings → 187 pins + 131 honestly not-mapped, states
+  {verified 178, unverified 9}, no fabricated commute, subway estimate labelled + explainable.
+- **Human notes:** director ran a design tournament (keep top half); chose honesty-forward + all grafts,
+  Google Maps, weekday 7:30am departure, online-default-ON, Street View in / isochrone deferred; ratified
+  I3→v1.4 transparency floor beforehand; waived cost/dependency limits. **LIVE map/routing needs the
+  director's two Google keys** (`NEST_GMAPS_BROWSER_KEY` referrer-restricted + `NEST_GMAPS_ROUTING_KEY`
+  server-side).
+- **Deviations (honest):** the inline toggleable map panel on the listings page + marker clustering are
+  deferred (a dedicated `/map` page + plain markers ship); the subway dataset is a compact representative
+  trim (NJ/PATH listings honestly fall to 'rough'/'not mapped', where online Google is the accurate path).
+- **Next-generation recommendation:** a commute-based scoring preference (M1/M2 — "commute ≤ X min" reusing
+  the new numbers); marker clustering + the inline map toggle; the fossilized isochrone/showcase surface once
+  keyed; the standing G2/G3 backlog; and — per the brain-last strategy — the preference-learning brain (M2)
+  as the eventual unifying generation, with the feedback-recording schema enriched EARLY.

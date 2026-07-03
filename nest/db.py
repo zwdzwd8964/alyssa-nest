@@ -105,11 +105,27 @@ CREATE TABLE IF NOT EXISTS duplicate_links (
     created_at  TEXT    NOT NULL
 );
 
+-- G5 commute cache: keyed (listing_id, anchor_key, mode). anchor_key = a short hash
+-- of the rounded anchor coordinates, so a CHANGED anchor mints a new key and stale
+-- rows are simply never read (append-only, I6 — nothing is deleted). A latency /
+-- freshness nicety, not a cost or privacy mandate (v1.4).
+CREATE TABLE IF NOT EXISTS commute_cache (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    listing_id  INTEGER NOT NULL REFERENCES listings(id),
+    anchor_key  TEXT    NOT NULL,
+    mode        TEXT    NOT NULL DEFAULT 'transit',
+    minutes     REAL,
+    source      TEXT    NOT NULL,                          -- google | subway_graph | rough
+    summary     TEXT    NOT NULL DEFAULT '',               -- the I5 derivation / route label
+    created_at  TEXT    NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_scores_listing ON scores(listing_id);
 CREATE INDEX IF NOT EXISTS idx_feedback_listing ON feedback_events(listing_id);
 CREATE INDEX IF NOT EXISTS idx_listings_status ON listings(status);
 CREATE INDEX IF NOT EXISTS idx_dup_links_group ON duplicate_links(group_id);
 CREATE INDEX IF NOT EXISTS idx_dup_links_listing ON duplicate_links(listing_id);
+CREATE INDEX IF NOT EXISTS idx_commute_cache ON commute_cache(listing_id, anchor_key, mode);
 """
 
 
