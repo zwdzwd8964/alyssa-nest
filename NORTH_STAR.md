@@ -1,7 +1,7 @@
 # Nest — North Star
 ### The Evolutionary Constitution of Alyssa's Apartment Finder
 
-**Version 1.2 · 2026-07-02**
+**Version 1.4 · 2026-07-03**
 
 ---
 
@@ -60,7 +60,7 @@ paired with what would violate it.
 |----|-----------|---------------------|-------------------|------------------------|
 | **I1** | **Mission fidelity.** Always serve Alyssa's real interests. Never distort results for any other goal (engagement, promoting listings, monetization). | The moment Nest optimizes for anything but her, it stops being hers. | Scoring takes only her preferences + the listing; no external objective exists. | Ranking influenced by ads, referral fees, or "time on app". |
 | **I2** | **Honesty.** Never invent listings or data. Always surface downsides, deal-breakers, and red flags actively. A blocked listing ranks low but **stays visible**, never hidden. | A tool that hides risk to look helpful is worse than no tool. | `sources/paste.py` leaves unknowns blank; `domain/nyc_rules.py` emits flags; `services.ranked` sinks but keeps blocked listings. | Guessing a missing rent; hiding a FARE-Act fee flag; dropping deal-breaker listings from view. |
-| **I3** | **Privacy.** Preferences, feedback, notes stay local and private. Nothing shared or phoned home. | Her housing search, income, and reactions are intimate data. | Local SQLite; **zero** runtime network calls; HTMX vendored locally. | Any telemetry, cloud sync, or third-party call at runtime without explicit per-use consent. |
+| **I3** | **Privacy — transparency floor** *(minimized, v1.4)*. Locality is no longer required: Nest may use third-party services (maps, geocoding, routing, discovery, …) and send the data those features need, whenever it improves accuracy or experience. The one surviving floor: **nothing is secretly exfiltrated** — whatever leaves the machine is recorded to `decision_log` so Alyssa can always audit it. Her data is only ever used to serve *her* search, never repurposed for another party's goal (that also lives in I1). | Auditability replaces locality; her data is never turned against her interest. | Sending her data **without logging it**, so she cannot see it left; or using it for any goal other than her own search (also breaks I1). |
 | **I5** | **Explainability.** Every score and automated decision is explainable in plain terms. No black box she cannot interrogate. | She can only trust — and correct — what she can understand. | `ScoreResult.breakdown` gives one line per preference; the UI shows earned/possible/total and every flag's reason. | A model that outputs a number she cannot trace to reasons. |
 | **I6** | **Append-only memory.** Rejected listings ("product fossils") with reasons, the decision log, and the evolutionary lineage (§6, §7) are never destroyed. | Memory is what lets Nest learn and lets Alyssa revisit; conditions change. | No delete path; reject is a status change; `decision_log` is append-only. | Hard-deleting a listing or a generation; trimming/rewriting history. |
 | **I7** | **Human sovereignty.** The human sets direction, boundaries, and evaluation; the AI explores within them. Evolution never removes Alyssa's ability to understand, override, or reverse a decision. | This is the entire premise: a human-steered ecosystem, not an autonomous optimizer. | Preferences/settings are hers to edit; every automated change is logged and reversible. | The AI acting on the immutable layer by itself; hiding or removing her controls. |
@@ -76,6 +76,15 @@ in §3 or §4. Deal-breakers apply to Nest's own evolution exactly as they apply
 > it once named — no CAPTCHA/anti-bot evasion, no credential abuse, no abusive-scale crawling — was
 > **not** removed with it: that floor is a hard line the AI assistant holds *above* this constitution,
 > and it stays in force regardless.
+
+> **Minimized principle — I3 (v1.4).** The original I3 demanded strict locality — "preferences,
+> feedback, notes stay local; zero runtime network calls; nothing phoned home." The sovereign amended
+> it to a **transparency floor**: third-party services may be used freely for accuracy or experience,
+> and the only surviving requirement is that outbound data is **logged and auditable** (I6), never
+> secretly exfiltrated. **I1 (mission fidelity) and I2 (honesty) are untouched** and now carry the
+> weight the locality rule used to — her data still may never be turned against her interest, and a
+> feature that phones out must still be honest about what it does. The assistant's lawful, non-abusive
+> floor (above) is unaffected by this privacy change.
 
 ---
 
@@ -169,10 +178,32 @@ A round need not use all of them, but a healthy Open round covers several.
 
 A round declares its mode up front; modes can differ round to round.
 
+**Substitutes vs. complements — when children compete, when they accumulate.** The many-children
+tournament above assumes the children are **substitutes**: competing designs for the *same* problem,
+where one survives and the rest fossilize (§6). That is the right shape for a sharp design choice —
+which scoring engine, which dedup architecture (G2, G4). But much of Nest's growth is **complementary
+features** — a map, a commute estimator, feedback recording — that are *additive*: all are kept, none
+culls another. Running complements as parallel-then-hybridize charges the full integration cost — an
+N-way *semantic* merge of everything that touched the shared substrate (schema, `models`, the listing
+card, the ranked/dedup pipeline) — while paying **no** selection dividend, and it blurs the lineage
+(§7) into one big merge. So:
+
+- **Substitutes (keep one) → a parallel tournament.** Spawn competing designs, score under §4, merge
+  the winner, fossilize the rest. This is what the multi-child machinery above was built for.
+- **Complements (keep all) → a sequential spine, with parallel leaves.** Evolve anything that touches
+  the shared substrate **one generation at a time** on the mainline, in dependency order, so each
+  child rebases onto an already-integrated base — linear cost, clean lineage, small blast radius.
+  Genuinely decoupled *leaf* features — ones that touch disjoint code and disjoint schema — may run in
+  parallel worktrees purely to compress wall-clock, never for selection. The test for a leaf: it can be
+  verified alone, and its merge touches no other child's code semantically.
+
+These are **two independent choices, both declared up front**: substitute-vs-complement decides whether
+the children *compete or accumulate*; Open-vs-Pick (above) decides *how much the human steers*.
+
 **Practical substrate.** Parallel children need isolation — git version control with a branch or
-worktree per child, scored independently, the winner merged, the rest fossilized (§6). Nest is not
-yet a git repo; initializing one is an early operational step so multi-child evolution and
-variant-fossils become real.
+worktree per child, scored independently: for **substitutes**, the winner is merged and the rest
+fossilized (§6); for **parallel leaves**, each is merged as soon as it independently verifies. Git has
+been live since G1, so multi-child evolution and variant-fossils are real.
 
 ---
 
@@ -341,6 +372,24 @@ A gentle first-round soil-tilling backlog (all mutable-layer, none touches §2):
   credential abuse, no abusive-scale crawling) is **not** removed with I4 — it is a hard line the AI
   assistant holds *above* this constitution regardless. Principle IDs are not renumbered (the I3 → I5
   gap is intentional). This is the amendment process in §11 working as designed.
+- **v1.3 — 2026-07-03** — **§5 machinery refinement (Open-mode, per §11 — not an immutable-layer
+  amendment).** Distinguished **substitutes** (competing designs for one problem → a parallel
+  tournament, one survivor) from **complements** (additive features, all kept → a **sequential spine
+  with parallel leaves**). The prior text implicitly treated all evolution as competing children; this
+  names when children *accumulate* rather than *compete*, so complementary feature work (map, commute,
+  feedback recording) is not run as a costly N-way semantic merge with no selection dividend.
+  Substitute-vs-complement (compete or accumulate) is now explicitly independent of Open-vs-Pick (how
+  much the human steers). Also corrected the now-stale "Nest is not yet a git repo" note (git live
+  since G1).
+- **v1.4 — 2026-07-03** — **Second immutable-layer amendment (ratified by Alyssa, the sovereign).**
+  **I3 (Privacy) minimized from "strict locality / zero network" to a transparency floor.** Third-party
+  services (maps, geocoding, routing, discovery, …) may now be used freely whenever they improve
+  accuracy or experience; the sole remaining requirement is that whatever leaves the machine is logged
+  to `decision_log` and auditable (I6) — nothing is secretly exfiltrated. Directed by the sovereign to
+  enable high-accuracy commute routing and an advanced, beautiful map (G5) **without** locality, compute,
+  API-cost, or dependency constraints. **I1 (mission fidelity) and I2 (honesty) are untouched** and now
+  hold the guarantees the locality rule used to. Principle IDs are not renumbered. The §11 amendment
+  process working as designed.
 
 ---
 
