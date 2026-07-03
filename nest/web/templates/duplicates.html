@@ -21,7 +21,7 @@
     <li class="dupgroup">
       <div class="dghead">&#9636; {{ g.members|length }} listings folded into one card</div>
       {% for c in g.conflicts %}
-        <div class="dup-conflict">&#9888; {{ c.field.replace('_', ' ') }}: {{ c.values|join(' vs ') }} — shown, not merged</div>
+        <div class="dup-conflict">&#9888; {{ c.field.replace('_', ' ') }}: {{ c['values']|join(' vs ') }} — shown, not merged</div>
       {% endfor %}
       <ul class="dupmembers">
         {% for mm in g.members %}

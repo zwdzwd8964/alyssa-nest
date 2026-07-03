@@ -161,7 +161,7 @@
           <details class="fold">
             <summary>&#9636; folded {{ row.fold.n }} sources{% if row.fold.reasons %} — {{ row.fold.reasons[0] }}{% endif %} · expand</summary>
             {% for c in row.fold.conflicts %}
-              <div class="dup-conflict">&#9888; {{ c.field.replace('_', ' ') }}: {{ c.values|join(' vs ') }} — shown, not merged</div>
+              <div class="dup-conflict">&#9888; {{ c.field.replace('_', ' ') }}: {{ c['values']|join(' vs ') }} — shown, not merged</div>
             {% endfor %}
             <ul class="foldmembers">
               {% for mm in row.fold.members %}

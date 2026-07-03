@@ -15,3 +15,15 @@ __pycache__/
 *.egg-info/
 .venv/
 venv/
+
+# Secrets / environment — never committed. (.env.example is the safe template.)
+.env
+.env.*
+!.env.example
+
+# Local SQLite databases (the main one under /data/ is already ignored above;
+# this is a belt-and-suspenders catch-all).
+*.db
+
+# Railway CLI local state.
+.railway/

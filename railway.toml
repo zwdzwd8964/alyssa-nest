@@ -1,0 +1,18 @@
+# Railway service config for Nest (FastAPI + SQLite, single service).
+# Config-as-code: https://docs.railway.app/reference/config-as-code
+#
+# Data note: the SQLite database lives on a mounted Volume at $NEST_DATA_DIR
+# (set NEST_DATA_DIR=/data in the service variables and mount the Volume at /data).
+# The container filesystem is wiped on every redeploy — only the Volume persists.
+
+[build]
+builder = "nixpacks"
+
+[deploy]
+# Production ASGI server (uvicorn is already a project dependency — this is NOT a
+# dev server; there is no --reload). Bind 0.0.0.0 and Railway's injected $PORT so
+# the platform can route traffic. Exactly ONE worker: the app keeps its SQLite on a
+# single Volume with one writer, and this leaves room for a future in-process job.
+startCommand = "uvicorn nest.web.app:app --host 0.0.0.0 --port $PORT --workers 1"
+restartPolicyType = "on_failure"
+restartPolicyMaxRetries = 3
