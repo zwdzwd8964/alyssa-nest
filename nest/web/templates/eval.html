@@ -1,0 +1,62 @@
+{% extends "base.html" %}
+{% block title %}Eval{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>Scoring engine eval</h1>
+  <p class="sub">The brain, measured honestly. Each engine is replayed over Alyssa&rsquo;s own
+    reactions (liked / saved vs rejected). An LLM-augmented engine must actually rank her
+    likes ABOVE her rejects better than the transparent baseline to earn &ldquo;default&rdquo; —
+    if it doesn&rsquo;t, it stays available but non-default (the humility test).</p>
+</div>
+
+<section class="panel">
+  <div class="evalstate">
+    <span>LLM extraction:
+      {% if llm_available %}<b class="live">live</b> ({{ llm_model }}){% else %}<b class="dormant">dormant</b> — no OpenAI key{% endif %}</span>
+    <span>{{ enriched }} / {{ total }} listings enriched</span>
+    <span>active engine: <b class="mono">{{ active }}</b></span>
+  </div>
+  <form method="post" action="/develop/enrich" class="inline-form">
+    <button class="btn" type="submit" {{ 'disabled' if not llm_available }}>Enrich listings (backfill)</button>
+    <span class="hint">{% if llm_available %}runs the grounded LLM extraction — cached &amp; logged, so it is cheap and idempotent{% else %}dormant until an OpenAI key is set (env <span class="mono">NEST_OPENAI_API_KEY</span> or the settings table){% endif %}</span>
+  </form>
+</section>
+
+<section class="panel">
+  <h3>Ranking agreement with her reactions
+    <small>— {{ data.n_pos }} liked/saved · {{ data.n_neg }} rejected</small></h3>
+  {% if not data.enough %}<p class="hint">{{ data.note }}</p>{% endif %}
+  <div class="compare-wrap">
+  <table class="evaltable">
+    <tr><th>Engine</th><th>Concordance</th><th>Breaks baseline ties</th><th>Blocks rejects</th><th>Verdict</th><th></th></tr>
+    {% for row in data.rows %}
+    <tr class="{{ 'activeengine' if row.engine == active }}">
+      <td class="mono">{{ row.engine }}</td>
+      <td>{{ '%.0f%%'|format(row.concordance * 100) if row.concordance is not none else '—' }}</td>
+      <td>{% if row.engine == data.baseline %}<span class="hint">baseline</span>{% elif row.tie_pairs %}{{ row.broke_ties }} / {{ row.tie_pairs }}{% else %}<span class="hint">no ties to break</span>{% endif %}</td>
+      <td>{{ row.blocked_neg }} / {{ row.n_neg }}</td>
+      <td><span class="verdict v-{{ row.verdict|replace(' ', '-') }}">{{ row.verdict }}</span></td>
+      <td>
+        {% if row.engine != active %}
+        <form method="post" action="/develop/engine" class="inline-form">
+          <input type="hidden" name="engine" value="{{ row.engine }}">
+          <button class="btn tiny ghost" type="submit">Make default</button>
+        </form>
+        {% else %}<span class="hint">default</span>{% endif %}
+      </td>
+    </tr>
+    {% endfor %}
+  </table>
+  </div>
+  <p class="fine">Concordance = the fraction of (liked, rejected) pairs the engine ranks in the right order
+    (higher is better). The baseline <span class="mono">{{ data.baseline }}</span> is the honest control an
+    LLM engine must beat. Flipping the default is reversible (I7); the baseline always stays a living fossil.</p>
+</section>
+
+{% if outbound %}
+<section class="panel auditstrip">
+  <h3>What left this machine <small>— every OpenAI call is logged (I3), audit any time on <a href="/memory">Memory</a></small></h3>
+  <ul>{% for a in outbound %}<li><span class="when">{{ a.when }}</span> {{ a.summary }}</li>{% endfor %}</ul>
+</section>
+{% endif %}
+{% endblock %}

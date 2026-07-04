@@ -587,3 +587,87 @@ Conventions:
 - **Next-generation recommendation:** per the brain-last strategy, the **preference-learning brain (M2)** is now
   the biggest gap — the body (data, presenting, map, commute, feedback) is polished. Also: HTMX instant-filter;
   a removable auto-context chip; the evolution dashboard under Develop; two-way feedback reply; DHCR enrichment.
+
+### G8 — LLM-assisted feature enrichment + new explainable scoring engine (brain, phase 1)
+
+- **Generation ID:** G8 (the first step of the 3–5 generation "brain" arc)
+- **Parent version(s):** G7
+- **Child variants:** a **10-design engine tournament** (substitutes — competing explainable LLM-augmented
+  scoring philosophies): feature_fusion, control_aware, explanation_enriched, evidence_weighted, preference_prior,
+  aspect_decomposition, tradeoff_aware, lean_llm, grounded_vibe, dual_channel. Each self-scored + adversarially
+  refuted; head judge kept the **top 5** (grounded_vibe 8.1, feature_fusion 8.0, aspect_decomposition 7.9,
+  control_aware 7.8, lean_llm 7.7) and the director picked **grounded_vibe_v1 + 5 grafts**. The refuters caught
+  real I5/I2 breaches that shaped the cull: evidence_weighted scaled points by ungrounded confidence (I5) +
+  softened must-have honesty (I2); explanation_enriched's "faithful by construction" was false (open-vocab prose
+  could leak a benefit onto an earned==0 line); tradeoff_aware's variable denominator could HURT the ranking.
+- **Constitutional context:** North Star **v1.4, NO amendment**. The one principle that keeps the brain
+  constitutional: **the LLM extracts grounded features + drafts prose; a transparent function decides the total**
+  (I5 binding — the LLM never emits the ranking number). LLMs are now approved for G8+ (reverses G7's no-LLM
+  lock); M2 preference *learning* stays deferred to G9+.
+- **Mode:** Pick (the M1 scoring tournament — North Star §10 reserved Pick for the scoring strategy). Director's
+  decisions: winner **grounded_vibe_v1 + all grafts**; priors **β=0.3 / min_confidence=0.6** (soft can nudge,
+  never outweigh hard facts; M2 weight-learning deferred to G9); seed soft axes **light / quiet / renovated**;
+  the humility test — ships **dormant** (registered, not default), flip only if the eval earns it.
+- **Scores (§4) / gate:** Gate **PASS**. I5: the LLM adapter has NO scoring method; the engine's `total` is a
+  pure Python function of earned/possible + config; every point traces to a `DimensionScore` and the 0..100 total
+  decomposes line-by-line (`metrics.contributions` sum == total); confidence is a GATE only, never multiplied
+  into a score. I2: a soft feature earns points only if present + confident + its `source_quote` re-verifies as a
+  real substring of the listing text (a stale cache earns nothing); ungrounded → unknown; NYC gates/deal-breakers
+  unchanged. I1: only listing text reaches OpenAI. I3: every OpenAI call logged (`outbound_llm`, key never
+  echoed). I6: feature cache + scores additive; the baseline stays a living fossil. I7: she sees provenance +
+  can override; the default-engine flip is the director's reversible Pick. I8: English.
+- **What shipped:**
+  - *LLM adapter* (`nest/sources/llm.py`): mirrors the G5 routing choke-point — ONE send-time logged
+    `outbound_llm` entry (logs even on failure; key + full text never in the payload), an I1 whitelist that takes
+    only text + a JSON schema, strict structured outputs, and graceful degrade (`available()` False without a key
+    → the whole path no-ops). It cannot emit a score.
+  - *Grounded feature enrichment* (`nest/enrichment/llm_features.py` + `services.enrich_listing_llm` /
+    `backfill_llm`): a narrow 3-axis vocab (natural_light / quiet / renovated), each feature a grounded
+    `{value 0..1, confidence, source_quote}` — the **grounding gate** drops any feature whose quote is not in the
+    text (I2). Cached by a text hash into `attributes` (a namespaced `llm_<name>` value + an inspectable
+    `llm_features` provenance bundle), so extraction runs once per listing and `rescore_all` makes ZERO LLM calls.
+  - *The engine* (`nest/scoring/grounded_vibe_scorer.py`, `grounded_vibe_v1`, subclasses `WeightedRuleScorer`):
+    **two channels** — HARD = the baseline verbatim over non-vibe prefs (NYC gates/deal-breakers/tri-state/flags
+    unchanged) + SOFT = `mode='vibe'` prefs scored by a transparent alignment of the grounded value against her
+    stated `want`, gated by confidence + re-verified quote. `total = (1-β)·hard_frac + β·soft_frac`; soft absent →
+    soft_frac := hard_frac → **byte-identical to weighted_rule_v0** (a continuous collapse, not a branch).
+    Faithfulness-by-construction: every `detail` is a deterministic template of the numbers + the verbatim quote
+    (grafted from feature_fusion), with a pre-return `_faithfulness_violations` check (polarity + arithmetic).
+    Grafts folded: lean_llm (confidence = binary gate only, 3 dense axes), dual_channel (own soft subtotal +
+    bounded blend + collapse-when-empty), aspect_decomposition (fixed axis set, dropped the taste-fit 'vibe' axis
+    that leaked I5/I1), explanation_enriched (`metrics.explanation_provenance` for click-to-verify).
+    `services.ensure_vibe_prefs` materializes the 3 soft prefs on the engine flip (inert under the baseline, which
+    now skips unknown pref modes); `set_engine` (`POST /develop/engine`) is the director's reversible Pick.
+  - *Eval harness* (`nest/scoring/evaluation.py` + `/develop/eval` under a new Develop **Eval** tab): replays every
+    engine over her liked/saved-vs-rejected fossils, reporting pairwise **concordance**, **partition-B
+    tie-breaking** (of the pairs the baseline ties, how many the candidate orders correctly — where an LLM engine
+    must earn its keep), how many rejects each engine blocks, and an honest verdict (beats / ties / below baseline
+    / insufficient data). A backfill button + the `outbound_llm` audit strip live here too.
+- **Selection result:** implemented on a working branch, **140 tests pass**, real-data smoke green — awaiting the
+  director's explicit approval to merge to `main` (I7). Ships dormant: default engine stays `weighted_rule_v0`.
+  *(fill on approval: survived — grounded_vibe_v1 registered, available but non-default until the eval earns it.)*
+- **Fossil status:** living = grounded_vibe_v1 + 5 grafts + the `weighted_rule_v0` baseline (living control).
+  Fossils (recorded, revivable): the 5 culled designs (dual_channel, tradeoff_aware, evidence_weighted,
+  explanation_enriched, prior_weighted) with their scores + rejection reasons. Deferred to future gens (per the
+  head judge's open notes): tradeoff_aware's second-order gain-vs-giveaway term, control/prior "reweight only when
+  her prose contradicts the current ordering", broadening the soft-axis set, and down-weighting marketing-copy
+  superlatives (the grounding gate proves a quote is real, not non-promotional).
+- **Dependencies / cost:** OpenAI SDK (`openai>=1.40`, GPT-5) added (M8, approved). Ships DORMANT — no key, no
+  cost; `available()` False → everything degrades to the baseline. Real enrichment + the real eval need the
+  director's `NEST_OPENAI_API_KEY` + a backfill run.
+- **Tests:** **140 pass** (18 new in `test_g8.py`: adapter dormant + no-scoring-method + logged choke-point + no
+  key-leak + logs-on-failure; grounding gate drops ungrounded; empty without text/key; cache + rescore-zero-LLM +
+  text-change re-extract; backfill dormant; engine registered + degrades byte-identical + vibe-prefs inert under
+  baseline + directional (dark < silent < bright) + faithful (0 violations, contribs==total) + gates
+  low-confidence/stale + deal-breaker still blocks + scoring makes zero LLM calls; `ensure_vibe_prefs` idempotent;
+  eval honest-when-sparse + concordance ranks likes above rejects). Real-data smoke (319 listings): grounded_vibe
+  degrades byte-identical to the baseline (dormant); eval page live with both engines + the dormant indicator.
+- **Human notes:** director ran the engine tournament (keep top half), picked grounded_vibe_v1 + all grafts,
+  recommended priors, the narrow seed axes, and the humility test (dormant until proven). **To light the brain up:
+  set `NEST_OPENAI_API_KEY` (env or the settings table), open Develop → Eval, click "Enrich listings", and only
+  "Make default" grounded_vibe_v1 if it beats the baseline on partition B; a "ties baseline" result is the honest
+  verdict to keep it a fossil.** All accuracy is PROJECTED until then.
+- **Next-generation recommendation:** **G9 — preference elicitation** (learn her tastes by ASKING via the LLM +
+  the G7 feedback channel; wire richer interaction signal as fuel) + value-calibration (does the LLM's 0..1 map to
+  HER taste). Then G10 the recommendation surface, G11–12 learning (M2), each gated by this eval harness so only
+  learning that provably helps her decide better is kept.

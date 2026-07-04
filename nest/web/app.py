@@ -1182,6 +1182,67 @@ async def sync_now(request: Request):
 
 
 # ---------------------------------------------------------------------------
+# The brain — eval harness (G8). Under Develop (the system observing itself): replay
+# every scoring engine over her fossil record and show, honestly, whether the LLM-
+# augmented engine beats the transparent baseline before it may become default.
+# ---------------------------------------------------------------------------
+@app.get("/develop/eval", response_class=HTMLResponse)
+def eval_page(request: Request):
+    from ..scoring import available_engines, evaluation
+    from ..sources import llm
+
+    r = repo()
+    settings = r.get_settings()
+    data = evaluation.replay(r)
+    enriched = sum(1 for l in r.list_listings() if (l.attributes or {}).get("llm_features"))
+    outbound = [{"summary": d.summary, "when": d.created_at}
+                for d in r.list_decisions(limit=300) if d.event_type == "outbound_llm"][:8]
+    return templates.TemplateResponse(request, "eval.html", _ctx(
+        request, data=data, engines=available_engines(), active=settings.get("engine") or "weighted_rule_v0",
+        llm_available=llm.get_provider(settings).available(settings),
+        llm_model=settings.get("llm_model") or llm.DEFAULT_MODEL,
+        enriched=enriched, total=r.count_listings(), outbound=outbound,
+    ))
+
+
+@app.post("/develop/enrich")
+async def enrich_backfill(request: Request):
+    """Run the LLM grounded-feature backfill (dormant no-op without a key). Each real
+    call is logged (I3); cached, so it is cheap + idempotent."""
+    from ..models import DecisionLog
+
+    form = await request.form()
+    r = repo()
+    tally = services.backfill_llm(r, limit=_int(form.get("limit")))
+    r.log_decision(DecisionLog(event_type="enrich",
+                               summary=f"LLM feature backfill: {tally['extracted']} enriched, "
+                                       f"{tally['features']} features, {tally['dormant']} dormant.",
+                               payload=tally))
+    return RedirectResponse("/develop/eval", status_code=303)
+
+
+@app.post("/develop/engine")
+async def set_engine(request: Request):
+    """The director's Pick: flip the active scoring engine. Reversible (I7); the baseline
+    stays a living fossil. A new engine never becomes default without this explicit act."""
+    from ..scoring import available_engines
+
+    form = await request.form()
+    name = (form.get("engine") or "").strip()
+    r = repo()
+    if name in available_engines():
+        r.set_setting("engine", name)
+        if name == "grounded_vibe_v1":
+            services.ensure_vibe_prefs(r)            # materialize the soft axes it scores (idempotent)
+        from ..models import DecisionLog
+        r.log_decision(DecisionLog(event_type="preference_edit",
+                                   summary=f"Active scoring engine set to '{name}' (director's Pick).",
+                                   payload={"engine": name}))
+        services.rescore_all(r, reason=f"engine -> {name}")
+    return RedirectResponse("/develop/eval", status_code=303)
+
+
+# ---------------------------------------------------------------------------
 # Fossils (archived / rejected) + memory (decision log)
 # ---------------------------------------------------------------------------
 @app.get("/fossils", response_class=HTMLResponse)

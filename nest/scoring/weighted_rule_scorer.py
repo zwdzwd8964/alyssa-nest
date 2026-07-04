@@ -66,6 +66,13 @@ class WeightedRuleScorer(ScoringEngine):
                     })
                 continue
 
+            # A pref whose params.mode this engine does not understand (e.g. G8's 'vibe',
+            # handled by grounded_vibe_v1) is NOT this engine's concern — skip it entirely
+            # so it never dilutes 'possible'. This keeps the baseline byte-identical for
+            # every existing pref (all 'category'/'condition') and robust to new modes.
+            if (pref.params or {}).get("mode", "condition") not in ("category", "condition"):
+                continue
+
             # must / nice
             state, frac, detail = self._evaluate(pref, listing, config)
             possible += pref.weight
