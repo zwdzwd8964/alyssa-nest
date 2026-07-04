@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% block title %}Sync{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>Sync from the hub</h1>
+  <p class="sub">Captures from any device flow to your Railway hub. This local copy pulls the new ones
+    down. Pulling is idempotent (nothing is duplicated), append-only (nothing is deleted), and every
+    sync is logged to <a href="/memory">Memory</a> — the transparency floor.</p>
+</div>
+
+<section class="panel">
+  <form method="post" action="/develop/sync" class="syncform">
+    <label>Hub URL
+      <input name="hub_url" value="{{ hub_url }}" class="mono" placeholder="https://your-app.up.railway.app">
+    </label>
+    <button class="btn" type="submit">Sync now</button>
+  </form>
+  <p class="fine">{{ total }} listing(s) here now · export cursor at id <span class="mono">{{ last_sync_id }}</span>
+    (the highest hub id already pulled).</p>
+  <label class="chk"><input type="checkbox" id="autosync"> Auto-sync every 3 minutes
+    <span class="hint">— while this page stays open (a light client-side poll; close the page to stop).</span></label>
+</section>
+
+<section class="panel">
+  <h3>Recent syncs</h3>
+  {% if recent %}
+    <ul class="synclog">{% for s in recent %}<li><span class="when">{{ s.when }}</span> {{ s.summary }}</li>{% endfor %}</ul>
+  {% else %}
+    <p class="fine">No syncs yet. Click &ldquo;Sync now&rdquo; to pull new captures from the hub.</p>
+  {% endif %}
+</section>
+
+<script>
+(function () {
+  // Optional auto-poll: post the sync form on an interval WHILE this page is open.
+  // Honest scope — it can't run in the background; the manual button is always available.
+  var box = document.getElementById('autosync');
+  var form = document.querySelector('.syncform');
+  var timer = null;
+  if (box && form) {
+    box.addEventListener('change', function () {
+      if (box.checked) { timer = setInterval(function () { form.submit(); }, 180000); }
+      else if (timer) { clearInterval(timer); timer = null; }
+    });
+  }
+})();
+</script>
+{% endblock %}

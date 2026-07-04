@@ -5,7 +5,8 @@
   <h1>Map</h1>
   <p class="sub">The same places your filters show, plotted. Detection of honesty state is loud, not
     buried: verified / unverified / blocked / not-mapped each read differently, and every commute time
-    is labelled with where it came from. Nothing is hidden; no position or time is ever invented.</p>
+    is labelled with where it came from and by which travel mode. Nothing is hidden; no position or
+    time is ever invented.</p>
 </section>
 
 <section class="panel mapctl">
@@ -16,11 +17,20 @@
     <button class="btn ghost" type="submit">Set anchor</button>
     <span class="hint">or click the map to drop the anchor pin (no network).</span>
   </form>
-  <form method="post" action="/map/toggle" class="togglegorm">
-    <label class="chk"><input type="checkbox" name="map_online_enabled" value="1"
-      {{ 'checked' if online_enabled else '' }} onchange="this.form.submit()"> Online maps &amp; routing</label>
-    <span class="hint">{{ 'on — Google tiles + transit routing (each outbound call is logged)' if online_enabled else 'off — offline pin-board + subway-graph estimate' }}</span>
-  </form>
+  <div class="mapctl-row">
+    <form method="post" action="/map/mode" class="modeform">
+      <label>Commute by
+        <select name="mode" onchange="this.form.submit()">
+          {% for m in commute_modes %}<option value="{{ m }}" {{ 'selected' if m == mode else '' }}>{{ m }}</option>{% endfor %}
+        </select>
+      </label>
+    </form>
+    <form method="post" action="/map/toggle" class="togglegorm">
+      <label class="chk"><input type="checkbox" name="map_online_enabled" value="1"
+        {{ 'checked' if online_enabled else '' }} onchange="this.form.submit()"> Online maps &amp; routing</label>
+    </form>
+  </div>
+  <p class="commutestatus">{{ commute_status }}</p>
 </section>
 
 <div class="maplayout">
@@ -35,7 +45,7 @@
       <span><i class="mk unverified"></i> unverified</span>
       <span><i class="mk blocked"></i> blocked</span>
       <span><i class="mk anchor"></i> anchor</span>
-      <small>commute: Google · transit / estimated · subway / rough — labelled on each pin</small>
+      <small>markers show the rent; bigger = better fit; blocked/unverified stay clearly marked and never shrink. Commute is labelled per pin.</small>
     </div>
   </div>
 </div>
@@ -47,20 +57,34 @@
 </section>
 {% endif %}
 
-<script id="mapdata" type="application/json">{{ {"pins": pins, "anchor": anchor, "key": browser_key}|tojson }}</script>
+<script id="mapdata" type="application/json">{{ {"pins": pins, "anchor": anchor, "key": browser_key, "mapId": map_id}|tojson }}</script>
 <script>
 (function () {
   var DATA = JSON.parse(document.getElementById('mapdata').textContent);
-  var pins = DATA.pins || [], anchor = DATA.anchor, KEY = DATA.key;
+  var pins = DATA.pins || [], anchor = DATA.anchor, KEY = DATA.key, MAPID = DATA.mapId || 'DEMO_MAP_ID';
   var COLOR = { verified: '#6E8B74', unverified: '#C2673F', blocked: '#b3261e', none: '#8A8178' };
   function esc(s){ var d=document.createElement('div'); d.textContent=(s==null?'':String(s)); return d.innerHTML; }
   function money(n){ return (n==null)?'—':('$'+Math.round(n).toLocaleString()); }
+  function moneyShort(n){ if(n==null) return '—'; if(n>=1000){ var k=n/1000; return '$'+(k%1===0?k.toFixed(0):k.toFixed(1))+'k'; } return '$'+Math.round(n); }
+
+  // --- T2: size encodes FIT, with a floor so blocked/unverified never shrink to
+  // invisibility (honesty may never be buried by a prettier marker, I2). ---
+  var maxFit = pins.reduce(function(m,p){ return (p.fit!=null && p.fit>m)?p.fit:m; }, 0) || 1;
+  function fitScale(p){
+    var t = (p.fit!=null && maxFit>0) ? Math.max(0, Math.min(1, p.fit/maxFit)) : 0.4;
+    return 0.86 + t*0.42;                 // ~0.86x .. 1.28x — a gentle, legible range
+  }
+  // blocked renders on top; then best-fit; then liked/saved; then the rest.
+  function zrank(p){ return p.honesty_state==='blocked' ? 4 : (p.best ? 3 : ((p.status==='liked'||p.status==='saved') ? 2 : 1)); }
 
   function popupHTML(p){
     var c = p.commute || {};
     var flags = { verified:'', unverified:' · <b>unverified</b>', blocked:' · <b>deal-breaker</b>', none:'' }[p.honesty_state] || '';
+    var tags = (p.best?'<span class="ptag best">best fit</span>':'')
+             + (p.status==='liked'?'<span class="ptag liked">liked</span>':'')
+             + (p.status==='saved'?'<span class="ptag saved">saved</span>':'');
     return '<div class="pop">'
-      + '<div class="pt">'+esc(p.title)+'</div>'
+      + '<div class="pt">'+esc(p.title)+tags+'</div>'
       + '<div class="pm">'+money(p.rent)+'/mo · '+esc(p.neighborhood)+flags+'</div>'
       + (p.fold_n>1 ? '<div class="pf">▤ '+p.fold_n+' folded sources</div>' : '')
       + '<div class="pc">'+esc(c.label || '—')+(c.detail?('<br><small>'+esc(c.detail)+'</small>'):'')+'</div>'
@@ -73,7 +97,7 @@
   // ---- side list (hover-sync) ----
   var mlist = document.getElementById('mlist');
   pins.forEach(function(p){
-    var li = document.createElement('li'); li.className='mli'; li.dataset.id=p.id;
+    var li = document.createElement('li'); li.className='mli'+(p.best?' best':''); li.dataset.id=p.id;
     li.innerHTML = '<i class="mk '+p.honesty_state+'"></i><a href="/listings/'+p.id+'">'+esc(p.title)+'</a>'
       + '<span class="mlr">'+money(p.rent)+'</span><div class="mlc">'+esc((p.commute||{}).label||'—')+'</div>';
     mlist.appendChild(li);
@@ -97,25 +121,41 @@
   if (KEY) { loadGoogle(); } else { renderSVG(); }
 
   // ---- Google Maps path (activates when a browser tile key is present) ----
+  function gmkEl(p){
+    var el = document.createElement('div');
+    el.className = 'gpill st-'+p.honesty_state
+        + (p.status==='liked'?' liked':'') + (p.status==='saved'?' saved':'') + (p.best?' best':'');
+    el.style.setProperty('--sc', fitScale(p).toFixed(3));
+    var badge = (p.fold_n>1) ? '<span class="fb">▤'+p.fold_n+'</span>' : '';
+    var flag = (p.honesty_state==='blocked') ? '<span class="fl">!</span>' : '';
+    el.innerHTML = '<span class="pv">'+moneyShort(p.rent)+'</span>'+flag+badge;
+    return el;
+  }
   function loadGoogle(){
     window.__nestInit = function(){
       var g = google.maps;
       var center = anchor ? {lat:anchor[0], lng:anchor[1]} : {lat:40.75, lng:-73.98};
-      var map = new g.Map(document.getElementById('map'), {center:center, zoom:12, mapId:'DEMO_MAP_ID',
-        clickableIcons:false, streetViewControl:false});
+      var map = new g.Map(document.getElementById('map'), {center:center, zoom:12, mapId:MAPID,
+        clickableIcons:false, streetViewControl:false, gestureHandling:'greedy'});
       map.addListener('click', function(e){ dropAnchor(e.latLng.lat(), e.latLng.lng()); });
-      var info = new g.InfoWindow(), byId = {};
+      var info = new g.InfoWindow(), byId = {}, bounds = new g.LatLngBounds();
       pins.forEach(function(p){
-        var dot = document.createElement('div'); dot.className='gmk '+p.honesty_state;
-        var mk = new g.marker.AdvancedMarkerElement({map:map, position:{lat:p.lat,lng:p.lng}, content:dot, title:p.title});
-        byId[p.id]=dot;
+        var el = gmkEl(p);
+        var mk = new g.marker.AdvancedMarkerElement({map:map, position:{lat:p.lat,lng:p.lng},
+          content:el, title:p.title, zIndex:zrank(p)*1000 + Math.round((p.fit||0))});
+        byId[p.id]=el; bounds.extend({lat:p.lat,lng:p.lng});
         mk.addListener('gmp-click', function(){ info.setContent(popupHTML(p)); info.open(map, mk); });
+        el.addEventListener('mouseenter', function(){ highlight(p.id,true); });
+        el.addEventListener('mouseleave', function(){ highlight(p.id,false); });
       });
-      if (anchor){ var a=document.createElement('div'); a.className='gmk anchor';
-        new g.marker.AdvancedMarkerElement({map:map, position:{lat:anchor[0],lng:anchor[1]}, content:a, title:'Commute anchor'}); }
+      if (anchor){ var a=document.createElement('div'); a.className='ganchor'; a.textContent='⌂';
+        new g.marker.AdvancedMarkerElement({map:map, position:{lat:anchor[0],lng:anchor[1]}, content:a, title:'Commute anchor', zIndex:9999});
+        bounds.extend({lat:anchor[0],lng:anchor[1]}); }
+      if (pins.length){ try { map.fitBounds(bounds, 64); } catch(e){} }
       window.__nestHi = function(id,on){ var d=byId[id]; if(d) d.classList.toggle('hi',on); };
       document.addEventListener('click', function(e){ var t=e.target.closest('[data-sv]'); if(t){ e.preventDefault();
-        var ll=t.getAttribute('data-sv').split(','); map.setStreetView(new g.StreetViewPanorama(document.getElementById('map'),
+        var ll=t.getAttribute('data-sv').split(',');
+        map.setStreetView(new g.StreetViewPanorama(document.getElementById('map'),
           {position:{lat:+ll[0],lng:+ll[1]}, visible:true})); } });
     };
     var s=document.createElement('script');
@@ -124,9 +164,24 @@
   }
 
   // ---- SVG pin-board fallback (no key / offline — zero network, fully honest) ----
+  function svgPin(p, x, y){
+    var s = fitScale(p), w = 44*s, h = 21*s, rx = h/2;
+    var cls = 'svgpin st-'+p.honesty_state + (p.best?' best':'')
+            + (p.status==='liked'?' liked':'') + (p.status==='saved'?' saved':'');
+    var out = '<g class="'+cls+'" data-id="'+p.id+'" tabindex="0" transform="translate('+(x-w/2).toFixed(1)+','+(y-h/2).toFixed(1)+')">';
+    out += '<rect class="pillbg" x="0" y="0" width="'+w.toFixed(1)+'" height="'+h.toFixed(1)+'" rx="'+rx.toFixed(1)+'"/>';
+    out += '<text class="pilltx" x="'+(w/2).toFixed(1)+'" y="'+(h/2+3.6*s).toFixed(1)+'" text-anchor="middle" font-size="'+(11*s).toFixed(1)+'">'+esc(moneyShort(p.rent))+'</text>';
+    if(p.honesty_state==='blocked'){
+      out += '<circle class="flagdot" cx="'+(w-2).toFixed(1)+'" cy="2" r="'+(5.5*s).toFixed(1)+'"/>';
+      out += '<text class="flagex" x="'+(w-2).toFixed(1)+'" y="'+(2+3.4*s).toFixed(1)+'" text-anchor="middle" font-size="'+(8*s).toFixed(1)+'">!</text>';
+    }
+    if(p.fold_n>1){ out += '<text class="foldtx" x="'+(w/2).toFixed(1)+'" y="'+(h+9*s).toFixed(1)+'" text-anchor="middle" font-size="'+(8.5*s).toFixed(1)+'">▤'+p.fold_n+'</text>'; }
+    out += '</g>';
+    return out;
+  }
   function renderSVG(){
     var host=document.getElementById('map'); host.classList.add('svgboard');
-    var W=host.clientWidth||800, H=host.clientHeight||520, PAD=28;
+    var W=host.clientWidth||800, H=host.clientHeight||520, PAD=34;
     var all=pins.map(function(p){return [p.lat,p.lng];}); if(anchor) all.push(anchor);
     if(!all.length){ host.innerHTML='<div class="mapempty">No places to plot.</div>'; return; }
     var lats=all.map(function(a){return a[0];}), lngs=all.map(function(a){return a[1];});
@@ -135,27 +190,24 @@
     function X(lng){ return PAD+(lng-minLo)/dLo*(W-2*PAD); }
     function Y(lat){ return PAD+(maxLa-lat)/dLa*(H-2*PAD); }   // north up
     var svg='<svg viewBox="0 0 '+W+' '+H+'" class="pinboard" xmlns="http://www.w3.org/2000/svg">';
-    if(anchor){ svg+='<g class="anchorpin"><circle cx="'+X(anchor[1])+'" cy="'+Y(anchor[0])+'" r="8" class="mkanchor"/></g>'; }
-    pins.forEach(function(p){
-      var x=X(p.lng), y=Y(p.lat), col=COLOR[p.honesty_state]||COLOR.none;
-      var shape;
-      if(p.honesty_state==='unverified'){ shape='<circle cx="'+x+'" cy="'+y+'" r="6" fill="none" stroke="'+col+'" stroke-width="2" stroke-dasharray="3 2"/>'; }
-      else if(p.honesty_state==='blocked'){ shape='<circle cx="'+x+'" cy="'+y+'" r="7" fill="#fff" stroke="'+col+'" stroke-width="3"/><text x="'+x+'" y="'+(y+3.5)+'" text-anchor="middle" font-size="9" fill="'+col+'">!</text>'; }
-      else { shape='<circle cx="'+x+'" cy="'+y+'" r="6" fill="'+col+'"/>'; }
-      svg+='<g class="svgpin" data-id="'+p.id+'" tabindex="0">'+shape+'</g>';
+    if(anchor){ svg+='<g class="anchorpin"><circle cx="'+X(anchor[1])+'" cy="'+Y(anchor[0])+'" r="9" class="mkanchor"/><text x="'+X(anchor[1])+'" y="'+(Y(anchor[0])+3.5)+'" text-anchor="middle" font-size="11" class="mkanchortx">⌂</text></g>'; }
+    // render blocked/best last so they sit on TOP (honesty on top, never hidden).
+    pins.slice().sort(function(a,b){ return zrank(a)-zrank(b); }).forEach(function(p){
+      svg += svgPin(p, X(p.lng), Y(p.lat));
     });
     svg+='</svg>';
     host.innerHTML=svg;
     var pop=document.createElement('div'); pop.className='svgpop'; pop.style.display='none'; host.appendChild(pop);
     var byId={};
-    host.querySelectorAll('.svgpin').forEach(function(g){
-      byId[g.dataset.id]=g;
-      function show(){ var p=pins.filter(function(x){return String(x.id)===g.dataset.id;})[0]; if(!p) return;
+    host.querySelectorAll('.svgpin').forEach(function(gel){
+      byId[gel.dataset.id]=gel;
+      function show(){ var p=pins.filter(function(x){return String(x.id)===gel.dataset.id;})[0]; if(!p) return;
         pop.innerHTML=popupHTML(p); pop.style.display='block';
-        var c=g.querySelector('circle'); pop.style.left=(parseFloat(c.getAttribute('cx'))+10)+'px'; pop.style.top=(parseFloat(c.getAttribute('cy'))-8)+'px'; }
-      g.addEventListener('mouseenter', function(){ highlight(g.dataset.id,true); show(); });
-      g.addEventListener('mouseleave', function(){ highlight(g.dataset.id,false); });
-      g.addEventListener('click', show); g.addEventListener('focus', show);
+        var m=/translate\(([-\d.]+),([-\d.]+)\)/.exec(gel.getAttribute('transform'))||[0,0,0];
+        pop.style.left=(parseFloat(m[1])+24)+'px'; pop.style.top=(parseFloat(m[2])-8)+'px'; }
+      gel.addEventListener('mouseenter', function(){ highlight(gel.dataset.id,true); show(); });
+      gel.addEventListener('mouseleave', function(){ highlight(gel.dataset.id,false); });
+      gel.addEventListener('click', show); gel.addEventListener('focus', show);
     });
     host.querySelector('svg').addEventListener('click', function(e){
       // click on empty board area -> drop the anchor at the projected coordinate
@@ -165,7 +217,7 @@
       var lng=minLo+(px-PAD)/(W-2*PAD)*dLo, lat=maxLa-(py-PAD)/(H-2*PAD)*dLa;
       dropAnchor(lat.toFixed(6), lng.toFixed(6));
     });
-    window.__nestHi=function(id,on){ var g=byId[id]; if(g) g.classList.toggle('hi',on); };
+    window.__nestHi=function(id,on){ var gel=byId[id]; if(gel) gel.classList.toggle('hi',on); };
   }
 })();
 </script>

@@ -50,6 +50,7 @@
         <a class="tab{% if path.startswith('/memory') %} on{% endif %}" href="/memory">Memory</a>
         <a class="tab{% if path.startswith('/develop/inbox') %} on{% endif %}" href="/develop/inbox">
           Inbox{% if inbox_new %} <b class="ct">{{ inbox_new }}</b>{% endif %}</a>
+        <a class="tab{% if path.startswith('/develop/sync') %} on{% endif %}" href="/develop/sync">Sync</a>
       {% else %}
         <span class="ctxstrip">Preferences &mdash; Alyssa's settings, hers to tune</span>
       {% endif %}

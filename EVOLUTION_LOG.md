@@ -425,3 +425,76 @@ Conventions:
   **evolution dashboard** under Develop (`docs/dashboard.html` + lineage); then the standing backlog — a
   commute-based scoring preference (M1/M2), marker clustering + the inline map toggle, DHCR enrichment — and,
   per the brain-last strategy, the preference-learning brain (M2) with the feedback schema enriched EARLY.
+
+### G6.1 — Transit commute · Marker aesthetics · Cross-device capture & sync
+
+- **Generation ID:** G6.1 (a point generation / patch gen on G6)
+- **Parent version(s):** G6
+- **Child variants:** none — a human-specified 3-track point generation (complements; all kept). Decisions
+  locked with the director via two questionnaire rounds before any code (no tournament this round). Spec:
+  `evolution/G6.1-transit-markers-capture-sync.md`.
+- **Constitutional context:** North Star **v1.4, NO amendment** (assessed up front, spec §0): v1.4 already
+  dropped data locality, so cross-device capture + a hub↔local flow are squarely inside the transparency floor.
+  The one real concern is **security of the OPEN write endpoint, not privacy** — mitigated (below), not blocked.
+- **Mutation description:** §5 domain-intelligence (T1: transit as a default, selectable commute mode) + UX/polish
+  (T2: marker redesign) + new-source/topology (T3: cross-device capture → Railway hub + a local pull-sync).
+  Touches M5 (map controls + markers + a Sync page), M7 (settings only — `commute_mode`, `map_id`,
+  `capture_endpoint`, `sync_hub_url`, `last_sync_id`; no schema change), M3 (the capture endpoint + an /export feed).
+- **Mode:** Open. Sequencing (§5 v1.4): T1 + T2 share `map.html` (done as an in-order pair); T3 a disjoint leaf.
+- **Director's decisions:** T1 modes = transit (default) / driving / walking. T2 **size = fit**, **highlight =
+  liked + best-fit**, price pills, honesty always loud, both Google + SVG paths, `map_id` wired to a setting
+  (DEMO default), **clustering deferred**. T3 **one-way** (Railway hub, local pulls) + **manual "Sync now" +
+  optional client-side poll**; capture clients **default the Railway hub, switchable to local**; open-endpoint
+  guards = **shape-validate + light per-IP rate-limit** (no token now — a deferred one-liner).
+- **Scores (§4) / gate:** Gate **PASS**. I2 honesty: every commute number stays labelled with source + mode +
+  the departure assumption, and a fallback is NEVER dressed up as the requested mode (the offline estimate stays
+  "estimated · subway"); an honest one-line status says exactly why commute fell back; markers keep red flags
+  loud — blocked/unverified can never be the "best" pin and never shrink below a legible floor. I3 floor:
+  capture + the outbound sync pull are logged to `decision_log`. I1: only listing data crosses the wire
+  (`/export` exposes listing fields only). I6: sync never deletes; the export cursor is append-only. I8 English.
+- **What shipped:**
+  - *T1 (mostly wiring, per the spec's diagnosis — not a rebuild):* `commute_for_rows(…, mode=)` and
+    `map_rows(…, mode=)` parameterized (was hard-coded transit; `commute_cache` was already mode-keyed, so no
+    schema change); `_commute_label(…, mode)` labels the live Google number by mode while offline estimates stay
+    honestly "subway"/"rough"; a transit-default mode selector on `map.html` → `POST /map/mode` persists
+    `commute_mode`; `services.commute_status()` prints the honest reason for any fallback (no anchor / online off
+    / no key). Transit remains the guaranteed default.
+  - *T2 (marker redesign, both paths):* markers are now **StreetEasy-style price pills** ("$3.2k"); **size scales
+    with fit** (a floor keeps blocked/unverified clearly legible — honesty never shrinks to invisibility);
+    highlight = liked/saved outline + a best-fit glow (best-fit is chosen only among verified/none pins); honesty
+    encoding preserved + prettier (verified solid / unverified dashed / blocked red-ring "!" / folded "▤N"), and
+    rendered on top so a red flag is never buried; the Google map now uses a real `mapId` setting (DEMO
+    placeholder until the director sets a styled one), `gestureHandling:'greedy'` + `fitBounds`; the no-key SVG
+    board mirrors the same pill encoding so it stays dignified.
+  - *T3 (cross-device capture + hub sync):* the bookmarklet + the browser extension now post to a **configurable
+    endpoint that defaults to the Railway hub** (extension: an Options page + `chrome.storage`, `storage`
+    permission + the Railway `host_permissions`; bookmarklet: built from a `capture_endpoint` setting, switchable
+    to local on the Capture hub). A server **`GET /export?since=<id>&limit=N`** feed (cursor = the monotonic
+    listing id). A local **"Sync now"** page under Develop (`/develop/sync`) + `services.pull_sync` that pulls new
+    captures from the hub and upserts them **idempotently** (skip-by-url so nothing is clobbered or duplicated;
+    re-pulls advance past the cursor), advances `last_sync_id`, and logs the sync (failures logged too, never
+    swallowed); an optional "auto-sync every 3 min while this page is open" poll. The **OPEN** `/capture` endpoint
+    is honored with two zero-login guards: a **shape check** (reject anything without a streeteasy.com url + page
+    html) and a **generous per-IP rate limit**; a shared-secret token stays the deferred one-line upgrade.
+- **Selection result:** implemented on a working branch, **109 tests pass**, real-data smoke green — awaiting the
+  director's explicit approval to merge to `main` (I7). *(fill on approval: survived)*
+- **Fossil status:** living = all three tracks. Deferred (recorded, not built): marker **clustering** (needs an
+  extra library; the pills + fit-size + highlights already deliver the "less plain" ask); a **two-way** sync
+  (local-only rows pushed up); an **`updated_at`-based** enrichment-update sync (v1 syncs new captures only); a
+  `/capture` **auth token** (kept a drop-in if abuse appears).
+- **Dependencies / cost:** none new (routing already Google; sync uses the stdlib `_http.get_json`). Metered
+  Google spend only once keyed. The extension gains `storage` permission + a Railway `host_permissions` entry.
+- **Tests:** **109 pass** (11 new in `test_g61.py`: mode-label honesty + fallback-not-mislabeled, honest fallback
+  status, mode persist + `map_rows` threading + guarded default, per-mode cache no-bleed, exactly-one-best +
+  never-blocked/unverified, both-path pill markers, capture shape-reject + accept, rate-limit trips at cap,
+  `/export` cursor correctness, idempotent + logged pull-sync, sync-failure-logged-not-swallowed). Real-data
+  smoke (319 listings): 187 pill pins, 1 best-fit, honest offline-estimate status, `/export` cursor works.
+- **Human notes:** director thought commute used driving — the pipeline already defaulted transit; the real cause
+  is the offline subway fallback (or an unset anchor), now diagnosed + labelled honestly. Director chose one-way
+  hub sync, manual-plus-poll, Railway-default capture, shape+rate-limit guards, and (T2) size=fit / highlight
+  liked+best-fit. **LIVE cross-device needs a deploy:** the director sets the extension endpoint to the Railway
+  URL, deploys (`railway up`), and runs the new-device smoke (capture on a device → live Railway → local "Sync
+  now" → appears locally; commute reads "Google · transit" once the routing key is active on Railway).
+- **Next-generation recommendation:** `updated_at` for enrichment-update sync + an optional two-way push; a
+  `/capture` token if abuse appears; a real styled `map_id` + marker clustering; and the standing G6 backlog
+  (the feedback FORM, the evolution dashboard under Develop) → the preference-learning brain (M2).

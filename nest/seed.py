@@ -36,6 +36,18 @@ DEFAULT_SETTINGS = {
     "commute_departure": "07:30",
     "map_online_enabled": True,
     "map_style": "nest-warm",
+    # G6.1 T1: the selected commute travel mode (transit is the default + guaranteed).
+    "commute_mode": "transit",
+    # G6.1 T2: the styled vector Map ID for the Google map. DEMO_MAP_ID is Google's
+    # placeholder — set a real styled Map ID (Google Cloud console) for the Nest palette.
+    "map_id": "DEMO_MAP_ID",
+    # G6.1 T3: cross-device capture goes to the Railway hub; the local instance pulls.
+    # capture_endpoint drives the bookmarklet (switchable to localhost on the Capture
+    # page); sync_hub_url is where "Sync now" pulls new captures from; last_sync_id is
+    # the monotonic export cursor (the highest remote listing id already pulled).
+    "capture_endpoint": "https://nest-production-10b7.up.railway.app/capture",
+    "sync_hub_url": "https://nest-production-10b7.up.railway.app",
+    "last_sync_id": 0,
     # G6 Alyssa->maker feedback channel. The maker (the director) is emailed on submit
     # IF an SMTP transport is configured (secrets smtp_host/smtp_user/smtp_pass); it
     # ships DORMANT — the inbox is the source of truth until then. Seeded to the

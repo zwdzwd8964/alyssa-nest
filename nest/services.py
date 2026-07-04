@@ -346,20 +346,42 @@ def _freshness(created_at):
     return "today" if days <= 0 else ("1d ago" if days == 1 else f"{days}d ago")
 
 
-def _commute_label(minutes, source, summary, created_at):
+def _commute_label(minutes, source, summary, created_at, mode="transit"):
     from .sources.routing import DEPARTURE_LABEL
     if minutes is None:
         return {"minutes": None, "source": source, "label": "—", "detail": summary or ""}
-    src_txt = {"google": "Google · transit", "subway_graph": "estimated · subway",
+    # The online Google number reflects the requested mode; the offline estimates are
+    # inherently a subway/straight-line heuristic, so they stay labelled as such (an
+    # honest fallback never claims to be "driving" just because driving was requested).
+    src_txt = {"google": f"Google · {mode}", "subway_graph": "estimated · subway",
                "rough": "rough"}.get(source, source)
     fresh = _freshness(created_at)
     stale = source == "google" and fresh not in ("today",)
-    return {"minutes": minutes, "source": source, "detail": summary or "", "stale": stale,
+    return {"minutes": minutes, "source": source, "detail": summary or "", "stale": stale, "mode": mode,
             "label": f"{src_txt} · {minutes} min · {fresh}" + (" (stale)" if stale else ""),
             "departure": DEPARTURE_LABEL if source == "google" else None}
 
 
-def commute_for_rows(repo: Repository, rows: list, settings=None) -> list:
+# Travel modes offered to the user; transit is the default and the guaranteed option.
+COMMUTE_MODES = ("transit", "driving", "walking")
+
+
+def commute_status(settings, mode="transit") -> str:
+    """One honest line for the map panel: is commute the live Google number, and if
+    NOT, exactly why it fell back to the offline estimate (never degrade silently)."""
+    from .sources import routing
+    from .sources.routing import DEPARTURE_LABEL
+    anchor = anchor_coords(settings)
+    if anchor is None:
+        return "Set your commute anchor (work / school) to see commute times."
+    if not settings.get("map_online_enabled"):
+        return f"Commute is the offline subway estimate — online routing is off. Turn it on for Google {mode} times."
+    if not routing.get_provider(settings).available(settings):
+        return f"Commute is the offline subway estimate — no routing key set. Add a routing key for live Google {mode} times."
+    return f"Commute: Google {mode}, {DEPARTURE_LABEL}. Each outbound call is logged."
+
+
+def commute_for_rows(repo: Repository, rows: list, settings=None, mode="transit") -> list:
     """Attach a labelled commute to each display row. Cache first; then online Google
     routing (logged, I3) for misses when enabled + keyed; else the offline subway
     estimate (graceful degrade). Every number carries its source + freshness (I2).
@@ -370,7 +392,7 @@ def commute_for_rows(repo: Repository, rows: list, settings=None) -> list:
     settings = settings if settings is not None else repo.get_settings()
     anchor = anchor_coords(settings)
     akey = _anchor_key(anchor)
-    mode = "transit"
+    mode = mode if mode in COMMUTE_MODES else "transit"
     provider = routing.get_provider(settings)
     use_online = bool(settings.get("map_online_enabled")) and provider.available(settings) and anchor is not None
 
@@ -383,7 +405,7 @@ def commute_for_rows(repo: Repository, rows: list, settings=None) -> list:
         cached = repo.get_commute(row["listing"].id, akey, mode)
         if cached and cached.get("minutes") is not None:
             row["commute"] = _commute_label(cached["minutes"], cached["source"],
-                                            cached["summary"], cached["created_at"])
+                                            cached["summary"], cached["created_at"], mode)
         else:
             pending.append((row, coord))
 
@@ -402,17 +424,19 @@ def commute_for_rows(repo: Repository, rows: list, settings=None) -> list:
                 minutes, source, summary = est["minutes"], est["source"], est["detail"]
             if minutes is not None:
                 repo.set_commute(row["listing"].id, akey, mode, minutes, source, summary)
-            row["commute"] = _commute_label(minutes, source, summary, None)
+            row["commute"] = _commute_label(minutes, source, summary, None, mode)
     return rows
 
 
-def map_rows(repo: Repository, statuses=None, filters=None) -> dict:
+def map_rows(repo: Repository, statuses=None, filters=None, mode="transit") -> dict:
     """Map-ready data: the SAME ranked_grouped rows the list shows (fold-after-filter),
     each with coords + a per-row honesty_state (a fold takes its WORST member's state)
     + a labelled commute. Also the count of listings with no coordinates (never hidden —
     surfaced as a 'not on map' tray)."""
+    settings = repo.get_settings()
+    mode = mode if mode in COMMUTE_MODES else "transit"
     rows = ranked_grouped(repo, statuses=statuses, filters=filters)
-    commute_for_rows(repo, rows)
+    commute_for_rows(repo, rows, settings, mode)
     pins, no_coords = [], 0
     for row in rows:
         listing, score = row["listing"], row["score"]
@@ -432,13 +456,23 @@ def map_rows(repo: Repository, statuses=None, filters=None) -> dict:
             "title": listing.title or listing.address or f"listing {listing.id}",
             "rent": listing.rent if (listing.rent and listing.rent > 0) else None,
             "neighborhood": listing.neighborhood or "", "url": listing.url or "",
-            "fit": score.total if score else None,
+            "fit": score.total if score else None, "status": listing.status,
             "honesty_state": state, "fold_n": row["fold"]["n"] if row.get("fold") else 0,
             "members": members, "commute": row.get("commute"),
         })
-    settings = repo.get_settings()
+    # Mark the single best-fit pin (highest fit among the non-blocked, un-flagged), so
+    # T2's "highlight = best-fit" mirrors the ranking she already trusts. Blocked and
+    # unverified pins are never eligible to be the celebrated best pin.
+    best = None
+    for p in pins:
+        if p["honesty_state"] in ("verified", "none") and p["fit"] is not None:
+            if best is None or p["fit"] > best["fit"]:
+                best = p
+    if best is not None:
+        best["best"] = True
     return {"pins": pins, "no_coords": no_coords, "anchor": anchor_coords(settings),
-            "online_enabled": bool(settings.get("map_online_enabled"))}
+            "online_enabled": bool(settings.get("map_online_enabled")),
+            "mode": mode, "commute_status": commute_status(settings, mode)}
 
 
 def ranked(repo: Repository, statuses: Optional[list] = None, filters: Optional[dict] = None) -> list:
@@ -461,3 +495,57 @@ def ranked(repo: Repository, statuses: Optional[list] = None, filters: Optional[
         return (blocked, -total)
 
     return sorted(pairs, key=sort_key)
+
+
+# ---------------------------------------------------------------------------
+# G6.1 T3 — cross-device sync (Railway hub -> local read-replica pull)
+# ---------------------------------------------------------------------------
+from dataclasses import fields as _dc_fields          # noqa: E402
+
+_LISTING_FIELDS = {f.name for f in _dc_fields(Listing)}
+
+
+def export_listing(listing: Listing) -> dict:
+    """A JSON-safe dict for the /export feed: every stored field + the id (the sync
+    cursor). Only listing data crosses the wire — nothing about scoring/preferences."""
+    return {k: getattr(listing, k) for k in _LISTING_FIELDS}
+
+
+def pull_sync(repo: Repository, hub_url: str, since_id: int = 0, limit: int = 500) -> dict:
+    """Pull new listings from the Railway hub's /export and upsert them locally.
+
+    Idempotent by the monotonic export cursor (only ids past ``since_id`` are fetched)
+    AND by url (a listing already present locally is skipped, never clobbered — an
+    enrichment-preserving choice; url-less rows are added). Advances ``last_sync_id``
+    and logs the sync (I3 transparency floor — the outbound pull is auditable). Honors
+    G4 dedup on the display layer automatically since rows land through the normal path.
+    Raises on a network/parse error; the caller logs the failure honestly."""
+    from .sources import _http
+
+    base = (hub_url or "").rstrip("/")
+    url = f"{base}/export?since={int(since_id)}&limit={int(limit)}"
+    data = _http.get_json(url) or {}
+    listings = data.get("listings") or []
+    added = skipped = 0
+    max_id = int(since_id)
+    for rec in listings:
+        rid = rec.get("id")
+        if isinstance(rid, int) and rid > max_id:
+            max_id = rid
+        clean = {k: v for k, v in rec.items() if k in _LISTING_FIELDS and k != "id"}
+        listing = Listing(**clean)
+        if listing.url and repo.get_listing_by_url(listing.url) is not None:
+            skipped += 1                                 # already have it — no clobber, no dupe
+            continue
+        listing.id = None
+        listing.status = "active"
+        listing.id = repo.add_listing(listing)
+        score_and_store(repo, listing, log=False)
+        added += 1
+    repo.set_setting("last_sync_id", max_id)
+    repo.log_decision(DecisionLog(
+        event_type="sync",
+        summary=f"Synced from the hub — pulled {len(listings)}, {added} new, {skipped} already present.",
+        payload={"hub": base, "since": since_id, "max_id": max_id, "added": added, "skipped": skipped},
+    ))
+    return {"pulled": len(listings), "added": added, "skipped": skipped, "max_id": max_id}

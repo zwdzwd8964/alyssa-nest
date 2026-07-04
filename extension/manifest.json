@@ -1,19 +1,22 @@
 {
   "manifest_version": 3,
   "name": "Nest StreetEasy Capture",
-  "version": "1.0.0",
-  "description": "Locally captures the StreetEasy pages you browse and sends the rendered HTML to your private Nest server (127.0.0.1:8000). No external calls, no automation.",
+  "version": "1.1.0",
+  "description": "Captures the StreetEasy pages you browse and sends the already-rendered HTML to your Nest server. The endpoint is configurable (Options) and defaults to your Railway hub, so captures work cross-device. No external calls, no automation — a human loads each page.",
   "permissions": [
-    "webNavigation"
+    "webNavigation",
+    "storage"
   ],
   "host_permissions": [
     "http://127.0.0.1:8000/*",
     "http://localhost:8000/*",
+    "https://*.up.railway.app/*",
     "*://*.streeteasy.com/*"
   ],
   "background": {
     "service_worker": "background.js"
   },
+  "options_page": "options.html",
   "content_scripts": [
     {
       "matches": [

@@ -291,6 +291,20 @@ class Repository:
         finally:
             conn.close()
 
+    def list_listings_after(self, since_id: int = 0, limit: int = 500) -> list:
+        """G6.1 T3 sync export: listings with id > ``since_id``, oldest-id first, capped.
+        The monotonic id is the export cursor — a local pull advances past the highest
+        id it has seen so a re-pull never re-fetches (idempotent, append-only)."""
+        conn = self._conn()
+        try:
+            rows = conn.execute(
+                "SELECT * FROM listings WHERE id > ? ORDER BY id ASC LIMIT ?",
+                (int(since_id), int(limit)),
+            ).fetchall()
+            return [_listing_from_row(r) for r in rows]
+        finally:
+            conn.close()
+
     def facets(self, statuses: Optional[list] = None) -> dict:
         """Aggregate counts for the sidebar filter bar, scoped to ``statuses``.
 

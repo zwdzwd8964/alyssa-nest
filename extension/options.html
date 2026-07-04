@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Nest Capture — Options</title>
+  <style>
+    body { font: 15px/1.5 -apple-system, "Segoe UI", Roboto, Arial, sans-serif; margin: 24px; max-width: 560px; color: #2f2a26; }
+    h1 { font-size: 1.2rem; }
+    p { color: #6b6258; }
+    label { display: block; font-weight: 600; margin: 16px 0 6px; }
+    input { width: 100%; padding: 9px 11px; border: 1px solid #d9cfc2; border-radius: 8px; font: inherit; box-sizing: border-box; }
+    .row { margin-top: 14px; display: flex; gap: 10px; align-items: center; }
+    button { padding: 9px 16px; border: none; border-radius: 8px; background: #4f7c66; color: #fff; font-weight: 600; cursor: pointer; }
+    button.ghost { background: transparent; color: #4f7c66; border: 1px solid #4f7c66; }
+    .status { color: #4f7c66; font-weight: 600; }
+    .mono { font-family: ui-monospace, Consolas, monospace; }
+  </style>
+</head>
+<body>
+  <h1>Nest Capture — endpoint</h1>
+  <p>Where captured StreetEasy pages are sent. Default is your <b>Railway hub</b> so captures work from any
+    device; use your <span class="mono">127.0.0.1</span> address for local-only development.</p>
+  <label for="ep">Capture endpoint</label>
+  <input id="ep" class="mono" placeholder="https://your-app.up.railway.app/capture">
+  <div class="row">
+    <button id="save">Save</button>
+    <button id="reset" class="ghost">Reset to Railway default</button>
+    <span id="status" class="status"></span>
+  </div>
+  <script src="options.js"></script>
+</body>
+</html>

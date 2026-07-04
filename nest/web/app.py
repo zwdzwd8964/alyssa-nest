@@ -7,6 +7,8 @@ Every route is a thin adapter over ``repository`` / ``services`` / ``feedback``.
 """
 from __future__ import annotations
 
+import json
+import time
 from contextlib import asynccontextmanager
 from typing import Optional
 
@@ -57,29 +59,65 @@ TRISTATE_OPTIONS = ["unknown", "yes", "no"]
 
 # One-click capture bookmarklet (North Star M3; the non-abusive floor holds): runs
 # in the StreetEasy page the user is viewing, reads the ALREADY-RENDERED HTML, and
-# POSTs it to this local server for se_parser to parse. It never fetches StreetEasy
-# from code and defeats no anti-bot check — a human loaded the page.
-CAPTURE_BOOKMARKLET = (
-    "javascript:(function(){"
-    "var P={url:location.href,title:document.title,kind:'auto',"
-    "html:document.documentElement.outerHTML};"
-    "function fb(){alert('Nest capture: could not reach the local server. Make sure Nest "
-    "is running (python run.py) at 127.0.0.1:8000, then retry \\u2014 or install the browser "
-    "extension, or save the page (Ctrl+S) and import it at 127.0.0.1:8000/import.');}"
-    "try{fetch('http://127.0.0.1:8000/capture',{method:'POST',mode:'cors',"
-    "headers:{'Content-Type':'application/json'},body:JSON.stringify(P)})"
-    ".then(function(r){if(!r.ok){throw new Error('bad');}return r.json().catch(function(){return null;});})"
-    ".then(function(j){var a=(j&&j.added!=null)?j.added:'?';var e=(j&&j.enriched!=null)?j.enriched:0;"
-    "var t=(j&&j.total!=null)?j.total:'?';"
-    "alert('Nest captured: +'+a+' new, '+e+' enriched. Total '+t+'. See your Listings.');})"
-    ".catch(fb);}catch(e){fb();}})();"
-)
-templates.env.globals["capture_bookmarklet"] = CAPTURE_BOOKMARKLET
+# POSTs it to the configured Nest endpoint for se_parser to parse. It never fetches
+# StreetEasy from code and defeats no anti-bot check — a human loaded the page.
+# G6.1 T3: the endpoint is configurable (default the Railway hub, switchable to local),
+# so the SAME bookmarklet works cross-device — captures flow to the hub from any device.
+DEFAULT_CAPTURE_ENDPOINT = "http://127.0.0.1:8000/capture"
 
-# CORS is scoped to the /capture route only, and only for the StreetEasy origins
-# the bookmarklet posts from (the browser extension / Save-As import are same-origin
-# or extension-origin and need no ACAO). Nest binds 127.0.0.1 only.
+
+def build_bookmarklet(endpoint: str) -> str:
+    ep = json.dumps((endpoint or DEFAULT_CAPTURE_ENDPOINT).strip())   # safe JS string literal
+    return (
+        "javascript:(function(){"
+        "var EP=" + ep + ";"
+        "var P={url:location.href,title:document.title,kind:'auto',"
+        "html:document.documentElement.outerHTML};"
+        "function fb(){alert('Nest capture: could not reach '+EP+'. Make sure that server is "
+        "running and reachable, then retry \\u2014 or install the browser extension, or save "
+        "the page (Ctrl+S) and import it.');}"
+        "try{fetch(EP,{method:'POST',mode:'cors',"
+        "headers:{'Content-Type':'application/json'},body:JSON.stringify(P)})"
+        ".then(function(r){if(!r.ok){throw new Error('bad');}return r.json().catch(function(){return null;});})"
+        ".then(function(j){var a=(j&&j.added!=null)?j.added:'?';var e=(j&&j.enriched!=null)?j.enriched:0;"
+        "var t=(j&&j.total!=null)?j.total:'?';"
+        "alert('Nest captured: +'+a+' new, '+e+' enriched. Total '+t+'. See your Listings.');})"
+        ".catch(fb);}catch(e){fb();}})();"
+    )
+
+
+templates.env.globals["capture_bookmarklet"] = build_bookmarklet(DEFAULT_CAPTURE_ENDPOINT)
+
+# CORS is scoped to the /capture route only, and only for the StreetEasy origins the
+# bookmarklet / extension post from (origin-based, so it works whether the request
+# lands on the local server or the Railway hub — the extension runs on streeteasy.com).
 _CAPTURE_ORIGINS = {"https://streeteasy.com", "https://www.streeteasy.com"}
+
+# G6.1 T3: a light, generous per-IP rate limit on the OPEN /capture write endpoint —
+# a zero-login guard so a flood can't run up the DB / dedup cost. In-memory (one worker).
+_RATE_WINDOW = 60.0
+_RATE_MAX = 120
+_rate_hits: dict = {}
+
+
+def _rate_ok(ip: str) -> bool:
+    now = time.time()
+    q = _rate_hits.setdefault(ip or "?", [])
+    cutoff = now - _RATE_WINDOW
+    while q and q[0] < cutoff:
+        q.pop(0)
+    if len(q) >= _RATE_MAX:
+        return False
+    q.append(now)
+    return True
+
+
+def _looks_like_streeteasy_capture(data: dict) -> bool:
+    """Shape guard for the open endpoint: a plausible StreetEasy capture is a
+    streeteasy.com url with non-empty page html. Rejects random junk before ingest."""
+    url = (data.get("url") or "").lower()
+    html = data.get("html") or ""
+    return "streeteasy.com" in url and bool(str(html).strip())
 
 
 def _apply_capture_cors(response, request, preflight=False):
@@ -391,7 +429,10 @@ def map_page(request: Request, status: str = "shortlist",
     settings = r.get_settings()
     filters = _map_filters(price_min, price_max, beds_min, beds_max, area, q, no_fee,
                            verified_only, rent_stabilized_only, max_deposit, hood)
-    data = services.map_rows(r, statuses=_statuses_for(status), filters=filters or None)
+    # G6.1 T1: commute mode is user-selectable (transit default). A ?mode= override wins
+    # for a one-off view; otherwise the persisted commute_mode setting is used.
+    mode = request.query_params.get("mode") or settings.get("commute_mode") or "transit"
+    data = services.map_rows(r, statuses=_statuses_for(status), filters=filters or None, mode=mode)
     browser_key = get_secret("gmaps_browser_key", settings)
     # I3 transparency floor for the browser tile channel: one 'map session' log entry
     # when the online tile map actually loads (graft 10, closes the per-tile viewport gap).
@@ -409,6 +450,13 @@ def map_page(request: Request, status: str = "shortlist",
         request, pins=data["pins"], no_coords=data["no_coords"], anchor=data["anchor"],
         online_enabled=data["online_enabled"], browser_key=browser_key or "",
         anchor_text=settings.get("commute_anchor", ""), audit=audit, status=status,
+        # G6.1 T1: the chosen mode, the available modes, and an HONEST one-line status
+        # (is commute the live Google number, and if not, exactly why it fell back).
+        mode=data["mode"], commute_modes=services.COMMUTE_MODES,
+        commute_status=data["commute_status"],
+        # G6.1 T2: the styled vector Map ID (a real one enables the Nest palette +
+        # advanced markers; ships as the DEMO placeholder until the director sets one).
+        map_id=settings.get("map_id") or "DEMO_MAP_ID",
         # G6 Places lens toggle: the SHARED filtered-set size (mapped + not-mapped),
         # so the count never overstates the map — map.html keeps its own on-map /
         # not-mapped disclosure.
@@ -426,7 +474,8 @@ def api_map_data(request: Request, status: str = "shortlist",
     r = repo()
     filters = _map_filters(price_min, price_max, beds_min, beds_max, area, q, no_fee,
                            verified_only, rent_stabilized_only, max_deposit, hood)
-    return JSONResponse(services.map_rows(r, statuses=_statuses_for(status), filters=filters or None))
+    mode = request.query_params.get("mode") or r.get_settings().get("commute_mode") or "transit"
+    return JSONResponse(services.map_rows(r, statuses=_statuses_for(status), filters=filters or None, mode=mode))
 
 
 @app.post("/map/anchor")
@@ -458,6 +507,17 @@ async def map_toggle(request: Request):
     form = await request.form()
     r = repo()
     r.set_setting("map_online_enabled", "on" in form or form.get("map_online_enabled") == "1")
+    return RedirectResponse(form.get("next") or "/map", status_code=303)
+
+
+@app.post("/map/mode")
+async def map_mode(request: Request):
+    """G6.1 T1: persist the chosen commute mode (transit default). The commute_cache is
+    already keyed by mode, so switching just fills a different cache slot."""
+    form = await request.form()
+    mode = (form.get("mode") or "transit").strip()
+    if mode in services.COMMUTE_MODES:
+        repo().set_setting("commute_mode", mode)
     return RedirectResponse(form.get("next") or "/map", status_code=303)
 
 
@@ -551,10 +611,24 @@ async def intake_create(request: Request):
 
 @app.get("/capture", response_class=HTMLResponse)
 def capture_landing(request: Request):
-    """The 'Capture' hub of the Add group (G6): the one-click bookmarklet, the browser
+    """The 'Capture' hub of the Add group: the one-click bookmarklet, the browser
     extension, and Save-As import gathered in one place, with a link to add a place by
-    hand. (POST /capture below is the bookmarklet's target and is unchanged.)"""
-    return templates.TemplateResponse(request, "capture.html", _ctx(request))
+    hand. G6.1 T3: the bookmarklet targets the configured endpoint (default the Railway
+    hub, switchable to local) so it works from any device."""
+    settings = repo().get_settings()
+    endpoint = settings.get("capture_endpoint") or DEFAULT_CAPTURE_ENDPOINT
+    return templates.TemplateResponse(request, "capture.html", _ctx(
+        request, bookmarklet=build_bookmarklet(endpoint), capture_endpoint=endpoint,
+        default_local=DEFAULT_CAPTURE_ENDPOINT))
+
+
+@app.post("/capture/endpoint")
+async def set_capture_endpoint(request: Request):
+    form = await request.form()
+    ep = (form.get("capture_endpoint") or "").strip()
+    if ep:
+        repo().set_setting("capture_endpoint", ep)
+    return RedirectResponse("/capture", status_code=303)
 
 
 @app.post("/capture")
@@ -564,6 +638,12 @@ async def capture(request: Request):
     and turn it into Nest listings: a search page adds many unverified stubs, a
     detail page enriches the matching stub with its real fees. Nothing is fetched
     or invented (I2/I3). Returns JSON {ok, added, enriched, total, parsed}."""
+    # G6.1 T3 zero-login guards for the OPEN endpoint (director chose "fully open"):
+    # a generous per-IP rate limit + a shape check, both bounding abuse without auth.
+    ip = request.client.host if request.client else "?"
+    if not _rate_ok(ip):
+        return _apply_capture_cors(
+            JSONResponse({"ok": False, "error": "rate limited — try again shortly"}, status_code=429), request)
     ctype = request.headers.get("content-type") or ""
     if "application/json" in ctype:
         try:
@@ -572,6 +652,10 @@ async def capture(request: Request):
             data = {}
     else:
         data = dict(await request.form())
+    if not _looks_like_streeteasy_capture(data):
+        return _apply_capture_cors(
+            JSONResponse({"ok": False, "error": "not a StreetEasy capture (need a streeteasy.com url + page html)"},
+                         status_code=400), request)
     result = services.ingest_capture(
         repo(), data.get("url", ""), data.get("title", ""),
         data.get("kind", "auto"), data.get("html", ""),
@@ -586,6 +670,18 @@ async def capture(request: Request):
 @app.options("/capture")
 async def capture_preflight(request: Request):
     return _apply_capture_cors(Response(status_code=204), request, preflight=True)
+
+
+@app.get("/export")
+def export_feed(since: int = 0, limit: int = 500):
+    """G6.1 T3 sync feed: listings with id > ``since`` (the monotonic cursor), oldest
+    first, capped at ``limit``. Only listing data is exported. Consistent with the
+    existing no-auth read posture (the whole app is read-open by the director's choice)."""
+    r = repo()
+    listings = r.list_listings_after(since, min(int(limit or 500), 1000))
+    out = [services.export_listing(l) for l in listings]
+    max_id = max((l.id for l in listings), default=int(since))
+    return JSONResponse({"listings": out, "count": len(out), "max_id": max_id, "since": int(since)})
 
 
 @app.get("/import", response_class=HTMLResponse)
@@ -778,6 +874,42 @@ async def inbox_status(sid: int, request: Request):
     if status in SUGGESTION_STATUSES and r.get_suggestion(sid) is not None:
         r.set_suggestion_status(sid, status)         # 'archived' is a status change, never a delete (I6)
     return RedirectResponse(form.get("next") or "/develop/inbox", status_code=303)
+
+
+# ---------------------------------------------------------------------------
+# Cross-device sync (G6.1 T3) — the local instance pulls new captures from the
+# Railway hub. Lives under Develop (the system's self-observation/maintenance area).
+# ---------------------------------------------------------------------------
+@app.get("/develop/sync", response_class=HTMLResponse)
+def sync_page(request: Request):
+    r = repo()
+    s = r.get_settings()
+    recent = [{"summary": d.summary, "when": d.created_at}
+              for d in r.list_decisions(limit=200) if d.event_type == "sync"][:10]
+    return templates.TemplateResponse(request, "sync.html", _ctx(
+        request, hub_url=s.get("sync_hub_url", ""), last_sync_id=s.get("last_sync_id", 0),
+        recent=recent, total=r.count_listings()))
+
+
+@app.post("/develop/sync")
+async def sync_now(request: Request):
+    from ..models import DecisionLog
+
+    form = await request.form()
+    r = repo()
+    s = r.get_settings()
+    hub = (form.get("hub_url") or s.get("sync_hub_url") or "").strip()
+    if hub:
+        r.set_setting("sync_hub_url", hub)
+        try:
+            services.pull_sync(r, hub, s.get("last_sync_id", 0) or 0)
+        except Exception as exc:                     # never swallow — log the failure honestly (I3)
+            r.log_decision(DecisionLog(
+                event_type="sync",
+                summary=f"Sync from the hub failed: {type(exc).__name__}. Nothing changed locally.",
+                payload={"hub": hub, "error": type(exc).__name__},
+            ))
+    return RedirectResponse("/develop/sync", status_code=303)
 
 
 # ---------------------------------------------------------------------------

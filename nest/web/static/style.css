@@ -512,3 +512,63 @@ i.mk.anchor { background: #2B2724; }
   .tellmaker .lbl { display: none; }
   .groups .group { font-size: .74rem; padding: 6px 8px 9px; letter-spacing: .03em; }
 }
+
+/* ===========================================================================
+   G6.1 — commute mode selector + honest status; map markers as price pills
+   (size = fit, highlight = liked/best) on BOTH the Google and SVG paths. Honesty
+   stays LOUD: blocked/unverified keep a distinct marker and NEVER shrink below a
+   legible floor; a prettier marker may never bury a red flag.
+   =========================================================================== */
+.mapctl-row { display: flex; flex-wrap: wrap; gap: 18px; align-items: center; margin-top: 10px; }
+.modeform select { padding: 5px 8px; border: 1px solid var(--line); border-radius: 8px; font: inherit; margin-left: 6px; }
+.commutestatus { margin: 10px 0 0; color: var(--muted); font-size: .88rem; }
+
+/* Google AdvancedMarker price pills */
+.gpill {
+  --sc: 1; transform: scale(var(--sc)); transform-origin: center bottom;
+  display: inline-flex; align-items: center; gap: 3px; padding: 3px 8px; border-radius: 999px;
+  font-weight: 700; font-size: 12px; line-height: 1; white-space: nowrap;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, .25); border: 2px solid transparent; cursor: pointer;
+  transition: transform .08s ease, box-shadow .1s ease;
+}
+.gpill .pv { font-variant-numeric: tabular-nums; }
+.gpill.st-verified { background: #6E8B74; color: #fff; }
+.gpill.st-none { background: #8A8178; color: #fff; }
+.gpill.st-unverified { background: #fff; color: #8a4a29; border: 2px dashed #C2673F; }
+.gpill.st-blocked { background: #fff; color: #b3261e; border: 2px solid #b3261e; }
+.gpill .fl { font-weight: 800; color: #b3261e; }
+.gpill .fb { font-size: 9px; opacity: .85; margin-left: 2px; }
+.gpill.liked { box-shadow: 0 0 0 2px #C2673F, 0 2px 6px rgba(0, 0, 0, .25); }
+.gpill.saved { box-shadow: 0 0 0 2px #5a7d8c, 0 2px 6px rgba(0, 0, 0, .25); }
+.gpill.best { box-shadow: 0 0 0 3px rgba(110, 139, 116, .5), 0 0 12px 2px rgba(110, 139, 116, .55); }
+.gpill.hi { transform: scale(calc(var(--sc) * 1.18)); box-shadow: 0 4px 14px rgba(0, 0, 0, .35); }
+.ganchor { font-size: 22px; line-height: 1; filter: drop-shadow(0 2px 3px rgba(0, 0, 0, .4)); }
+
+/* SVG-fallback price pills (mirror the Google encoding so the no-key board stays dignified) */
+.svgpin { cursor: pointer; }
+.svgpin .pillbg { stroke-width: 2; }
+.svgpin .pilltx { font-variant-numeric: tabular-nums; }
+.svgpin.st-verified .pillbg { fill: #6E8B74; stroke: #5b7561; }
+.svgpin.st-verified .pilltx { fill: #fff; font-weight: 700; }
+.svgpin.st-none .pillbg { fill: #8A8178; stroke: #736a61; }
+.svgpin.st-none .pilltx { fill: #fff; font-weight: 700; }
+.svgpin.st-unverified .pillbg { fill: #fffdfa; stroke: #C2673F; stroke-dasharray: 4 2.5; }
+.svgpin.st-unverified .pilltx { fill: #8a4a29; font-weight: 700; }
+.svgpin.st-blocked .pillbg { fill: #fff; stroke: #b3261e; stroke-width: 3; }
+.svgpin.st-blocked .pilltx { fill: #b3261e; font-weight: 800; }
+.svgpin .flagdot { fill: #b3261e; }
+.svgpin .flagex { fill: #fff; font-weight: 800; }
+.svgpin .foldtx { fill: #7b7167; }
+.svgpin.liked .pillbg { stroke: #C2673F; stroke-width: 3; }
+.svgpin.saved .pillbg { stroke: #5a7d8c; stroke-width: 3; }
+.svgpin.best .pillbg { filter: drop-shadow(0 0 4px rgba(110, 139, 116, .9)); }
+.svgpin.hi .pillbg { stroke-width: 3.5; filter: drop-shadow(0 3px 6px rgba(0, 0, 0, .3)); }
+.mkanchortx { fill: #fff; font-weight: 700; }
+
+/* popup tags + best in the side list */
+.pop .ptag { display: inline-block; margin-left: 6px; font-size: .66rem; font-weight: 700; padding: 1px 6px;
+  border-radius: 999px; text-transform: uppercase; letter-spacing: .03em; }
+.pop .ptag.best { background: #e7efe9; color: #4f7c66; }
+.pop .ptag.liked { background: #f6e7de; color: #b4693f; }
+.pop .ptag.saved { background: #e7eef1; color: #5a7d8c; }
+.mli.best > a { font-weight: 700; }
