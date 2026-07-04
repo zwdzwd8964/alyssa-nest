@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>{% block title %}{{ app_name }}{% endblock %} · {{ app_name }}</title>
   <link rel="stylesheet" href="/static/style.css">
   <script src="/static/vendor/htmx.min.js" defer></script>
@@ -12,7 +12,10 @@
   <header class="layerbands" data-group="{{ active_group }}">
     <!-- Tier 1: the 4 co-equal groups + the persistent "Tell the maker" action -->
     <div class="tier1">
-      <a class="brand" href="/">&#129706; {{ app_name }}</a>
+      <a class="brand" href="/" title="Nest — helping Alyssa find home">
+        <img class="mascot" src="/static/mascot.png?v=2" width="34" height="34" alt="" aria-hidden="true">
+        <span class="brandname">{{ app_name }}</span>
+      </a>
       <nav class="groups" aria-label="Sections">
         {% for g in nav_groups %}
           <a href="{{ g.href }}" data-g="{{ g.key }}"

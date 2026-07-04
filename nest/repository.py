@@ -600,6 +600,32 @@ class Repository:
         finally:
             conn.close()
 
+    def set_suggestion_payload(self, sid: int, key: str, value) -> None:
+        """G7: merge one key into a suggestion's flexible payload (value None removes it).
+        Used for the 'you asked -> done' loop — the maker writes payload['shipped_at'],
+        Alyssa writes payload['ack_seen'] — a payload write, NEVER a delete (I6), and it
+        composes with the new/read/archived status without a schema migration."""
+        conn = self._conn()
+        try:
+            row = conn.execute("SELECT payload FROM suggestions WHERE id = ?", (sid,)).fetchone()
+            if row is None:
+                return
+            payload = json.loads(row["payload"] or "{}")
+            if value is None:
+                payload.pop(key, None)
+            else:
+                payload[key] = value
+            conn.execute("UPDATE suggestions SET payload = ? WHERE id = ?", (json.dumps(payload), sid))
+            conn.commit()
+        finally:
+            conn.close()
+
+    def suggestions_awaiting_ack(self) -> list:
+        """Suggestions the maker marked shipped that Alyssa hasn't acknowledged yet —
+        powers the quiet 'you suggested this — it's live now' ribbon."""
+        return [s for s in self.list_suggestions()
+                if (s.payload or {}).get("shipped_at") and not (s.payload or {}).get("ack_seen")]
+
     def count_suggestions(self, status: Optional[str] = None) -> int:
         conn = self._conn()
         try:

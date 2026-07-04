@@ -20,6 +20,9 @@ FEEDBACK_KINDS = ("like", "save", "undecided", "reject")
 PREFERENCE_TIERS = ("must", "nice", "deal_breaker")
 # G6 Alyssa->maker suggestion triage. 'archived' is a STATUS, never a delete (I6).
 SUGGESTION_STATUSES = ("new", "read", "archived")
+# G7 mixed feedback form: hand-picked category tags (NOT an LLM classifier). Stored in
+# the flexible payload, so this set can grow with no schema migration.
+SUGGESTION_TAGS = ("bug", "idea", "listing-data", "design", "other")
 
 # How feedback maps to a listing's stored status.
 FEEDBACK_TO_STATUS = {

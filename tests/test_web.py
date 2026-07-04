@@ -18,8 +18,8 @@ def client():
 
 
 def _columns(html: str) -> int:
-    # compare.html header row has one <th> per listing plus the leading "Dimension".
-    return html.count("<th>") - 1
+    # G7 compare.html renders one .cmpcol header <th> per listing (the desktop table).
+    return html.count('class="cmpcol')
 
 
 def test_compare_handles_repeated_ids(client):

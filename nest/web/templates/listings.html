@@ -6,6 +6,7 @@
   <h1>Places for {{ settings.get('user', 'Alyssa') }}</h1>
   <p class="sub">Ranked by how well they fit right now. Deal-breakers sink to the bottom but stay
     visible — nothing is hidden.</p>
+  {% include "_shipped_ribbon.html" %}
   <div class="filters">
     <a class="chip {{ 'on' if status == 'shortlist' else '' }}" href="/?status=shortlist">Shortlist</a>
     <a class="chip {{ 'on' if status == 'all' else '' }}" href="/?status=all">All</a>
@@ -24,78 +25,74 @@
     </p>
   </div>
 {% else %}
-{% set active = filters.q or filters.hoods or filters.no_fee or filters.price_min is not none
-                or filters.price_max is not none or filters.beds_min is not none or filters.area
-                or filters.verified_only or filters.rent_stabilized_only
-                or filters.max_deposit is not none %}
 <div class="browse">
-  <aside class="sidebar">
+  <aside class="sidebar" id="filterpanel">
+    <div class="sheethead"><h3>Filters</h3><a class="sheetclose" href="#nofilter">Done</a></div>
     <form class="filterform" method="get" action="/">
       <input type="hidden" name="status" value="{{ status }}">
 
       <div class="fgroup">
-        <h3>Search</h3>
-        <input type="text" name="q" placeholder="address / neighborhood / broker"
+        <label class="flabel" for="fq">Search</label>
+        <input id="fq" type="text" name="q" placeholder="address / neighborhood / broker"
                value="{{ filters.q or '' }}">
       </div>
 
       {% if facets.neighborhoods %}
       <div class="fgroup">
-        <h3>Neighborhood</h3>
-        <div class="hoodlist">
-          {% for h in facets.neighborhoods %}
-            <label class="hoodrow">
+        <label class="flabel">Neighborhood
+          <small>{{ facets.neighborhoods|selectattr('name')|list|length }} areas</small></label>
+        <div class="hoodchips">
+          {% for h in facets.neighborhoods %}{% if h.name %}
+            <label class="hoodchip">
               <input type="checkbox" name="hood" value="{{ h.name }}"
                      {{ 'checked' if h.name in filters.hoods else '' }}>
-              <span>{{ h.name }}</span><b>{{ h.count }}</b>
+              <span class="hn">{{ h.name }}</span><span class="hc">{{ h.count }}</span>
             </label>
-          {% endfor %}
+          {% endif %}{% endfor %}
         </div>
       </div>
       {% endif %}
 
       <div class="fgroup">
-        <h3>Price{% if facets.price.min is not none %}
-          <small>{{ facets.price.min|money }}–{{ facets.price.max|money }}</small>{% endif %}</h3>
+        <label class="flabel">Price{% if facets.price.min is not none %}
+          <small>{{ facets.price.min|money }}–{{ facets.price.max|money }}</small>{% endif %}</label>
         <div class="prange">
-          <input type="number" name="price_min" placeholder="min"
-                 value="{{ filters.price_min if filters.price_min is not none else '' }}">
-          <input type="number" name="price_max" placeholder="max"
-                 value="{{ filters.price_max if filters.price_max is not none else '' }}">
+          <input type="number" name="price_min" placeholder="min" value="{{ filters.price_min }}">
+          <span class="pdash">–</span>
+          <input type="number" name="price_max" placeholder="max" value="{{ filters.price_max }}">
         </div>
       </div>
 
       <div class="fgroup">
-        <h3>Beds (min)</h3>
-        <select name="beds_min">
+        <label class="flabel" for="fbeds">Beds (min)</label>
+        <select id="fbeds" name="beds_min">
           <option value="">Any</option>
           {% for b in facets.beds %}
-            {% set sel = filters.beds_min is not none and (filters.beds_min|int) == b.n %}
-            <option value="{{ b.n }}" {{ 'selected' if sel else '' }}>
+            <option value="{{ b.n }}" {{ 'selected' if filters.beds_min == (b.n|string) else '' }}>
               {{ 'Studio+' if b.n == 0 else (b.n ~ '+ bd') }}</option>
           {% endfor %}
         </select>
       </div>
 
       <div class="fgroup">
+        <label class="flabel">Fees &amp; protection</label>
         <label class="chk"><input type="checkbox" name="no_fee" value="1"
-               {{ 'checked' if filters.no_fee else '' }}> No-fee only</label>
+               {{ 'checked' if filters.no_fee else '' }}> <span>No-fee only</span></label>
         <label class="chk"><input type="checkbox" name="verified_only" value="1"
-               {{ 'checked' if filters.verified_only else '' }}> Verified fees only</label>
+               {{ 'checked' if filters.verified_only else '' }}> <span>Verified fees only</span></label>
         <label class="chk"><input type="checkbox" name="rent_stabilized_only" value="1"
-               {{ 'checked' if filters.rent_stabilized_only else '' }}> Rent-stabilized only</label>
+               {{ 'checked' if filters.rent_stabilized_only else '' }}> <span>Rent-stabilized only</span></label>
         <p class="hint">Unknown (unverified) listings are excluded from these — never guessed either way.</p>
       </div>
 
       <div class="fgroup">
-        <h3>Max deposit</h3>
-        <input type="number" name="max_deposit" placeholder="$ deposit"
-               value="{{ filters.max_deposit if filters.max_deposit is not none else '' }}">
+        <label class="flabel" for="fdep">Max deposit</label>
+        <input id="fdep" type="number" name="max_deposit" placeholder="$ deposit" value="{{ filters.max_deposit }}">
       </div>
 
       <div class="fgroup">
-        <h3>Sort</h3>
-        <select name="sort">
+        <label class="flabel" for="fsort">Sort</label>
+        <select id="fsort" name="sort">
           {% for val, label in sort_labels %}
             <option value="{{ val }}" {{ 'selected' if filters.sort == val else '' }}>{{ label }}</option>
           {% endfor %}
@@ -104,18 +101,27 @@
 
       <div class="fbtns">
         <button class="btn" type="submit">Apply</button>
-        <a class="btn ghost" href="/?status={{ status }}">Clear</a>
+        <a class="btn ghost" href="{{ clear_url }}">Clear</a>
       </div>
     </form>
   </aside>
+  <a class="sheetbackdrop" href="#nofilter" aria-hidden="true" tabindex="-1"></a>
 
-  <form class="results" action="/compare" method="get" id="cmp">
+  <div class="results">
     <div class="resultbar">
-      <span class="count"><b>{{ rows|length }}</b> place{{ '' if rows|length == 1 else 's' }}</span>
-      {% if active %}<a class="clear" href="/?status={{ status }}">clear filters</a>{% endif %}
+      <a class="filtertoggle" href="#filterpanel">&#9776; Filters{% if chips %} <b>{{ chips|length }}</b>{% endif %}</a>
+      <span class="count"><b>{{ pager.total }}</b> place{{ '' if pager.total == 1 else 's' }}</span>
       {% if n_dupes %}<a class="dupreview" href="/duplicates">{{ n_dupes }} possible duplicate{{ 's' if n_dupes != 1 else '' }} — review</a>{% endif %}
     </div>
 
+    {% if chips %}
+    <div class="chips">
+      {% for c in chips %}<a class="chip-x" href="{{ c.url }}">{{ c.label }} <span aria-hidden="true">&times;</span></a>{% endfor %}
+      <a class="chip-clear" href="{{ clear_url }}">Clear all</a>
+    </div>
+    {% endif %}
+
+    <form class="results-grid" action="/compare" method="get" id="cmp">
     {% if not rows %}
       <div class="empty">No places match these filters.</div>
     {% else %}
@@ -187,7 +193,10 @@
     </div>
     <div class="cmp-bar"><button class="btn" type="submit">Compare selected</button></div>
     {% endif %}
-  </form>
+    </form>
+
+    {% include "_pager.html" %}
+  </div>
 </div>
 {% endif %}
 {% endblock %}

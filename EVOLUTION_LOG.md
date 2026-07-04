@@ -498,3 +498,92 @@ Conventions:
 - **Next-generation recommendation:** `updated_at` for enrichment-update sync + an optional two-way push; a
   `/capture` token if abuse appears; a real styled `map_id` + marker clustering; and the standing G6 backlog
   (the feedback FORM, the evolution dashboard under Develop) → the preference-learning brain (M2).
+
+### G7 — Views & visual polish
+
+- **Generation ID:** G7
+- **Parent version(s):** G6 / G6.1
+- **Child variants:** a **10-design full-experience tournament** (the director's "多子代 + 锦标赛 + 淘汰", no
+  token/runtime limit) — editorial, warm-nest, gallery, swiss-grid, zine-collage, calm-zen, tactile-paper,
+  bold-studio, soft-modern, ios-native. Each produced a full G7 design dossier, each **§4-scored + adversarially
+  refuted**; head judge kept the **top 5** (Calm Zen 8.6, Tactile Paper 8.5, Warm Nest 8.3, Swiss Grid 8.5→8.2,
+  Folio 8.2) and picked **Calm Zen "One Breath" + 7 grafts**. The adversarial pass earned its keep — it caught
+  three real latent defects that shaped the build (below).
+- **Constitutional context:** North Star **v1.4, NO amendment** — pure presentation (M5) + the feedback form's
+  flexible payload (M7, no migration). **Explicitly NO AI/LLM/embedding/brain work** (brain stays brain-last;
+  feedback tags are hand-picked, compare highlight is plain rule comparison).
+- **Mutation description:** §5 UX-first across 5 complement tracks — numbered pagination; filter UI restyle +
+  the empty-input 422 fix; a cross-browser/mobile-Safari responsive pass; the feedback MIXED form (G6's deferred
+  form resolved) + a creative "you asked → done" loop; and a full compare enhancement.
+- **Mode:** Open, with a Pick design-language tournament (complements → all ship; the tournament competed over
+  the whole visual/UX design, per the G4/G5/G6 precedent).
+- **Director's decisions:** winner **Calm Zen + all grafts**; register **"saturation reserved for truth"**;
+  pagination **numbered** ("page X of Y"), **18/page**, mobile = **compact ‹X/Y› + a numbered jump field**;
+  feedback = a **mixed form** with the **"you asked → done" shipped loop INCLUDED** (a status, not two-way text);
+  compare gets the **full** enhancement with commute **live-routing allowed** (not cache-only); mobile filter
+  pattern left to the tournament → the winner's **bottom-sheet**; shipped-ack stored as **payload timestamps**.
+- **The three latent defects the refuters caught (and the build fixed):** (1) the `recent`/price/beds re-sort
+  used `reverse=True`, so naive blocked-last prefixing would slide blocked rows onto page 1 → fixed with a
+  **two-stage stable sort** (chosen sort, then a stable blocked-last pass) so blocked stay last GLOBALLY under
+  every sort; (2) `compare.html` rendered an unknown `is_rent_stabilized` as **"no"** (a pre-existing I2 breach)
+  → every unknown now renders the **"unknown" token**, never a silent no; (3) the empty-body guard would reject
+  a **rating-only** send (breaking the director's "she can send just a rating") → the guard now accepts if ANY
+  signal (rating / tags / body) is present.
+- **What shipped:**
+  - *T1 pagination:* `home` orders the WHOLE folded set then slices (`PER_PAGE=18`); a new `_pager.html` — "page
+    X of Y · N places" (honest folded total, tabular numerals), 48px prev/next, a windowed numbered strip on
+    desktop, and a compact "X / Y" + numbered jump field on mobile; every page link re-emits all active
+    filters/sort/status. `_page_window` builds the ellipsised strip.
+  - *T2 filter + 422 fix:* `home` / `map_page` / `api_map_data` numeric params are now `str` coerced through the
+    existing `_num()` (a blank field → None, never a 422; tri-state semantics untouched). Restyled filter panel
+    (uppercase labels, 16px inputs, pebble facet rows), removable **active-filter chips** with a single-value
+    hood drop + "Clear all" (`_active_chips`), all reversible (I5).
+  - *T3 mobile/Safari:* `viewport-fit=cover`; `env(safe-area-inset-*)` on the sticky two-tier nav; `-webkit-sticky`
+    fallbacks; 16px inputs (no iOS zoom); ≥44px tap targets; the two wide surfaces (compare table, map) scroll in
+    their own containers so the PAGE never scrolls sideways; the tier-2 nav scrolls-x internally; the filter panel
+    becomes a **pure-CSS `:target` bottom-sheet** (no JS, no second `<dialog>` → sidesteps the focus-trap conflict
+    the tournament flagged) opened by a "Filters" button.
+  - *T4 feedback (mixed):* `_suggestion_form.html` → three optional tiers (five mood/rating faces + category tag
+    pebbles [bug/idea/listing-data/design/other] + an optional long-form), stored via the untouched
+    `submit_suggestion(kind="mixed", payload={rating,tags})` — **no migration**; guard relaxed (any signal);
+    `_suggestion_sent.html` **echoes verbatim** what was stored; delivery copy asserts only "Saved to the inbox",
+    never email (dormant honesty). The **"you asked → done" loop**: the maker writes `payload.shipped_at` (a
+    payload timestamp, composes with new/read/archived, no migration, never a delete); a quiet dismissible ribbon
+    ("you suggested this — it's live now") shows on `/` for shipped-but-unacked, and Alyssa's "got it" writes
+    `payload.ack_seen` (a write, never a delete — I6). Inbox upgrade: rating/tags/context at a glance, filter by
+    tag, Mark shipped / read / archive. Still fully isolated from `feedback_events` / scoring / preferences.
+  - *T5 compare (full):* server-side best-in-row computed over KNOWN cells ONLY, and only when there is a real
+    distinction (≥2 known + not all equal — `_cmp_win` / `_cmp_cat_win`); the winning cell gets a soft sage tint
+    PLUS a **▲ + spelled reason** ("lowest rent", "shortest commute" — colour is never the sole signal, I5); every
+    unknown (including the tri-state rows) renders the shared **"unknown" token**; richer rows carry the labelled
+    **commute** (via `commute_for_rows` — cache → online Google [logged, I3] → subway, per the director's
+    live-routing choice), the honesty state, fold info, and red-flag count; the SAME data renders a desktop table
+    (dimension rows × listing columns, scrolls in `.compare-wrap`) AND, on phone, one card per listing; remove-a-
+    column and clear are plain GET links.
+- **Selection result:** implemented on a working branch, **122 tests pass**, real-data smoke green — awaiting the
+  director's explicit approval to merge to `main` (I7). *(fill on approval: survived)*
+- **Fossil status:** living = Calm Zen "One Breath" + 7 grafts (Warm Nest pebble atom · Swiss ▲+reason+tabular-
+  nums · Soft Modern payload timestamps · Tactile relaxed-guard + card flip · The Hang commute-wiring [the
+  director upgraded it from cache-only to live-routing] · Bold/Folio composite blocked-last · Cupertino/Bold
+  unknown-token on tri-state rows). Fossils (recorded): the 5 culled designs (The Hang, Zine Collage, Cupertino
+  Cream, Soft Modern, Bold Studio) — Zine + Bold + Cupertino carried honesty refutes (torn-paper mask eroding
+  tokens / unknown-as-no) that directly informed the winner. Deferred: infinite-scroll (rejected for Safari); a
+  two-way reply UI (the seam stays schema-only); a removable auto-context chip (shown, not yet removable).
+- **Tests:** **122 pass** (13 new in `test_g7.py`: all-blank filter → 200 not 422, map/api blank filters, filled
+  filter still works, pagination math + filter-carry, blocked-last GLOBAL, recent-sort blocked-last, mixed-form
+  kind+payload no-migration, rating-only-accepted / empty-rejected, shipped loop honest + append-only, isolation
+  from feedback_events, `_cmp_win`/`_cmp_cat_win` distinction logic, compare best-in-row + unknown token, single-
+  listing no-winner). Real-data smoke (319 listings): 318 places over 18 pages, 422 fixed, chips + mixed form +
+  compare render.
+- **Deviations (honest):** the responsive/Safari track is mostly-visual — verified by construction + desktop
+  render tests, but the **director eyeballs the final pass on mobile Safari / Chrome / Firefox** (the pages to
+  check: listings + filter sheet + pager, the two-tier nav, map, /compare, the feedback modal). The mobile filter
+  is a pure-CSS `:target` bottom-sheet (not a `<dialog>`); the auto-context chip is visible but not yet removable;
+  `/compare` may now fire a logged Google routing call (the director's live-routing choice over cache-only).
+- **Human notes:** director asked for a 10-child tournament (keep top half), picked Calm Zen + all grafts, warm
+  register, numbered 18/page pagination with a compact mobile pager, the mixed feedback form + the shipped loop,
+  a full compare with live commute; no AI/brain of any kind (explicit). **LIVE commute in compare/map still needs
+  the Google routing key on Railway; the mixed-form email stays dormant until SMTP is set.**
+- **Next-generation recommendation:** per the brain-last strategy, the **preference-learning brain (M2)** is now
+  the biggest gap — the body (data, presenting, map, commute, feedback) is polished. Also: HTMX instant-filter;
+  a removable auto-context chip; the evolution dashboard under Develop; two-way feedback reply; DHCR enrichment.

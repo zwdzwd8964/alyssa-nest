@@ -4,17 +4,39 @@
     <h2>Tell the maker</h2>
     <button type="button" class="modalx" data-close aria-label="Close">&times;</button>
   </div>
-  <p class="modalsub">A one-way line to the person who builds Nest &mdash; what you think,
-    what&rsquo;s broken, what you wish Nest did. Your exact words go straight to them.</p>
+  <p class="modalsub">A one-way line to the person who builds Nest. Send just a rating, or a full
+    note — your exact words go straight to them.</p>
   {% if error %}<p class="formerr">{{ error }}</p>{% endif %}
-  <textarea name="body" rows="6" autofocus
-            placeholder="What&rsquo;s on your mind about the app?"></textarea>
-  <p class="ctxline"><span aria-hidden="true">&#128206;</span>
-    Attaching where you are:
-    <b>{{ from_path or '/' }}</b>{% if listing_id %} &middot; listing #{{ listing_id }}{% endif %}
-  </p>
+
+  <div class="fbtier">
+    <div class="ftlabel">How is Nest feeling?</div>
+    <div class="moodrow">
+      {% for val, face in [(1,'😞'),(2,'😕'),(3,'😐'),(4,'🙂'),(5,'😍')] %}
+        <label class="moodface" title="{{ val }} of 5">
+          <input type="radio" name="rating" value="{{ val }}"><span aria-hidden="true">{{ face }}</span></label>
+      {% endfor %}
+    </div>
+  </div>
+
+  <div class="fbtier">
+    <div class="ftlabel">What is it about? <small>optional</small></div>
+    <div class="tagrow">
+      {% for t in sug_tags %}
+        <label class="tagpebble"><input type="checkbox" name="tags" value="{{ t }}"><span>{{ t }}</span></label>
+      {% endfor %}
+    </div>
+  </div>
+
+  <div class="fbtier">
+    <div class="ftlabel">Anything more? <small>optional</small></div>
+    <textarea name="body" rows="4" placeholder="What’s on your mind about the app?"></textarea>
+  </div>
+
+  <p class="ctxline"><span aria-hidden="true">&#128206;</span> Attaching where you are:
+    <b>{{ from_path or '/' }}</b>{% if listing_id %} &middot; listing #{{ listing_id }}{% endif %}</p>
   <input type="hidden" name="from_path" value="{{ from_path or '/' }}">
   {% if listing_id %}<input type="hidden" name="listing_id" value="{{ listing_id }}">{% endif %}
+
   <div class="modalfoot">
     <button type="button" class="btn ghost" data-close>Cancel</button>
     <button type="submit" class="btn">Send to the maker</button>

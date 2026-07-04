@@ -324,7 +324,8 @@ i.mk.anchor { background: #2B2724; }
 .auditstrip .when { color: var(--muted); font-size: .72rem; margin-right: 6px; }
 .mapempty { display: flex; height: 100%; align-items: center; justify-content: center; color: var(--muted); }
 
-.sidebar { position: sticky; top: 78px; }
+.sidebar { position: sticky; top: 92px; max-height: calc(100vh - 104px); overflow-y: auto;
+  overscroll-behavior: contain; scrollbar-width: thin; padding-right: 4px; }
 .filterform {
   background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius);
   padding: 14px 15px; box-shadow: var(--shadow);
@@ -572,3 +573,203 @@ i.mk.anchor { background: #2B2724; }
 .pop .ptag.liked { background: #f6e7de; color: #b4693f; }
 .pop .ptag.saved { background: #e7eef1; color: #5a7d8c; }
 .mli.best > a { font-weight: 700; }
+
+/* ===========================================================================
+   G7 — Views & visual polish ("One Breath"). Saturation reserved for truth:
+   chrome is muted line-work + a warm 'pebble' atom; the ONLY fully-saturated ink
+   stays the frozen honesty tokens (unverified / red flag / blocked / fold-conflict
+   / unknown). Numbers use tabular-nums so they sit still.
+   =========================================================================== */
+:root { --pebble: #f1ebe1; --radius-pill: 999px; }
+.lprice, .pnum, .pcompact, .pjump input, .pagerline, .lspecs, .lupfront, .count b,
+.compare td, .cnum { font-variant-numeric: tabular-nums; }
+
+/* active-filter chips (the pebble atom) */
+.chips { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 14px; }
+.chip-x { display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: var(--radius-pill);
+  background: var(--pebble); color: var(--ink); font-size: .85rem; border: 1px solid var(--line); min-height: 34px; }
+.chip-x span { color: var(--muted); font-weight: 700; }
+.chip-x:hover { background: #e9e1d5; text-decoration: none; }
+.chip-clear { color: var(--muted); font-size: .82rem; }
+
+/* filter panel polish (labels, 16px inputs so iOS never auto-zooms, calm groups) */
+.flabel { display: block; font-size: .72rem; text-transform: uppercase; letter-spacing: .05em;
+  color: var(--muted); margin-bottom: 8px; font-weight: 700; }
+.flabel small { text-transform: none; letter-spacing: 0; font-weight: 400; margin-left: 6px; opacity: .85; }
+.filterform input[type=text], .filterform input[type=number], .filterform select {
+  font-size: 16px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px;
+  background: #fffdfa; -webkit-appearance: none; appearance: none; }
+.prange { display: flex; align-items: center; gap: 8px; }
+.prange input { text-align: center; min-width: 0; }
+.pdash { color: var(--muted); }
+.hoodlist { max-height: 220px; overflow-y: auto; -webkit-overflow-scrolling: touch; display: flex; flex-direction: column; gap: 2px; }
+.hoodrow { display: flex; align-items: center; gap: 8px; padding: 8px 6px; border-radius: 8px; min-height: 40px; cursor: pointer; }
+.hoodrow:hover { background: var(--pebble); }
+.hoodrow span { flex: 1; } .hoodrow b { color: var(--muted); font-weight: 600; font-size: .82rem; }
+.filterform .chk { min-height: 44px; }
+.filterform .chk input { width: 18px; height: 18px; }
+.fbtns .btn { flex: 1; text-align: center; min-height: 44px; display: inline-flex; align-items: center; justify-content: center; }
+
+.resultbar .count b { color: var(--accent); }
+.filtertoggle { display: none; }              /* mobile only — shown in the media query */
+
+/* numbered pager */
+.pager { display: flex; align-items: center; justify-content: center; gap: 6px; margin: 24px 0 6px; flex-wrap: wrap; }
+.pgo { display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px;
+  border-radius: var(--radius-pill); background: var(--pebble); color: var(--ink); font-size: 1.2rem; border: 1px solid var(--line); }
+.pgo:hover { background: #e9e1d5; text-decoration: none; }
+.pgo.disabled { opacity: .4; pointer-events: none; }
+.pnums { display: inline-flex; align-items: center; gap: 4px; }
+.pnum { display: inline-flex; align-items: center; justify-content: center; min-width: 40px; height: 40px; padding: 0 8px;
+  border-radius: var(--radius-pill); color: var(--ink); font-weight: 600; }
+.pnum:hover { background: var(--pebble); text-decoration: none; }
+.pnum.on { background: var(--accent); color: #fff; }
+.pdots { color: var(--muted); padding: 0 2px; }
+.pcompact { display: none; font-weight: 700; color: var(--ink); }
+.pjump { display: none; }
+.pjump input { width: 62px; height: 40px; text-align: center; font-size: 16px; border: 1px solid var(--line); border-radius: 10px; background: #fffdfa; }
+.pagerline { text-align: center; color: var(--muted); font-size: .85rem; margin: 6px 0 0; }
+
+/* shipped "you asked -> done" ribbon */
+.shipribbon { margin: 12px 0 4px; display: flex; flex-direction: column; gap: 8px; }
+.shipmsg { display: flex; align-items: center; gap: 10px; background: var(--accent-soft); border: 1px solid #d5e5db;
+  border-radius: 12px; padding: 10px 14px; color: var(--accent); }
+.shipwhat { color: var(--muted); font-style: italic; }
+.shipack { margin-left: auto; }
+
+/* the filter bottom-sheet is inert on desktop */
+.sheetbackdrop, .sheethead { display: none; }
+
+/* iOS safe-area for the sticky two-tier nav + a -webkit-sticky fallback (old Safari) */
+.layerbands { position: -webkit-sticky; position: sticky; padding-top: env(safe-area-inset-top); }
+.tier2 { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+.topbar { position: -webkit-sticky; position: sticky; }
+/* any content textarea/inputs at 16px min so iOS does not auto-zoom on focus */
+textarea, input[type=text], input[type=number], input[type=search], input[type=email], select { font-size: 16px; }
+
+/* ---- responsive / mobile Safari (matches the .browse single-column breakpoint) ---- */
+@media (max-width: 820px) {
+  .filtertoggle { display: inline-flex; align-items: center; gap: 6px; padding: 9px 14px; min-height: 44px;
+    border-radius: var(--radius-pill); background: var(--pebble); border: 1px solid var(--line); color: var(--ink); font-weight: 600; }
+  .filtertoggle b { background: var(--accent); color: #fff; border-radius: 999px; padding: 0 7px; font-size: .78rem; }
+  /* the sidebar becomes a thumb-reachable bottom-sheet, hidden until #filterpanel is targeted */
+  .sidebar#filterpanel {
+    position: fixed; left: 0; right: 0; bottom: 0; top: auto; z-index: 60;
+    max-height: 86vh; max-height: 86dvh; overflow-y: auto; -webkit-overflow-scrolling: touch;
+    background: var(--panel); border-radius: 18px 18px 0 0; box-shadow: 0 -12px 40px rgba(60, 46, 33, .22);
+    padding: 6px 18px calc(18px + env(safe-area-inset-bottom));
+    transform: translateY(103%); transition: transform .22s ease; visibility: hidden; }
+  #filterpanel:target { transform: translateY(0); visibility: visible; }
+  .sheetbackdrop { display: block; position: fixed; inset: 0; z-index: 55; background: rgba(47, 42, 38, .38);
+    opacity: 0; pointer-events: none; transition: opacity .2s ease; }
+  #filterpanel:target ~ .sheetbackdrop { opacity: 1; pointer-events: auto; }
+  .sheethead { display: flex; align-items: center; justify-content: space-between; position: -webkit-sticky; position: sticky;
+    top: 0; background: var(--panel); padding: 10px 0; border-bottom: 1px solid var(--line); z-index: 1; }
+  .sheethead h3 { margin: 0; }
+  .sheetclose { font-weight: 700; color: var(--accent); min-height: 44px; display: inline-flex; align-items: center; padding: 0 6px; }
+  /* wide surfaces scroll INSIDE their own container — the page never scrolls sideways */
+  #map { height: 60vh; height: 60dvh; }
+  .pnums { display: none; }                    /* mobile: compact "X / Y" + a numbered jump field */
+  .pcompact, .pjump { display: inline-flex; }
+}
+
+/* G7 T4 — mixed feedback form (mood faces + tag pebbles + optional long-form) */
+.fbtier { margin: 14px 0; }
+.ftlabel { font-size: .84rem; font-weight: 700; color: var(--ink); margin-bottom: 8px; }
+.ftlabel small { font-weight: 400; color: var(--muted); margin-left: 5px; }
+.moodrow { display: flex; gap: 8px; }
+.moodface { flex: 1; position: relative; }
+.moodface input { position: absolute; opacity: 0; width: 0; height: 0; }
+.moodface span { display: flex; align-items: center; justify-content: center; height: 48px; font-size: 1.6rem;
+  border: 1px solid var(--line); border-radius: 12px; background: #fffdfa; cursor: pointer;
+  filter: grayscale(.55) opacity(.75); transition: filter .1s ease, transform .1s ease, border-color .1s ease, background .1s ease; }
+.moodface:hover span { filter: none; }
+.moodface input:checked + span { filter: none; border-color: var(--accent); background: var(--accent-soft); transform: translateY(-2px); }
+.moodface input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 1px; }
+.tagrow { display: flex; flex-wrap: wrap; gap: 8px; }
+.tagpebble { cursor: pointer; position: relative; }
+.tagpebble input { position: absolute; opacity: 0; width: 0; height: 0; }
+.tagpebble span { display: inline-flex; align-items: center; min-height: 36px; padding: 7px 14px; border-radius: var(--radius-pill);
+  background: var(--pebble); border: 1px solid var(--line); color: var(--muted); font-size: .85rem; }
+.tagpebble input:checked + span { background: var(--accent); color: #fff; border-color: var(--accent); }
+.tagpebble input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 1px; }
+.tagpebble.static { display: inline-flex; align-items: center; min-height: 26px; padding: 3px 11px; border-radius: var(--radius-pill);
+  background: var(--pebble); border: 1px solid var(--line); color: var(--muted); font-size: .78rem; margin: 0 4px 3px 0; }
+
+.echorating { font-size: 1.05rem; margin-bottom: 6px; }
+.echotags { margin-bottom: 8px; }
+.echoctx { color: var(--muted); font-size: .8rem; margin-top: 8px; }
+
+/* G7 T4 — inbox upgrade (rating/tags at a glance, tag filter, shipped state) */
+.tagfilter { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: -4px 0 16px; }
+.tflabel { color: var(--muted); font-size: .82rem; }
+.qsignal { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 8px; }
+.qrating { display: inline-flex; align-items: center; gap: 5px; font-weight: 700; font-size: .95rem; }
+.qbody.muted { color: var(--muted); font-style: italic; font-size: .95rem; }
+.sg-shipped { background: #e7efe9; color: #4f7c66; }
+.quotecard.shipped { border-left: 3px solid var(--accent); }
+.qactions form { display: inline; }
+
+/* G7 T5 — compare (known-only best-in-row + reason glyph, unknown token, responsive cards) */
+.cmphead { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.compare td.win { background: var(--accent-soft); }
+.wintag { display: inline-block; margin-left: 8px; font-size: .72rem; font-weight: 700; color: var(--accent); white-space: nowrap; }
+td.unk .cval, dd.unk .cval { color: var(--muted); border-bottom: 1px dotted var(--muted); }
+.cmpcol { position: relative; }
+.cmpcol.blocked > a, .cmpcard.blocked .cmpcardhead > a { color: var(--red); }
+.cmpx { margin-left: 8px; color: var(--muted); font-size: .82rem; }
+.cmpx:hover { color: var(--red); text-decoration: none; }
+
+.cmp-cards { display: none; }
+@media (max-width: 820px) {
+  .cmp-desktop { display: none; }
+  .cmp-cards { display: grid; gap: 16px; }
+  .cmpcard { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); overflow: hidden; }
+  .cmpcard.blocked { border-style: dashed; }
+  .cmpcardhead { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 12px 16px;
+    border-bottom: 1px solid var(--line); font-weight: 700; background: #faf7f2; }
+  .cmpdl { margin: 0; padding: 4px 16px 12px; }
+  .cmpdlrow { display: flex; justify-content: space-between; gap: 14px; align-items: baseline; padding: 9px 0; border-bottom: 1px dashed var(--line); }
+  .cmpdlrow:last-child { border-bottom: none; }
+  .cmpdlrow dt { color: var(--muted); font-size: .82rem; flex: none; }
+  .cmpdlrow dd { margin: 0; text-align: right; }
+  .cmpdlrow dd.win { color: var(--accent); font-weight: 700; }
+  .cmpdlrow dd.win .wintag { display: block; margin: 2px 0 0; }
+}
+
+/* ===========================================================================
+   Debug-chat UI fixes (list page): neighborhood chip cloud + brand mascot.
+   =========================================================================== */
+
+/* Neighborhood filter — wrapping toggle-chips instead of a cramped scroll list.
+   :has() lets a checked hidden checkbox fill its own chip (progressive; a browser
+   without :has still shows readable outline chips, just without the fill state). */
+.hoodchips {
+  display: flex; flex-wrap: wrap; gap: 6px;
+  max-height: 208px; overflow-y: auto; overscroll-behavior: contain;
+  padding: 8px; border: 1px solid var(--line); border-radius: 12px;
+  background: #fffdfa; scrollbar-width: thin;
+}
+.hoodchip {
+  display: inline-flex; align-items: center; gap: 5px; padding: 5px 10px;
+  border: 1px solid var(--line); border-radius: var(--radius-pill);
+  background: var(--panel); color: var(--ink); font-size: .82rem; line-height: 1.2;
+  cursor: pointer; user-select: none; transition: background .1s ease, border-color .1s ease, color .1s ease;
+}
+.hoodchip:hover { border-color: var(--accent); }
+.hoodchip input { position: absolute; opacity: 0; width: 0; height: 0; }
+.hoodchip .hc { color: var(--muted); font-size: .72rem; font-weight: 700; }
+.hoodchip:has(input:checked) { background: var(--accent); border-color: var(--accent); color: #fff; }
+.hoodchip:has(input:checked) .hc { color: rgba(255, 255, 255, .82); }
+.hoodchip:has(input:focus-visible) { outline: 2px solid var(--accent-soft); outline-offset: 1px; }
+
+/* Brand mascot — Alyssa avatar (illustration cropped to a circular badge). */
+.tier1 .brand { display: inline-flex; align-items: center; gap: 8px; }
+.mascot { width: 34px; height: 34px; border-radius: 50%; flex: none; display: block; object-fit: cover;
+  box-shadow: 0 0 0 2px #fff, 0 1px 4px rgba(60, 46, 33, .28);
+  transition: box-shadow .15s ease, filter .15s ease;
+  animation: mascot-bob 4.5s ease-in-out infinite; }
+.brand:hover .mascot { filter: saturate(1.06) brightness(1.03);
+  box-shadow: 0 0 0 2px #fff, 0 0 0 3px var(--accent); }
+@keyframes mascot-bob { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-1.5px); } }
+@media (prefers-reduced-motion: reduce) { .mascot { animation: none; } }

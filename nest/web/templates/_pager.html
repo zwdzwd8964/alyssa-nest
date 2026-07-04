@@ -1,0 +1,30 @@
+{% if pager and pager.pages > 1 %}
+{% set base = '/?' ~ pager.qs ~ ('&' if pager.qs else '') %}
+<nav class="pager" aria-label="Pagination">
+  <a class="pgo{{ ' disabled' if pager.page <= 1 else '' }}"
+     {% if pager.page > 1 %}href="{{ base }}page={{ pager.page - 1 }}"{% else %}aria-disabled="true"{% endif %}
+     aria-label="Previous page">&lsaquo;</a>
+
+  {# full numbered strip — desktop #}
+  <span class="pnums">
+    {% for n in pager.window %}
+      {% if n is none %}<span class="pdots">&hellip;</span>
+      {% elif n == pager.page %}<span class="pnum on" aria-current="page">{{ n }}</span>
+      {% else %}<a class="pnum" href="{{ base }}page={{ n }}">{{ n }}</a>{% endif %}
+    {% endfor %}
+  </span>
+
+  {# compact label + numbered jump — mobile #}
+  <span class="pcompact">{{ pager.page }} / {{ pager.pages }}</span>
+  <form class="pjump" method="get" action="/">
+    {% for k, v in pager.params %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor %}
+    <input type="number" name="page" min="1" max="{{ pager.pages }}" inputmode="numeric"
+           value="{{ pager.page }}" aria-label="Go to page">
+  </form>
+
+  <a class="pgo{{ ' disabled' if pager.page >= pager.pages else '' }}"
+     {% if pager.page < pager.pages %}href="{{ base }}page={{ pager.page + 1 }}"{% else %}aria-disabled="true"{% endif %}
+     aria-label="Next page">&rsaquo;</a>
+</nav>
+<p class="pagerline">page {{ pager.page }} of {{ pager.pages }} &middot; {{ pager.total }} place{{ '' if pager.total == 1 else 's' }}</p>
+{% endif %}

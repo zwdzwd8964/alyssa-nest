@@ -1,0 +1,15 @@
+{% if shipped_acks %}
+<div class="shipribbon" role="status">
+  {% for a in shipped_acks %}
+  <div class="shipmsg">
+    <span class="shipicon" aria-hidden="true">&#10024;</span>
+    <span class="shiptext">You suggested this — it&rsquo;s live now.
+      <span class="shipwhat">&ldquo;{{ a.summary }}&rdquo;</span></span>
+    <form method="post" action="/develop/inbox/{{ a.id }}/ack" class="shipack">
+      <input type="hidden" name="next" value="/">
+      <button class="link" type="submit">got it</button>
+    </form>
+  </div>
+  {% endfor %}
+</div>
+{% endif %}

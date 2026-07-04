@@ -8,6 +8,10 @@ scratch_smoke/
 # ASCII pattern so this file itself stays English.
 *Agentic*.md
 
+# Director's Chinese-language personal deliverables (human-facing reports, not product artifacts) —
+# kept local only, excluded from the English-only tracked repo (I8). ASCII path so this file stays English.
+/notes-cn/
+
 # Python
 __pycache__/
 *.py[cod]
@@ -27,3 +31,8 @@ venv/
 
 # Railway CLI local state.
 .railway/
+
+# Source brand illustrations (human-supplied raw art, large). The optimized asset
+# the app actually serves — nest/web/static/mascot.png — IS tracked; the multi-MB
+# originals stay local, mirroring the "raw human input stays local" rule above.
+/pics/

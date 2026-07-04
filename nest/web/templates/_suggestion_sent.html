@@ -3,11 +3,15 @@
     <h2>Sent to the maker. Thank you.</h2>
     <button type="button" class="modalx" data-close aria-label="Close">&times;</button>
   </div>
-  <p class="sentcopy">Your note is saved in the maker&rsquo;s inbox, word for word. This is a
-    one-way line for now &mdash; you won&rsquo;t get a reply here, but the maker will see it.</p>
+  <p class="sentcopy">Saved to the maker&rsquo;s inbox, word for word. This is a one-way line for now —
+    you won&rsquo;t get a reply here, but the maker will see it.</p>
+  {% set p = sent.payload or {} %}
   <div class="echo">
     <div class="echolabel">What the maker will see:</div>
-    <blockquote class="echobody">{{ sent.body }}</blockquote>
+    {% if p.rating %}<div class="echorating"><span aria-hidden="true">{{ ['','😞','😕','😐','🙂','😍'][p.rating] }}</span> rating {{ p.rating }}/5</div>{% endif %}
+    {% if p.tags %}<div class="echotags">{% for t in p.tags %}<span class="tagpebble static">{{ t }}</span>{% endfor %}</div>{% endif %}
+    {% if sent.body %}<blockquote class="echobody">{{ sent.body }}</blockquote>{% endif %}
+    <div class="echoctx"><span aria-hidden="true">&#128206;</span> {{ sent.context.get('route', '/') }}{% if sent.context.get('listing_id') %} &middot; listing #{{ sent.context.get('listing_id') }}{% endif %}</div>
   </div>
   <div class="modalfoot">
     <button type="button" class="btn" data-close>Close</button>

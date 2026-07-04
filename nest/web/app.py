@@ -10,7 +10,9 @@ from __future__ import annotations
 import json
 import time
 from contextlib import asynccontextmanager
+from math import ceil
 from typing import Optional
+from urllib.parse import urlencode
 
 from fastapi import FastAPI, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
@@ -20,7 +22,7 @@ from fastapi.templating import Jinja2Templates
 from .. import services, suggestions
 from ..config import APP_NAME, STATIC_DIR, TEMPLATES_DIR, get_secret
 from ..feedback import apply_feedback
-from ..models import FEEDBACK_KINDS, PREFERENCE_TIERS, Listing
+from ..models import FEEDBACK_KINDS, PREFERENCE_TIERS, SUGGESTION_TAGS, Listing, utcnow_iso
 from ..repository import Repository
 from ..seed import DEFAULT_SETTINGS, ensure_seeded, load_samples
 from ..sources import available_discovery_sources, available_sources, get_source
@@ -234,30 +236,98 @@ _SORT_KEYS = {
     "beds_desc": lambda p: (-(p[0].bedrooms or 0), -(p[0].rent or 0)),
 }
 
+# G7 T1: numbered pagination page size (calm grid — director's pick).
+PER_PAGE = 18
+
+
+def _page_window(page: int, pages: int, radius: int = 2) -> list:
+    """A windowed page list for the numbered strip: first, last, and current ± radius,
+    with None marking an ellipsis gap. Small page counts show every number."""
+    if pages <= 7:
+        return list(range(1, pages + 1))
+    keep = {1, pages, page}
+    for d in range(1, radius + 1):
+        keep.add(page - d)
+        keep.add(page + d)
+    nums = sorted(p for p in keep if 1 <= p <= pages)
+    seq, prev = [], 0
+    for n in nums:
+        if n - prev > 1:
+            seq.append(None)
+        seq.append(n)
+        prev = n
+    return seq
+
+
+def _money_str(value) -> str:
+    try:
+        return "$" + format(int(float(value)), ",")
+    except (TypeError, ValueError):
+        return str(value)
+
+
+def _active_chips(request: Request) -> list:
+    """G7 T2: active-filter chips, each with a one-click-remove GET url (the current
+    querystring MINUS that single value, page reset). A multi-valued hood drops only
+    the ONE value, never the whole key. I5 — the active filters are visible + reversible."""
+    qp = request.query_params
+
+    def without(drop_key, drop_val=None) -> str:
+        items = [(k, v) for k, v in qp.multi_items()
+                 if k != "page" and not (k == drop_key and (drop_val is None or v == drop_val))]
+        return "/?" + urlencode(items) if items else "/"
+
+    chips = []
+    if qp.get("price_min"):
+        chips.append({"label": "≥ " + _money_str(qp["price_min"]), "url": without("price_min")})
+    if qp.get("price_max"):
+        chips.append({"label": "≤ " + _money_str(qp["price_max"]), "url": without("price_max")})
+    if qp.get("beds_min"):
+        chips.append({"label": "≥ " + qp["beds_min"] + " bd", "url": without("beds_min")})
+    if qp.get("beds_max"):
+        chips.append({"label": "≤ " + qp["beds_max"] + " bd", "url": without("beds_max")})
+    if qp.get("max_deposit"):
+        chips.append({"label": "deposit ≤ " + _money_str(qp["max_deposit"]), "url": without("max_deposit")})
+    if qp.get("q"):
+        chips.append({"label": "“" + qp["q"] + "”", "url": without("q")})
+    if qp.get("area"):
+        chips.append({"label": qp["area"], "url": without("area")})
+    if qp.get("no_fee"):
+        chips.append({"label": "No-fee", "url": without("no_fee")})
+    if qp.get("verified_only"):
+        chips.append({"label": "Verified only", "url": without("verified_only")})
+    if qp.get("rent_stabilized_only"):
+        chips.append({"label": "Rent-stabilized", "url": without("rent_stabilized_only")})
+    for h in qp.getlist("hood"):
+        if h.strip():
+            chips.append({"label": h, "url": without("hood", h)})
+    return chips
+
 
 @app.get("/", response_class=HTMLResponse)
 def home(request: Request, status: str = "shortlist",
-         price_min: Optional[float] = None, price_max: Optional[float] = None,
-         beds_min: Optional[float] = None, beds_max: Optional[float] = None,
+         price_min: str = "", price_max: str = "",
+         beds_min: str = "", beds_max: str = "",
          area: str = "", q: str = "", no_fee: bool = False, sort: str = "fit",
          verified_only: bool = False, rent_stabilized_only: bool = False,
-         max_deposit: Optional[float] = None, hood: list[str] = Query(default=[])):
+         max_deposit: str = "", hood: list[str] = Query(default=[]), page: int = 1):
     r = repo()
-    if status == "all":
-        statuses = None
-    elif status == "rejected":
-        statuses = ["rejected"]
-    else:  # "shortlist" — everything still in play
-        statuses = ["active", "liked", "saved", "undecided"]
+    statuses = _statuses_for(status)
+    # G7 T2: the numeric filters arrive as STRINGS, so a blank field ("") coerces to
+    # None via _num() instead of raising FastAPI's 422 (the "confirm with a blank field
+    # -> error" bug). Tri-state semantics are UNCHANGED — an unknown value still never
+    # passes a positive filter and is never bucketed as false.
+    pmin, pmax, bmin, bmax, mdep = (_num(price_min), _num(price_max),
+                                    _num(beds_min), _num(beds_max), _num(max_deposit))
     filters = {}
-    if price_min is not None:
-        filters["price_min"] = price_min
-    if price_max is not None:
-        filters["price_max"] = price_max
-    if beds_min is not None:
-        filters["beds_min"] = beds_min
-    if beds_max is not None:
-        filters["beds_max"] = beds_max
+    if pmin is not None:
+        filters["price_min"] = pmin
+    if pmax is not None:
+        filters["price_max"] = pmax
+    if bmin is not None:
+        filters["beds_min"] = bmin
+    if bmax is not None:
+        filters["beds_max"] = bmax
     if area and area.strip():
         filters["area"] = area.strip()
     if q and q.strip():
@@ -268,8 +338,8 @@ def home(request: Request, status: str = "shortlist",
         filters["verified_only"] = True
     if rent_stabilized_only:
         filters["rent_stabilized_only"] = True
-    if max_deposit is not None:
-        filters["max_deposit"] = max_deposit
+    if mdep is not None:
+        filters["max_deposit"] = mdep
     hoods = [h for h in hood if h and h.strip()]
     if hoods:
         filters["neighborhoods"] = hoods
@@ -277,15 +347,31 @@ def home(request: Request, status: str = "shortlist",
     # ranked_grouped folds high-confidence duplicates into one primary card (G4);
     # folding runs AFTER filtering, so a filtered-out member is simply absent.
     rows = services.ranked_grouped(r, statuses=statuses, filters=filters or None)
+    # G7 T1 honesty: order the WHOLE folded set, THEN slice — so blocked listings stay
+    # last GLOBALLY, not just last-on-their-page. Two STABLE sorts: the chosen sort
+    # first, then a stable blocked-last pass that preserves it within each group (fixes
+    # the latent bug where 'recent'/price/beds re-sorting interleaved blocked rows).
     if sort == "recent":
         rows.sort(key=lambda row: row["listing"].created_at or "", reverse=True)
     elif sort in _SORT_KEYS:
         rows.sort(key=lambda row: _SORT_KEYS[sort]((row["listing"], row["score"])))
+    rows.sort(key=lambda row: bool(row["score"] and row["score"].blocked))  # blocked last, globally
+
     n_dupes = sum(1 for row in rows if row.get("fold")) + sum(
         len(row.get("suggestions") or []) for row in rows)
 
+    # G7 T1: numbered pagination over the FOLDED rows (a fold is one row) — the count is
+    # the honest folded total; blocked clusters land on the final page, never page 1.
+    total = len(rows)
+    pages = max(1, ceil(total / PER_PAGE))
+    page = max(1, min(page, pages))
+    page_rows = rows[(page - 1) * PER_PAGE: page * PER_PAGE]
+    qp = [(k, v) for k, v in request.query_params.multi_items() if k != "page"]
+    pager = {"page": page, "pages": pages, "total": total, "per_page": PER_PAGE,
+             "qs": urlencode(qp), "params": qp, "window": _page_window(page, pages)}
+
     return templates.TemplateResponse(request, "listings.html", _ctx(
-        request, rows=rows, status=status,
+        request, rows=page_rows, status=status,
         filters={"price_min": price_min, "price_max": price_max,
                  "beds_min": beds_min, "beds_max": beds_max, "area": area,
                  "q": q, "no_fee": no_fee, "hoods": hoods, "sort": sort,
@@ -293,7 +379,13 @@ def home(request: Request, status: str = "shortlist",
                  "max_deposit": max_deposit},
         facets=r.facets(statuses), sort_labels=_SORT_LABELS, n_dupes=n_dupes,
         settings=r.get_settings(), have_any=r.count_listings() > 0,
-        lens_count=len(rows),                        # G6 Places lens toggle: in-view count
+        lens_count=total, pager=pager, chips=_active_chips(request),
+        clear_url="/?status=" + status,
+        # G7 T4: quiet "you suggested this — it's live now" ribbon for shipped-but-unacked.
+        shipped_acks=[{"id": s.id,
+                       "summary": (s.body[:90] + "…") if (s.body and len(s.body) > 90)
+                       else (s.body or "your quick feedback")}
+                      for s in r.suggestions_awaiting_ack()],
     ))
 
 
@@ -383,6 +475,10 @@ async def dup_confirm(request: Request):
 # ---------------------------------------------------------------------------
 def _map_filters(price_min, price_max, beds_min, beds_max, area, q, no_fee,
                  verified_only, rent_stabilized_only, max_deposit, hood):
+    # G7 T2: coerce here too, so /map + /api/map-data accept blank numeric fields
+    # (str "") without a 422, exactly like the home list.
+    price_min, price_max = _num(price_min), _num(price_max)
+    beds_min, beds_max, max_deposit = _num(beds_min), _num(beds_max), _num(max_deposit)
     filters = {}
     if price_min is not None:
         filters["price_min"] = price_min
@@ -420,11 +516,11 @@ def _statuses_for(status):
 
 @app.get("/map", response_class=HTMLResponse)
 def map_page(request: Request, status: str = "shortlist",
-             price_min: Optional[float] = None, price_max: Optional[float] = None,
-             beds_min: Optional[float] = None, beds_max: Optional[float] = None,
+             price_min: str = "", price_max: str = "",
+             beds_min: str = "", beds_max: str = "",
              area: str = "", q: str = "", no_fee: bool = False,
              verified_only: bool = False, rent_stabilized_only: bool = False,
-             max_deposit: Optional[float] = None, hood: list[str] = Query(default=[])):
+             max_deposit: str = "", hood: list[str] = Query(default=[])):
     r = repo()
     settings = r.get_settings()
     filters = _map_filters(price_min, price_max, beds_min, beds_max, area, q, no_fee,
@@ -466,11 +562,11 @@ def map_page(request: Request, status: str = "shortlist",
 
 @app.get("/api/map-data")
 def api_map_data(request: Request, status: str = "shortlist",
-                 price_min: Optional[float] = None, price_max: Optional[float] = None,
-                 beds_min: Optional[float] = None, beds_max: Optional[float] = None,
+                 price_min: str = "", price_max: str = "",
+                 beds_min: str = "", beds_max: str = "",
                  area: str = "", q: str = "", no_fee: bool = False,
                  verified_only: bool = False, rent_stabilized_only: bool = False,
-                 max_deposit: Optional[float] = None, hood: list[str] = Query(default=[])):
+                 max_deposit: str = "", hood: list[str] = Query(default=[])):
     r = repo()
     filters = _map_filters(price_min, price_max, beds_min, beds_max, area, q, no_fee,
                            verified_only, rent_stabilized_only, max_deposit, hood)
@@ -786,6 +882,127 @@ async def update_preferences(request: Request):
 # ---------------------------------------------------------------------------
 # Compare
 # ---------------------------------------------------------------------------
+def _cmp_win(pairs, mode):
+    """Winning indices among KNOWN cells only — but only when there is a REAL
+    distinction: at least 2 known values AND not all equal (I2: a blank never wins or
+    loses, an all-equal row highlights nothing). Ties mark every tied cell."""
+    vals = [v for _, v in pairs]
+    if len(vals) < 2 or len(set(vals)) < 2:
+        return set()
+    best = min(vals) if mode == "min" else max(vals)
+    return {i for i, v in pairs if v == best}
+
+
+def _cmp_cat_win(good_idxs, n):
+    """Categorical winner (verified / no-fee / stabilized): the 'good' ones win, but
+    only if there's a distinction (not all good, not all bad)."""
+    return set(good_idxs) if 0 < len(good_idxs) < n else set()
+
+
+def _compare_view(rows: list) -> dict:
+    """Server-side compare table: known-only best-in-row, every unknown rendered as the
+    shared 'unknown' token (never a silent 'no'), commute + honesty carried like the
+    list/map. Each dim: {label, reason, cells:[{text, unknown, win}]}."""
+    n = len(rows)
+    L = [row["listing"] for row in rows]
+    S = [row["score"] for row in rows]
+    C = [row.get("commute") or {} for row in rows]
+
+    def _m(v):
+        try:
+            return "$" + format(int(v), ",")
+        except (TypeError, ValueError):
+            return "—"
+
+    def cell(text, unknown=False, win=False):
+        return {"text": text, "unknown": unknown, "win": win}
+
+    dims = []
+
+    fits = [(i, S[i].total) for i in range(n) if S[i] and not S[i].blocked]
+    fw = _cmp_win(fits, "max")
+    dims.append({"label": "Fit", "reason": "best fit", "cells": [
+        cell(str(round(S[i].total)) if S[i] else "unknown", unknown=(S[i] is None), win=(i in fw)) for i in range(n)]})
+
+    rents = [(i, L[i].rent) for i in range(n) if L[i].rent and L[i].rent > 0]
+    rw = _cmp_win(rents, "min")
+    dims.append({"label": "Rent / mo", "reason": "lowest rent", "cells": [
+        cell(_m(L[i].rent) if (L[i].rent and L[i].rent > 0) else "unknown",
+             unknown=not (L[i].rent and L[i].rent > 0), win=(i in rw)) for i in range(n)]})
+
+    ups = [(i, S[i].metrics.get("upfront_cost")) for i in range(n) if S[i] and S[i].metrics.get("upfront_cost")]
+    uw = _cmp_win(ups, "min")
+    dims.append({"label": "Move-in cost", "reason": "lowest move-in", "cells": [
+        cell(_m(S[i].metrics.get("upfront_cost")) if (S[i] and S[i].metrics.get("upfront_cost")) else "unknown",
+             unknown=not (S[i] and S[i].metrics.get("upfront_cost")), win=(i in uw)) for i in range(n)]})
+
+    beds = [(i, L[i].bedrooms) for i in range(n) if not L[i].attributes.get("beds_unknown")]
+    bw = _cmp_win(beds, "max")
+    dims.append({"label": "Bedrooms", "reason": "most beds", "cells": [
+        cell("unknown" if L[i].attributes.get("beds_unknown")
+             else ("Studio" if L[i].bedrooms == 0 else str(int(L[i].bedrooms)) + " bd"),
+             unknown=bool(L[i].attributes.get("beds_unknown")), win=(i in bw)) for i in range(n)]})
+
+    coms = [(i, C[i].get("minutes")) for i in range(n) if C[i].get("minutes") is not None]
+    cw = _cmp_win(coms, "min")
+    dims.append({"label": "Commute", "reason": "shortest commute", "cells": [
+        cell(C[i].get("label") if C[i].get("minutes") is not None else "unknown",
+             unknown=(C[i].get("minutes") is None), win=(i in cw)) for i in range(n)]})
+
+    # tri-state broker fee — "none" wins; None is UNKNOWN, never a silent "no".
+    dims.append({"label": "Broker fee", "reason": "no fee", "cells": [
+        cell("unknown" if L[i].tenant_broker_fee is None
+             else ("none" if L[i].tenant_broker_fee == 0 else _m(L[i].tenant_broker_fee)),
+             unknown=(L[i].tenant_broker_fee is None),
+             win=(i in _cmp_cat_win([j for j in range(n) if L[j].tenant_broker_fee == 0], n))) for i in range(n)]})
+
+    # tri-state rent-stabilized — None is UNKNOWN (fixes the old 'yes/no' that lied).
+    dims.append({"label": "Rent-stabilized", "reason": "stabilized", "cells": [
+        cell("unknown" if L[i].is_rent_stabilized is None else ("yes" if L[i].is_rent_stabilized else "no"),
+             unknown=(L[i].is_rent_stabilized is None),
+             win=(i in _cmp_cat_win([j for j in range(n) if L[j].is_rent_stabilized is True], n))) for i in range(n)]})
+
+    for label, fn in (("Neighborhood", lambda i: L[i].neighborhood),
+                      ("Subway", lambda i: L[i].nearest_subway)):
+        dims.append({"label": label, "reason": "", "cells": [
+            cell(fn(i) or "unknown", unknown=not fn(i)) for i in range(n)]})
+
+    dims.append({"label": "Unit", "reason": "", "cells": [
+        cell((L[i].unit_type or "—") + ((" · " + str(L[i].sqft) + " ft²") if L[i].sqft else ""),
+             unknown=not L[i].unit_type) for i in range(n)]})
+    dims.append({"label": "Laundry", "reason": "", "cells": [
+        cell(L[i].laundry.replace("_", " ") if (L[i].laundry and L[i].laundry != "unknown") else "unknown",
+             unknown=(not L[i].laundry or L[i].laundry == "unknown")) for i in range(n)]})
+    dims.append({"label": "Building", "reason": "", "cells": [
+        cell((L[i].walkup_or_elevator or "—") + ((", fl " + str(L[i].floor)) if L[i].floor else ""),
+             unknown=(not L[i].walkup_or_elevator or L[i].walkup_or_elevator == "unknown")) for i in range(n)]})
+
+    # honesty state — verified 'wins'; blocked/unverified stay clearly marked.
+    def hon(i):
+        if S[i] and S[i].blocked:
+            return "blocked"
+        if S[i] and any(f.get("code") == "fees_unverified" for f in S[i].flags):
+            return "unverified"
+        return "verified"
+    hs = [hon(i) for i in range(n)]
+    dims.append({"label": "Honesty", "reason": "verified", "cells": [
+        cell(hs[i], unknown=False, win=(i in _cmp_cat_win([j for j in range(n) if hs[j] == "verified"], n)))
+        for i in range(n)]})
+
+    reds = [(i, len([f for f in (S[i].flags if S[i] else []) if f.get("level") == "red"])) for i in range(n)]
+    known_reds = [(i, v) for i, v in reds if S[i] is not None]
+    rw2 = _cmp_win(known_reds, "min")
+    dims.append({"label": "Red flags", "reason": "fewest flags", "cells": [
+        cell(str(v) if S[i] else "unknown", unknown=(S[i] is None), win=(i in rw2)) for i, (_, v) in enumerate(reds)]})
+
+    dims.append({"label": "Deal-breaker", "reason": "", "cells": [
+        cell("BLOCKED" if (S[i] and S[i].blocked) else "clear", unknown=False) for i in range(n)]})
+
+    cols = [{"id": L[i].id, "title": L[i].title or L[i].address or ("listing " + str(L[i].id)),
+             "blocked": bool(S[i] and S[i].blocked)} for i in range(n)]
+    return {"cols": cols, "dims": dims}
+
+
 @app.get("/compare", response_class=HTMLResponse)
 def compare(request: Request, ids: list[str] = Query(default=[])):
     # The listings form submits repeated ?ids=1&ids=2&ids=3; also accept a single
@@ -794,14 +1011,27 @@ def compare(request: Request, ids: list[str] = Query(default=[])):
     id_list = []
     for chunk in ids:
         for x in str(chunk).split(","):
-            if x.strip().isdigit():
+            if x.strip().isdigit() and int(x) not in id_list:
                 id_list.append(int(x))
     rows = []
     for lid in id_list:
         listing = r.get_listing(lid)
         if listing:
             rows.append({"listing": listing, "score": r.latest_score(lid)})
-    return templates.TemplateResponse(request, "compare.html", _ctx(request, rows=rows, ids=ids))
+    view = {"cols": [], "dims": []}
+    if rows:
+        # G7 T5: commute in compare — director chose LIVE routing, so reuse
+        # commute_for_rows (cache -> online Google [logged, I3] -> subway estimate),
+        # which respects the online toggle and degrades honestly.
+        settings = r.get_settings()
+        mode = settings.get("commute_mode") or "transit"
+        services.commute_for_rows(r, rows, settings, mode)
+        view = _compare_view(rows)
+        for col in view["cols"]:
+            others = [x for x in id_list if x != col["id"]]
+            col["remove_url"] = ("/compare?" + urlencode([("ids", str(x)) for x in others])) if others else "/"
+    return templates.TemplateResponse(request, "compare.html", _ctx(
+        request, cols=view["cols"], dims=view["dims"], have=bool(rows)))
 
 
 # ---------------------------------------------------------------------------
@@ -811,9 +1041,11 @@ def compare(request: Request, ids: list[str] = Query(default=[])):
 @app.get("/suggestions/new", response_class=HTMLResponse)
 def suggestion_new(request: Request, from_: str = Query("/", alias="from"),
                    listing_id: Optional[int] = None):
-    """The 'Tell the maker' form. HTMX loads it into the modal; a no-JS click renders
-    the same partial wrapped as a full page, so it never breaks or loses context."""
-    ctx = _ctx(request, from_path=from_ or "/", listing_id=listing_id, error=None)
+    """The 'Tell the maker' MIXED form (G7): a quick mood/rating + category tags + an
+    optional long-form note. HTMX loads it into the modal; a no-JS click renders the
+    same partial wrapped as a full page, so it never breaks or loses context."""
+    ctx = _ctx(request, from_path=from_ or "/", listing_id=listing_id, error=None,
+               sug_tags=SUGGESTION_TAGS)
     if request.headers.get("hx-request") == "true":
         return templates.TemplateResponse(request, "_suggestion_form.html", ctx)
     return templates.TemplateResponse(request, "suggestion_page.html", ctx)
@@ -825,28 +1057,39 @@ async def suggestion_create(request: Request):
     body = (form.get("body") or "").strip()
     from_path = (form.get("from_path") or "/").strip() or "/"
     lid = _int(form.get("listing_id"))
+    rating = _int(form.get("rating"))
+    mood = (form.get("mood") or "").strip() or None
+    tags = [t for t in form.getlist("tags") if t in SUGGESTION_TAGS]
     hx = request.headers.get("hx-request") == "true"
-    if not body:
-        # Do not store an empty note — re-render the form honestly.
-        ctx = _ctx(request, from_path=from_path, listing_id=lid,
-                   error="Please write a note before sending.")
+    # G7 mixed form: accept if ANY signal is present (she can send JUST a rating).
+    if not (rating or mood or tags or body):
+        ctx = _ctx(request, from_path=from_path, listing_id=lid, sug_tags=SUGGESTION_TAGS,
+                   error="Add a rating, a tag, or a note before sending.")
         tmpl = "_suggestion_form.html" if hx else "suggestion_page.html"
         return templates.TemplateResponse(request, tmpl, ctx)
     context = {"route": from_path}
     if lid:
         context["listing_id"] = lid
+    payload = {}
+    if rating is not None:
+        payload["rating"] = rating
+    if mood:
+        payload["mood"] = mood
+    if tags:
+        payload["tags"] = tags
     # Stores FIRST, logs, then best-effort emails the maker (dormant by default).
-    result = suggestions.submit_suggestion(repo(), body, context=context)
+    result = suggestions.submit_suggestion(repo(), body, kind="mixed", payload=payload, context=context)
     ctx = _ctx(request, sent=result["suggestion"])
     tmpl = "_suggestion_sent.html" if hx else "suggestion_sent_page.html"
     return templates.TemplateResponse(request, tmpl, ctx)
 
 
 @app.get("/develop/inbox", response_class=HTMLResponse)
-def inbox(request: Request, show: str = "open"):
+def inbox(request: Request, show: str = "open", tag: str = ""):
     """The maker's inbox (under Develop — the system's self-observation area). Single-
     user / no-auth, so Alyssa sees it too: honest — she watches her own notes land and
-    change status, confirming nothing was lost."""
+    change status, confirming nothing was lost. G7: rating/mood/tags/context at a glance,
+    filter by tag or status, and mark shipped (the 'you asked -> done' loop)."""
     r = repo()
     if show == "archived":
         items = r.list_suggestions("archived")
@@ -854,10 +1097,12 @@ def inbox(request: Request, show: str = "open"):
         items = r.list_suggestions()
     else:                                            # "open" = everything not archived
         items = [s for s in r.list_suggestions() if s.status != "archived"]
+    if tag:
+        items = [s for s in items if tag in (s.payload or {}).get("tags", [])]
     settings = r.get_settings()
     mailer = suggestions.MakerMailer(settings)
     return templates.TemplateResponse(request, "inbox.html", _ctx(
-        request, items=items, show=show,
+        request, items=items, show=show, tag=tag, all_tags=SUGGESTION_TAGS,
         maker_email=settings.get("maker_email", ""),
         email_live=mailer.available(settings),       # honest: is email delivery live or dormant?
         counts={"new": r.count_suggestions("new"), "all": r.count_suggestions()},
@@ -874,6 +1119,30 @@ async def inbox_status(sid: int, request: Request):
     if status in SUGGESTION_STATUSES and r.get_suggestion(sid) is not None:
         r.set_suggestion_status(sid, status)         # 'archived' is a status change, never a delete (I6)
     return RedirectResponse(form.get("next") or "/develop/inbox", status_code=303)
+
+
+@app.post("/develop/inbox/{sid}/ship")
+async def inbox_ship(sid: int, request: Request):
+    """G7 'you asked -> done': toggle payload['shipped_at'] (a payload timestamp, NOT a
+    status enum — it composes with new/read/archived, needs no migration, never deletes)."""
+    form = await request.form()
+    r = repo()
+    s = r.get_suggestion(sid)
+    if s is not None:
+        shipped = (s.payload or {}).get("shipped_at")
+        r.set_suggestion_payload(sid, "shipped_at", None if shipped else utcnow_iso())
+    return RedirectResponse(form.get("next") or "/develop/inbox", status_code=303)
+
+
+@app.post("/develop/inbox/{sid}/ack")
+async def inbox_ack(sid: int, request: Request):
+    """Alyssa dismisses the 'it's live now' ribbon — writes payload['ack_seen'] (a write,
+    never a delete, I6). Her channel, her acknowledgment (I7)."""
+    form = await request.form()
+    r = repo()
+    if r.get_suggestion(sid) is not None:
+        r.set_suggestion_payload(sid, "ack_seen", utcnow_iso())
+    return RedirectResponse(form.get("next") or "/", status_code=303)
 
 
 # ---------------------------------------------------------------------------

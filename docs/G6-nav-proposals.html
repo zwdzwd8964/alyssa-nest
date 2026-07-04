@@ -1,0 +1,287 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Nest · G6 Navigation Restructure — Proposals</title>
+<style>
+  :root{
+    --bg:#faf7f2; --panel:#ffffff; --ink:#2b2620; --sub:#7a7066;
+    --line:#e7e0d5; --clay:#c06a4d; --sage:#6f8f74; --gold:#c9a24b;
+    --shadow:0 1px 3px rgba(60,50,40,.08), 0 8px 24px rgba(60,50,40,.05);
+    --radius:14px;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);
+    font:16px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;}
+  .wrap{max-width:1040px;margin:0 auto;padding:48px 24px 96px;}
+  h1{font-size:30px;margin:0 0 6px;letter-spacing:-.02em;}
+  h2{font-size:22px;margin:52px 0 10px;letter-spacing:-.01em;}
+  h3{font-size:16px;margin:24px 0 8px;text-transform:uppercase;letter-spacing:.08em;color:var(--sub);font-weight:700;}
+  .lede{color:var(--sub);font-size:17px;max-width:70ch;margin:0 0 8px;}
+  .tag{display:inline-block;font-size:12px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;
+    color:var(--clay);background:#f5e9e3;padding:3px 10px;border-radius:999px;margin-bottom:18px;}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);
+    box-shadow:var(--shadow);padding:24px 26px;margin:18px 0;}
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:18px;}
+  @media(max-width:780px){.grid2{grid-template-columns:1fr}}
+
+  /* nav mockups */
+  .mock{border:1px solid var(--line);border-radius:12px;overflow:hidden;background:#fff;margin:14px 0;}
+  .mock .bar{display:flex;align-items:center;gap:4px;flex-wrap:wrap;padding:11px 14px;background:#fff;border-bottom:1px solid var(--line);}
+  .mock .bar.second{background:#f7f2ea;border-bottom:1px solid var(--line);padding:8px 14px;}
+  .brand{font-weight:800;margin-right:14px;letter-spacing:-.01em;}
+  .navi{padding:6px 12px;border-radius:8px;font-size:14px;font-weight:600;color:var(--ink);white-space:nowrap;}
+  .navi.active{background:var(--ink);color:#fff;}
+  .navi.sub{font-weight:500;color:var(--sub);padding:4px 10px;}
+  .navi.sub.active{background:#fff;color:var(--ink);box-shadow:inset 0 -2px 0 var(--clay);border-radius:6px 6px 0 0;}
+  .navi.pill{background:#f3ede3;}
+  .spacer{flex:1}
+  .gear{padding:6px 10px;border-radius:8px;background:#f3ede3;font-size:14px;font-weight:600;}
+  .menu{margin:8px 0 2px 0;border:1px dashed var(--line);border-radius:10px;background:#fdfbf7;padding:10px 14px;max-width:320px;}
+  .menu .mrow{font-size:13.5px;padding:4px 0;color:var(--ink);}
+  .menu .mhead{font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:var(--sub);font-weight:700;margin-top:8px;}
+  .menu hr{border:none;border-top:1px solid var(--line);margin:8px 0;}
+
+  /* tree */
+  .tree{font:13.5px/1.7 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:var(--ink);
+    background:#fbf8f3;border:1px solid var(--line);border-radius:10px;padding:16px 18px;white-space:pre;overflow-x:auto;}
+  .tree .root{color:var(--clay);font-weight:700;}
+  .tree .leaf{color:var(--sub);}
+
+  table{border-collapse:collapse;width:100%;font-size:14px;margin:6px 0;}
+  th,td{text-align:left;padding:9px 12px;border-bottom:1px solid var(--line);vertical-align:top;}
+  th{font-size:12px;text-transform:uppercase;letter-spacing:.05em;color:var(--sub);}
+  .chip{display:inline-block;font-size:11.5px;font-weight:700;padding:2px 8px;border-radius:999px;}
+  .c-heart{background:#e9f0ea;color:var(--sage);}
+  .c-add{background:#f4eeda;color:#8a6d1f;}
+  .c-dev{background:#efe7f2;color:#7a5c86;}
+  .c-set{background:#e7edf3;color:#4d6f92;}
+
+  .pro,.con{font-size:14px;margin:3px 0;padding-left:22px;position:relative;}
+  .pro:before{content:"✓";position:absolute;left:0;color:var(--sage);font-weight:800;}
+  .con:before{content:"–";position:absolute;left:0;color:var(--clay);font-weight:800;}
+  .best{font-size:13.5px;color:var(--sub);margin-top:10px;}
+  .best b{color:var(--ink);}
+  .foot{margin-top:60px;color:var(--sub);font-size:13px;text-align:center;}
+  .legend{display:flex;gap:14px;flex-wrap:wrap;margin:10px 0 0;font-size:13px;color:var(--sub);}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <span class="tag">Nest · G6 · Pick round · UX-first (M5)</span>
+  <h1>Navigation Restructure — three proposals</h1>
+  <p class="lede">The current nav is 8 flat siblings. But those pages are not peers — they sit at
+  different <b>altitudes</b> (how often, and by whom, they're used). This is a reference sketch of the
+  problem and three ways to fix it. Concept only — no code here.</p>
+
+  <!-- ===================== PROBLEM ===================== -->
+  <h2>1 · Today — 8 flat siblings, mixed altitude</h2>
+  <div class="card">
+    <div class="mock">
+      <div class="bar">
+        <span class="brand">🪺 Nest</span>
+        <span class="navi active">Listings</span>
+        <span class="navi">Map</span>
+        <span class="navi">Search</span>
+        <span class="navi">Duplicates</span>
+        <span class="navi">Add a place</span>
+        <span class="navi">Preferences</span>
+        <span class="navi">Fossils</span>
+        <span class="navi">Memory</span>
+      </div>
+    </div>
+    <p style="color:var(--sub);font-size:14px;margin:6px 0 16px">A page used ~20×/day (Listings) is a
+    visual equal of a page opened ~once/month (Memory). Three採集 channels, two browse lenses, and
+    three system pages are all jammed onto one line with no grouping.</p>
+
+    <table>
+      <tr><th>Page</th><th>What it really is</th><th>Natural group</th><th>Use frequency</th></tr>
+      <tr><td>Listings <code>/</code></td><td>Browse ranked places (list lens)</td><td><span class="chip c-heart">Places</span></td><td>constant</td></tr>
+      <tr><td>Map <code>/map</code></td><td>Same set, spatial lens</td><td><span class="chip c-heart">Places</span></td><td>daily</td></tr>
+      <tr><td>Compare <code>/compare</code></td><td>Compare selected — an <i>action</i>, not a page</td><td><span class="chip c-heart">Places</span></td><td>occasional</td></tr>
+      <tr><td>Add a place <code>/intake</code></td><td>Capture / paste / manual entry</td><td><span class="chip c-add">Add</span></td><td>when adding</td></tr>
+      <tr><td>Search <code>/search</code></td><td>Discovery providers (RentCast/Brave)</td><td><span class="chip c-add">Add</span></td><td>rare (setup)</td></tr>
+      <tr><td>Import <code>/import</code></td><td>Save-As fallback intake</td><td><span class="chip c-add">Add</span></td><td>rare</td></tr>
+      <tr><td>Duplicates <code>/duplicates</code></td><td>Dedup review — data hygiene</td><td><span class="chip c-dev">Develop</span></td><td>rare</td></tr>
+      <tr><td>Fossils <code>/fossils</code></td><td>Rejected places, kept + "reconsider"</td><td><span class="chip c-dev">Develop</span></td><td>occasional</td></tr>
+      <tr><td>Memory <code>/memory</code></td><td>Decision log — the system's own record</td><td><span class="chip c-dev">Develop</span></td><td>rare</td></tr>
+      <tr><td>Preferences <code>/preferences</code></td><td>Her preference model settings</td><td><span class="chip c-set">Settings</span></td><td>occasional</td></tr>
+    </table>
+  </div>
+
+  <!-- ===================== SPINE ===================== -->
+  <h2>2 · The shared spine — what all three agree on</h2>
+  <p class="lede">Every proposal below collapses the 8 into the same 4 semantic groups. They differ
+  only in <b>how the grouping is shown</b>. The spine:</p>
+  <div class="card">
+    <div class="tree"><span class="root">Nest</span>
+├─ <b>Places</b>            two lenses on ONE set of homes
+│    ├─ List
+│    ├─ Map
+│    └─ Compare        <span class="leaf">(an action on multi-select, never a nav item)</span>
+│
+├─ <b>Add</b>               how homes get in — three channels
+│    ├─ Capture       <span class="leaf">(extension / bookmarklet / paste)</span>
+│    ├─ Search        <span class="leaf">(discovery providers)</span>
+│    └─ Import        <span class="leaf">(Save-As fallback)</span>
+│
+├─ <b>Develop</b>           the system observing & maintaining itself
+│    ├─ Duplicates    <span class="leaf">(self-cleaning)</span>
+│    ├─ Fossils       <span class="leaf">(self-memory of rejects)</span>
+│    └─ Memory        <span class="leaf">(self-log / decision record)</span>
+│
+└─ <b>Preferences</b>       her settings — hers to tune</div>
+    <div class="legend">
+      <span><span class="chip c-heart">Places</span> daily heart</span>
+      <span><span class="chip c-add">Add</span> acquisition</span>
+      <span><span class="chip c-dev">Develop</span> system self-record</span>
+      <span><span class="chip c-set">Settings</span> hers</span>
+    </div>
+  </div>
+
+  <!-- ===================== VARIANT A ===================== -->
+  <h2>3 · Variant A — “Four tabs, sub-tabs inside”</h2>
+  <p class="lede">Collapse 8 → 4 top items. Sub-navigation happens <b>inside</b> each section as a
+  segmented control. Minimal top bar; one row always.</p>
+  <div class="card">
+    <div class="mock">
+      <div class="bar">
+        <span class="brand">🪺 Nest</span>
+        <span class="navi active">🏠 Places</span>
+        <span class="navi">＋ Add</span>
+        <span class="navi">🛠 Develop</span>
+        <span class="spacer"></span>
+        <span class="gear">⚙ Preferences</span>
+      </div>
+      <div class="bar second">
+        <span class="navi sub active">List</span>
+        <span class="navi sub">Map</span>
+        <span class="navi sub">Compare</span>
+        <span style="color:var(--sub);font-size:12.5px;margin-left:8px">← in-page toggle, only shows when you're in “Places”</span>
+      </div>
+    </div>
+    <div class="grid2">
+      <div>
+        <h3>Strengths</h3>
+        <p class="pro">Smallest possible top bar (3 + gear) — calm, uncluttered.</p>
+        <p class="pro">Sub-tabs sit in context, so you only see them where relevant.</p>
+        <p class="pro">List/Map become a toggle — the canonical “two lenses on one set” pattern (Zillow/Airbnb).</p>
+      </div>
+      <div>
+        <h3>Trade-offs</h3>
+        <p class="con">Sub-pages are one click hidden — slightly less discoverable at a glance.</p>
+        <p class="con">The in-page toggle bar shifts per section, which can feel like the UI “moves”.</p>
+      </div>
+    </div>
+    <p class="best">Best when: <b>you want the everyday view as quiet as possible</b> and are fine with
+    Develop/Add being deliberate destinations rather than always-visible.</p>
+  </div>
+
+  <!-- ===================== VARIANT B ===================== -->
+  <h2>4 · Variant B — “Two-tier nav” &nbsp;<span style="font-size:13px;font-weight:700;color:#fff;background:var(--sage);padding:3px 10px;border-radius:999px;vertical-align:middle;">✓ SELECTED</span></h2>
+  <p class="lede">A primary bar of the 4 groups, plus a persistent <b>second row</b> showing the
+  sub-pages of whichever group you're in. Classic, explicit hierarchy.</p>
+  <div class="card">
+    <div class="mock">
+      <div class="bar">
+        <span class="brand">🪺 Nest</span>
+        <span class="navi active">Browse</span>
+        <span class="navi">Add</span>
+        <span class="navi">Develop</span>
+        <span class="spacer"></span>
+        <span class="gear">⚙</span>
+      </div>
+      <div class="bar second">
+        <span class="navi sub active">List</span>
+        <span class="navi sub">Map</span>
+        <span class="navi sub">Compare</span>
+      </div>
+    </div>
+    <p style="font-size:13px;color:var(--sub);margin:2px 0 12px">Second row when in <b>Develop</b>:
+    &nbsp;Duplicates · Fossils · Memory &nbsp;— always visible, no hidden state.</p>
+    <div class="grid2">
+      <div>
+        <h3>Strengths</h3>
+        <p class="pro">Most discoverable — sub-pages are always on screen when relevant.</p>
+        <p class="pro">Hierarchy is explicit and legible; scales cleanly if a group grows.</p>
+        <p class="pro">Matches the system's own “layers” mental model (mirrors the North Star's structure).</p>
+      </div>
+      <div>
+        <h3>Trade-offs</h3>
+        <p class="con">Costs a permanent second row — slightly heavier, less “calm”.</p>
+        <p class="con">Two rows can feel enterprise-y vs. Nest's warm, minimal character.</p>
+      </div>
+    </div>
+    <p class="best">Best when: <b>discoverability &gt; minimalism</b> — you want every sub-page one
+    glance away, and the extra row is an acceptable cost.</p>
+  </div>
+
+  <!-- ===================== VARIANT C ===================== -->
+  <h2>5 · Variant C — “Heart-first, back-office in a menu”</h2>
+  <p class="lede">Altitude-driven: the primary nav shows <b>only the daily heart</b>. Everything rare —
+  the whole Develop group, plus Search/Import and Preferences — collapses into one right-side menu.</p>
+  <div class="card">
+    <div class="mock">
+      <div class="bar">
+        <span class="brand">🪺 Nest</span>
+        <span class="navi active">Listings</span>
+        <span class="navi">Map</span>
+        <span class="navi pill">＋ Add</span>
+        <span class="spacer"></span>
+        <span class="gear">⚙ ▾</span>
+      </div>
+    </div>
+    <div class="menu">
+      <div class="mrow">Preferences</div>
+      <hr>
+      <div class="mhead">Develop</div>
+      <div class="mrow">Duplicates</div>
+      <div class="mrow">Fossils</div>
+      <div class="mrow">Memory</div>
+      <hr>
+      <div class="mhead">More ways to add</div>
+      <div class="mrow">Search providers</div>
+      <div class="mrow">Import a saved page</div>
+    </div>
+    <div class="grid2">
+      <div>
+        <h3>Strengths</h3>
+        <p class="pro">The everyday view is 3 clean items — nothing rare competes with the heart loop.</p>
+        <p class="pro">Map keeps top-level prominence (you're happy with it — give it a front seat).</p>
+        <p class="pro">Strongest expression of “these pages are NOT peers”.</p>
+      </div>
+      <div>
+        <h3>Trade-offs</h3>
+        <p class="con">Develop is a dropdown, not a “big tab” — least prominent of the three for that group.</p>
+        <p class="con">Two clicks to reach a system page (open menu → pick).</p>
+      </div>
+    </div>
+    <p class="best">Best when: <b>Alyssa's daily calm is the priority</b> and Develop is genuinely
+    low-frequency maintenance you don't need surfaced.</p>
+  </div>
+
+  <!-- ===================== COMPARE ===================== -->
+  <h2>6 · At a glance</h2>
+  <div class="card">
+    <table>
+      <tr><th>&nbsp;</th><th>A — Four tabs</th><th>B — Two-tier</th><th>C — Heart-first menu</th></tr>
+      <tr><td>Top-bar items</td><td>3 + gear</td><td>3 + gear (×2 rows)</td><td>3 + menu</td></tr>
+      <tr><td>“Develop” is a…</td><td>full tab (sub-tabs)</td><td>full tab (2nd row)</td><td>menu group</td></tr>
+      <tr><td>Discoverability</td><td>medium</td><td>highest</td><td>lower for rare pages</td></tr>
+      <tr><td>Minimal / calm</td><td>high</td><td>medium</td><td>highest</td></tr>
+      <tr><td>Map</td><td>lens toggle</td><td>lens toggle</td><td>top-level</td></tr>
+      <tr><td>Fits Nest's warm feel</td><td>✓✓</td><td>✓</td><td>✓✓</td></tr>
+    </table>
+    <p class="best" style="margin-top:14px"><b>Director's pick: Variant B — two-tier nav</b> (explicit,
+    always-visible hierarchy). A and C are fossilized with their reasons; their best ideas (Map
+    prominence, the List↔Map lens-toggle feel) may be grafted into B. “Develop” is confirmed as the
+    system's <b>self-observation area</b> — future home of the evolution dashboard/log — and Fossils
+    stays inside it.</p>
+  </div>
+
+  <div class="foot">Nest · G6 navigation proposals · concept sketch for the director's pick · 2026-07-03</div>
+</div>
+</body>
+</html>

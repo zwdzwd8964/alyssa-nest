@@ -4,7 +4,7 @@
 <div class="page-head">
   <h1>Maker inbox</h1>
   <p class="sub">Alyssa&rsquo;s notes to the maker about the app. Stored here word for word;
-    nothing is ever deleted &mdash; archiving just files it away.</p>
+    nothing is ever deleted &mdash; archiving and shipping just change its status.</p>
 </div>
 
 <div class="inboxbar">
@@ -15,42 +15,67 @@
     &middot; maker: <span class="mono">{{ maker_email or 'not set' }}</span>
   </div>
   <div class="showtabs">
-    <a class="chip{% if show == 'open' %} on{% endif %}" href="/develop/inbox?show=open">Open</a>
-    <a class="chip{% if show == 'archived' %} on{% endif %}" href="/develop/inbox?show=archived">Archived</a>
-    <a class="chip{% if show == 'all' %} on{% endif %}" href="/develop/inbox?show=all">All ({{ counts.all }})</a>
+    <a class="chip{% if show == 'open' %} on{% endif %}" href="/develop/inbox?show=open{% if tag %}&tag={{ tag }}{% endif %}">Open</a>
+    <a class="chip{% if show == 'archived' %} on{% endif %}" href="/develop/inbox?show=archived{% if tag %}&tag={{ tag }}{% endif %}">Archived</a>
+    <a class="chip{% if show == 'all' %} on{% endif %}" href="/develop/inbox?show=all{% if tag %}&tag={{ tag }}{% endif %}">All ({{ counts.all }})</a>
   </div>
 </div>
 
+<div class="tagfilter">
+  <span class="tflabel">Tag:</span>
+  <a class="chip{% if not tag %} on{% endif %}" href="/develop/inbox?show={{ show }}">any</a>
+  {% for t in all_tags %}
+    <a class="chip{% if tag == t %} on{% endif %}" href="/develop/inbox?show={{ show }}&tag={{ t }}">{{ t }}</a>
+  {% endfor %}
+</div>
+
 {% if not items %}
-  <div class="panel empty">No suggestions {% if show == 'archived' %}archived{% else %}yet{% endif %}.
+  <div class="panel empty">No suggestions {% if tag %}tagged &ldquo;{{ tag }}&rdquo;{% elif show == 'archived' %}archived{% else %}yet{% endif %}.
     When Alyssa uses &ldquo;Tell the maker,&rdquo; her notes land here.</div>
 {% else %}
   <div class="quotes">
   {% for s in items %}
-    <article class="quotecard status-{{ s.status }}">
+    {% set p = s.payload or {} %}
+    <article class="quotecard status-{{ s.status }}{% if p.shipped_at %} shipped{% endif %}">
       <div class="qmark" aria-hidden="true">&#10078;</div>
-      <blockquote class="qbody">{{ s.body }}</blockquote>
+      {% if p.rating or p.tags %}
+      <div class="qsignal">
+        {% if p.rating %}<span class="qrating" title="{{ p.rating }}/5"><span aria-hidden="true">{{ ['','😞','😕','😐','🙂','😍'][p.rating] }}</span> {{ p.rating }}/5</span>{% endif %}
+        {% for t in p.tags %}<span class="tagpebble static">{{ t }}</span>{% endfor %}
+      </div>
+      {% endif %}
+      {% if s.body %}<blockquote class="qbody">{{ s.body }}</blockquote>
+      {% else %}<blockquote class="qbody muted">(a quick rating, no note)</blockquote>{% endif %}
       <div class="qmeta">
         <span class="sgstatus sg-{{ s.status }}">{{ s.status }}</span>
+        {% if p.shipped_at %}<span class="sgstatus sg-shipped">&#10024; shipped</span>{% endif %}
         <span class="qwhen">{{ s.created_at }}</span>
         {% if s.context.get('listing_id') %}
           <a class="qctx" href="/listings/{{ s.context.get('listing_id') }}">from listing #{{ s.context.get('listing_id') }}</a>
         {% elif s.context.get('route') %}
           <span class="qctx">from {{ s.context.get('route') }}</span>
         {% endif %}
-        {% if s.kind and s.kind != 'note' %}<span class="qkind">{{ s.kind }}</span>{% endif %}
       </div>
-      <form class="qactions" method="post" action="/develop/inbox/{{ s.id }}/status">
-        <input type="hidden" name="next" value="/develop/inbox?show={{ show }}">
+      <div class="qactions">
         {% if s.status == 'new' %}
+        <form method="post" action="/develop/inbox/{{ s.id }}/status">
+          <input type="hidden" name="next" value="/develop/inbox?show={{ show }}{% if tag %}&tag={{ tag }}{% endif %}">
           <button class="btn tiny" name="status" value="read">Mark read</button>
+        </form>
         {% endif %}
-        {% if s.status != 'archived' %}
-          <button class="btn tiny ghost" name="status" value="archived">Archive</button>
-        {% else %}
-          <button class="btn tiny ghost" name="status" value="read">Unarchive</button>
-        {% endif %}
-      </form>
+        <form method="post" action="/develop/inbox/{{ s.id }}/ship">
+          <input type="hidden" name="next" value="/develop/inbox?show={{ show }}{% if tag %}&tag={{ tag }}{% endif %}">
+          <button class="btn tiny {{ 'ghost' if p.shipped_at else '' }}" type="submit">{{ 'Unship' if p.shipped_at else 'Mark shipped' }}</button>
+        </form>
+        <form method="post" action="/develop/inbox/{{ s.id }}/status">
+          <input type="hidden" name="next" value="/develop/inbox?show={{ show }}{% if tag %}&tag={{ tag }}{% endif %}">
+          {% if s.status != 'archived' %}
+            <button class="btn tiny ghost" name="status" value="archived">Archive</button>
+          {% else %}
+            <button class="btn tiny ghost" name="status" value="read">Unarchive</button>
+          {% endif %}
+        </form>
+      </div>
     </article>
   {% endfor %}
   </div>
