@@ -12,6 +12,10 @@ scratch_smoke/
 # kept local only, excluded from the English-only tracked repo (I8). ASCII path so this file stays English.
 /notes-cn/
 
+# Chinese-language review companions to the English canonical specs (e.g. evolution/G9-*.zh.md) —
+# local review aids only; the English *.md is canonical + tracked, the *.zh.md stays out of the repo (I8).
+*.zh.md
+
 # Python
 __pycache__/
 *.py[cod]

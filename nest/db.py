@@ -138,6 +138,85 @@ CREATE TABLE IF NOT EXISTS suggestions (
     created_at  TEXT    NOT NULL
 );
 
+-- G9 hybrid, unit-centric model (data sub-charter §4). The flat `listings` table
+-- above is KEPT and evolved (unit_id / first_seen_at / last_seen_at added by the
+-- idempotent migration below); these entity + versioning tables are added AROUND
+-- it. A physical unit is the entity; a listing is an event in a unit's timeline.
+CREATE TABLE IF NOT EXISTS buildings (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    slug          TEXT,                                   -- URL building slug = the stable dedup key
+    name          TEXT    NOT NULL DEFAULT '',
+    address       TEXT    NOT NULL DEFAULT '',            -- canonical (for keying), not display
+    neighborhood  TEXT    NOT NULL DEFAULT '',
+    borough       TEXT    NOT NULL DEFAULT '',
+    lat           REAL,
+    lng           REAL,
+    unit_count    INTEGER,
+    stories       INTEGER,
+    year_built    INTEGER,
+    building_type TEXT    NOT NULL DEFAULT '',
+    amenities_json TEXT   NOT NULL DEFAULT '{}',          -- JSON: building amenities
+    created_at    TEXT    NOT NULL,
+    updated_at    TEXT    NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS units (                        -- first-class entity
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    building_id  INTEGER NOT NULL REFERENCES buildings(id),
+    unit_number  TEXT    NOT NULL DEFAULT '',             -- '' = a whole-building / bare listing
+    created_at   TEXT    NOT NULL,
+    UNIQUE(building_id, unit_number)
+);
+
+-- Immutable capture log. raw_json = the extracted RSC + ld+json payload (compact,
+-- LLM-consumable, re-parseable for shape drift) — the director's G9 choice. A
+-- changed price/description mints a new content_hash -> a new row (versioned for
+-- free); an unknown structure stores parse_status='raw_only' (fail-soft, data kept).
+CREATE TABLE IF NOT EXISTS listing_snapshots (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    listing_id    INTEGER NOT NULL REFERENCES listings(id),
+    captured_at   TEXT    NOT NULL,
+    content_hash  TEXT    NOT NULL,
+    raw_json      TEXT    NOT NULL DEFAULT '{}',          -- JSON: extracted payload
+    parse_status  TEXT    NOT NULL DEFAULT 'parsed',      -- parsed | raw_only
+    created_at    TEXT    NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS listing_media (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    listing_id     INTEGER NOT NULL REFERENCES listings(id),
+    source_url     TEXT    NOT NULL,
+    variant        TEXT    NOT NULL DEFAULT '',            -- gallery | past | floor_plan | screenshot
+    position       INTEGER,
+    local_path     TEXT,                                   -- NULL until the (deferred) download leaf runs
+    downloaded_at  TEXT,
+    download_status TEXT   NOT NULL DEFAULT 'pending',     -- pending | done | failed
+    created_at     TEXT    NOT NULL,
+    UNIQUE(listing_id, source_url)
+);
+
+CREATE TABLE IF NOT EXISTS property_history (             -- unit price/event timeline
+    id                 INTEGER PRIMARY KEY AUTOINCREMENT,
+    unit_id            INTEGER NOT NULL REFERENCES units(id),
+    event_date         TEXT,
+    event_type         TEXT    NOT NULL DEFAULT '',        -- listed | rented | price_change | delisted
+    price              REAL,
+    source_listing_ref TEXT    NOT NULL DEFAULT '',        -- the past StreetEasy listing id
+    created_at         TEXT    NOT NULL,
+    UNIQUE(unit_id, event_date, event_type, price, source_listing_ref)
+);
+
+CREATE TABLE IF NOT EXISTS transit_proximity (            -- precomputed subway proximity
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    building_id   INTEGER NOT NULL REFERENCES buildings(id),
+    lines         TEXT    NOT NULL DEFAULT '',             -- "B, Q"
+    station       TEXT    NOT NULL DEFAULT '',
+    distance_text TEXT    NOT NULL DEFAULT '',             -- "0.2916 miles"
+    distance_feet INTEGER,
+    created_at    TEXT    NOT NULL,
+    UNIQUE(building_id, station, lines)
+);
+
 CREATE INDEX IF NOT EXISTS idx_scores_listing ON scores(listing_id);
 CREATE INDEX IF NOT EXISTS idx_feedback_listing ON feedback_events(listing_id);
 CREATE INDEX IF NOT EXISTS idx_listings_status ON listings(status);
@@ -145,6 +224,13 @@ CREATE INDEX IF NOT EXISTS idx_dup_links_group ON duplicate_links(group_id);
 CREATE INDEX IF NOT EXISTS idx_dup_links_listing ON duplicate_links(listing_id);
 CREATE INDEX IF NOT EXISTS idx_commute_cache ON commute_cache(listing_id, anchor_key, mode);
 CREATE INDEX IF NOT EXISTS idx_suggestions_status ON suggestions(status);
+CREATE INDEX IF NOT EXISTS idx_buildings_slug ON buildings(slug);
+CREATE INDEX IF NOT EXISTS idx_units_building ON units(building_id);
+CREATE INDEX IF NOT EXISTS idx_snapshots_listing ON listing_snapshots(listing_id);
+CREATE INDEX IF NOT EXISTS idx_snapshots_hash ON listing_snapshots(content_hash);
+CREATE INDEX IF NOT EXISTS idx_media_listing ON listing_media(listing_id);
+CREATE INDEX IF NOT EXISTS idx_prophist_unit ON property_history(unit_id);
+CREATE INDEX IF NOT EXISTS idx_transit_building ON transit_proximity(building_id);
 """
 
 
@@ -209,6 +295,24 @@ def _migrate_fee_columns_nullable(conn) -> None:
     conn.execute("PRAGMA foreign_keys = ON")
 
 
+def _migrate_g9_columns(conn) -> None:
+    """G9 migration (cheap half): evolve the flat ``listings`` table into the
+    unit-centric model ADDITIVELY — add ``unit_id`` (FK -> units, NULLABLE until
+    backfilled) + ``first_seen_at`` / ``last_seen_at``. Column-adds only, guarded
+    by a PRAGMA check, so this is idempotent and safe to run on every init. The
+    EXPENSIVE half (entity backfill + the is_no_fee honesty fix) is a one-time
+    offline pass in ``data_foundation.run_migration`` — kept out of init so a
+    per-request open never loops over every row."""
+    cols = {row["name"] for row in conn.execute("PRAGMA table_info(listings)")}
+    if "unit_id" not in cols:
+        conn.execute("ALTER TABLE listings ADD COLUMN unit_id INTEGER REFERENCES units(id)")
+    if "first_seen_at" not in cols:
+        conn.execute("ALTER TABLE listings ADD COLUMN first_seen_at TEXT")
+    if "last_seen_at" not in cols:
+        conn.execute("ALTER TABLE listings ADD COLUMN last_seen_at TEXT")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_listings_unit ON listings(unit_id)")
+
+
 def init_db() -> None:
     """Create all tables if they do not already exist, then run lightweight,
     idempotent migrations (kept here so evolution rarely needs manual DB work)."""
@@ -216,6 +320,7 @@ def init_db() -> None:
     try:
         conn.executescript(SCHEMA)
         _migrate_fee_columns_nullable(conn)
+        _migrate_g9_columns(conn)
         conn.commit()
     finally:
         conn.close()

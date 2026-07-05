@@ -677,3 +677,82 @@ Conventions:
   parser stores structured fields + photo but drops the blurb) + re-enrich, and (2) gather reactions (like/reject a
   set) so the eval has signal. THEN G9 preference elicitation (learn by asking) + value-calibration become
   meaningful, over this foundation. The eval harness is the gate throughout (keep only learning that provably helps).
+
+---
+
+### G9 — Data foundation: unit-centric schema + grounded RSC/ld+json detail extraction + raw snapshot archive
+
+- **Generation ID:** G9
+- **Parent version(s):** G8 → committed lineage `…→G6→G6.1→G7→G8→G9`.
+- **Child variants:** 5 competing detail-page parser designs in a Pick tournament (§2.1) — *RSC-Prime
+  (structured-object-first)* · *Entity-Spine (ld+json-entity-first)* · *Tribunal (cross-validating / conflict-
+  flagging)* · *Defensive Recursive Hunter (hardened control)* · **Block-Specialist (RSC master-object + 6 dedicated
+  block extractors)**. The schema migration + snapshot persistence are single-path spine steps (complements).
+- **Mutation description (§5 new-source / data-schema intelligence):** the G8 brain was *starved* — a live scan
+  showed decisive NYC fields on **3 / 482** listings, descriptions on **18**, and a live `is_no_fee=False` crack on
+  **464** rows (False read from mere search-card tag-absence). G9 fixes the supply side:
+  - *Hybrid schema (M7,* `nest/db.py` *+* `nest/normalize.py`*).* The flat `listings` table is KEPT and evolved
+    additively (`unit_id` / `first_seen_at` / `last_seen_at`); six entity/versioning tables added around it
+    (`buildings`, `units`, `listing_snapshots`, `listing_media`, `property_history`, `transit_proximity`). One
+    canonical address formatter + URL building-slug + a volatile-stripped `content_hash` live in ONE place
+    (`normalize.py`) — the sub-charter's two named failure points (address collisions, hash instability) owned once.
+  - *Migration (offline, one-time,* `data_foundation.run_migration`*).* Backed up the live DB, then linked **481 /
+    482** rows to **465 units in 409 buildings** (the 1 gap = a homepage stub with no address — honest, unlinked);
+    seeded first/last-seen; and applied the **is_no_fee honesty fix — 463 False→NULL**, logged to `decision_log`.
+    Additive + idempotent (re-run is a no-op) + reversible (the pre-run backup).
+  - *Grounded detail parser (M3,* `nest/sources/se_detail.py`*, the tournament winner + grafts).* RSC flight chunks
+    are primary for financials/counts/history; the ld+json `@graph` is primary for address/geo/amenities/transit/
+    description; conflicts are FLAGGED, never silently resolved. Corrects the sub-charter's *assumed* flat keys
+    (`grossRent`/`brokerFee`/`noFee` do NOT exist) with the VERIFIED shape: `pricing.{price,securityDeposit,
+    netEffectiveRent,monthsFree,moveInFees[]}` + `propertyHistory[].rentalEventsOfInterest[]` + `media.photos[].key`
+    + ld+json `SubwayStation`/`ApartmentComplex.geo` + `about.description`. Recovers the high-value blocks the old
+    parser DROPPED (property-history, transit, media). **The binding honesty call:** `is_no_fee` is left **NULL** on
+    a broker-less move-in schedule (absence is not proof, the crack we just fixed) — only a real broker-fee line sets
+    False; the captured description prose ("No brokers fee") is the grounded signal the G8 brain reads instead.
+  - *Snapshot persistence (M3/M7,* `data_foundation.write_snapshot` *+* `ingest_detail`*, wired into
+    `services.ingest_capture`).* Every DETAIL capture now writes an immutable `listing_snapshots` row (the extracted
+    RSC+ld+json payload as `raw_json` — the director's choice: compact, LLM-consumable, re-parseable), dedup by
+    `content_hash` over a normalized projection (price/description change → new snapshot; identical → bump
+    `last_seen_at`), fail-soft to `parse_status='raw_only'`. Closes the main-path raw-discard gap. The capture
+    URL-gate now overrides an unreliable `kind` (the tournament verified true detail pages arrive tagged
+    `kind='search'`).
+  - *Coverage report (§4,* `/develop/coverage` *under a new Develop **Data** tab).* Store-wide coverage + the hybrid
+    entity/snapshot/history/transit/media counts + the migration/backfill log + an idempotent "Backfill from archive"
+    action — "did it help" is a measured number, not a claim. Deferred leaves (§9): image download, NYC Open-Data
+    enrichment, discovery breadth, capture-UX. **No M1/M2 change** — G9 feeds the brain, it does not re-tune it.
+- **Mode:** Open complement spine + one embedded **Pick tournament** (the parser). North Star v1.4 + the data
+  sub-charter; no amendment (I2 grounding + I6 preservation + I3 logging honored by design).
+- **Scores (§4, quality-weighted):** Gate **PASS** — I2 no fabricated fields (0 fabrications across the 68-page
+  corpus — every promoted description/deposit re-verified present in the payload); I6 all 482 rows + ids preserved,
+  snapshots additive; I3 migration/backfill logged; I8 English. Parser fidelity on the corpus: rent / beds / baths /
+  **description** / amenities / listing_id **100%**, security_deposit **89%**, year_built **94%**, sqft 14% (honestly
+  frequently-missing), 0 raw_only. **Humility test applied** — quality rose, not just row count: real backfill lifted
+  **descriptions 18→65 (+47 brain fuel)**, **security_deposit 3→44 (+41)**, and recovered **158 property-history +
+  199 transit + 708 media rows** across **48 snapshots** (the 68 detail captures cover ~48 unique units). `is_no_fee`
+  known deliberately **held at 3** — the honest choice (no false coverage from absence).
+- **Selection result:** *(pending the director's Pick — I7).* Tournament ranking: **Block-Specialist 89** (winner) ·
+  RSC-Prime 87 · Tribunal 80 · Entity-Spine 79 · Defensive Hunter 74. Grafts folded into the winner: RSC `geoCenter`
+  geo-fallback + typed price-timeline reads (RSC-Prime); machine-readable `_conflict` records that retain both values
+  (Tribunal); the URL-detection gate over `kind` + `@type`-indexed ld+json spine (Entity-Spine); ancestor/range
+  fallback gates + description decoy-rejection (Defensive Hunter). Migration ran on live (backup taken, before/after
+  shown); the backfill + any live-parser adoption await the Pick. **One open honesty decision surfaced for the
+  director:** whether `is_no_fee` should stay NULL on a broker-less schedule (current default) or be inferred True.
+- **Fossil status:** living = the winning parser + grafts + the hybrid schema. Fossils (recorded, revivable): the 4
+  culled parser designs (Entity-Spine / Defensive Hunter / and the un-merged parts of Tribunal / RSC-Prime) with
+  their 68-corpus eval scores + rejection reasons — a design weak on today's page shape may win after the next
+  StreetEasy redesign.
+- **Dependencies / cost:** none new (stdlib + existing bs4). **$0** — offline re-parse of the on-disk archive; no
+  StreetEasy re-visit, no new API.
+- **Tests:** **150 pass** (12 new in `test_g9.py`: address-collision normalization + URL-first slug + volatile-
+  stripped content_hash; migration links-units-preserves-rows-and-idempotent + is_no_fee-fix-resets-only-the-crack;
+  parser grounded-and-recovers-blocks + malformed-never-crashes + conflict-flagged; snapshot dedup-versioning-and-
+  last-seen + ingest-detail-fills-nulls-seeds-blocks-snapshots + backfill-never-clobbers-existing-notes; detail-
+  capture-URL-gate-overrides-kind). Existing suite unaffected by the additive schema.
+- **Human notes:** *(director: data is the bottleneck; quality over ease; spawn children to compare; foundation
+  spine, images/enrichment later; four build decisions — raw_json=extracted payload, plumbing+real backfill, keep
+  the lab store as staging, backup+run-migration-on-live.)* The honest headline: the fuel the brain needs **already
+  existed on disk** — 68 detail pages the human had captured, carrying descriptions + fees + history + transit that
+  the old `__NEXT_DATA__`-only parser silently dropped. G9 parses it in, grounded and auditable.
+- **Next-generation recommendation:** the deferred leaves (image download, NYC Open-Data enrichment, capture-UX) →
+  then **G10 preference elicitation** (learn her tastes by asking) + richer feedback capture, now sitting on real
+  listing data. The G8 eval harness stays the gate throughout.

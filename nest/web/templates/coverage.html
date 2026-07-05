@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% block title %}Data coverage{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>Data foundation &mdash; coverage</h1>
+  <p class="sub">The supply side, measured honestly (G9). The G8 brain reasons over listing text and
+    decisive fields; this is how much of that fuel actually exists in the store. Every number is a
+    live count &mdash; never a claim. Detail is captured by a human browsing in their own browser;
+    the parser re-derives everything from the stored capture, so it never re-visits StreetEasy.</p>
+</div>
+
+<section class="panel">
+  <h3>Store-wide coverage <small>&mdash; {{ cov.listings }} listings</small></h3>
+  <div class="compare-wrap">
+  <table class="evaltable">
+    <tr><th>Signal</th><th>Have it</th><th>Share</th><th>What it feeds</th></tr>
+    {% macro row(label, count, feeds) -%}
+    <tr><td>{{ label }}</td><td class="mono">{{ count }} / {{ cov.listings }}</td>
+      <td>{{ '%.0f%%'|format(100 * count / cov.listings) if cov.listings else '—' }}</td>
+      <td class="hint">{{ feeds }}</td></tr>
+    {%- endmacro %}
+    {{ row('Description (About prose)', cov.descriptions, 'the LLM brain &mdash; its #1 input') }}
+    {{ row('Fee status known (is_no_fee)', cov.is_no_fee_known, 'the FARE-Act / true-upfront honesty') }}
+    {{ row('Security deposit', cov.deposit, 'true move-in cost') }}
+    {{ row('Broker fee amount', cov.broker_fee, 'true move-in cost') }}
+    {{ row('Rent-stabilized', cov.rent_stabilized, 'tenant-protection signal') }}
+    {{ row('Any decisive NYC field', cov.decisive_any, 'the honesty floor') }}
+    {{ row('Linked to a unit', cov.units_linked, 'unit-centric history + dedup') }}
+  </table>
+  </div>
+</section>
+
+<section class="panel">
+  <h3>Hybrid model <small>&mdash; the unit-centric entities + the raw archive</small></h3>
+  <div class="evalstate">
+    <span>Buildings <b>{{ cov.buildings }}</b></span>
+    <span>Units <b>{{ cov.units }}</b></span>
+    <span>Snapshots <b>{{ cov.snapshots }}</b></span>
+    <span>Property-history rows <b>{{ cov.property_history }}</b></span>
+    <span>Transit rows <b>{{ cov.transit }}</b></span>
+    <span>Media URLs <b>{{ cov.media }}</b></span>
+  </div>
+  <form method="post" action="/develop/backfill" class="inline-form">
+    <button class="btn" type="submit" {{ 'disabled' if not archive_exists }}>Backfill from archive</button>
+    <span class="hint">{% if archive_exists %}re-parses the locally captured detail pages with the current
+      parser &mdash; fills only NULLs, dedups snapshots, never re-visits StreetEasy (idempotent){% else %}the
+      local capture archive isn&rsquo;t present on this instance{% endif %}</span>
+  </form>
+</section>
+
+{% if events %}
+<section class="panel auditstrip">
+  <h3>Migration &amp; backfill log <small>&mdash; append-only, audit any time on <a href="/memory">Memory</a></small></h3>
+  <ul>{% for e in events %}<li><span class="when">{{ e.when }}</span> <b class="mono">{{ e.type }}</b> {{ e.summary }}</li>{% endfor %}</ul>
+</section>
+{% endif %}
+{% endblock %}

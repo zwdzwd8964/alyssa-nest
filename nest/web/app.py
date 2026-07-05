@@ -20,7 +20,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
 from .. import services, suggestions
-from ..config import APP_NAME, STATIC_DIR, TEMPLATES_DIR, get_secret
+from ..config import APP_NAME, BASE_DIR, STATIC_DIR, TEMPLATES_DIR, get_secret
 from ..feedback import apply_feedback
 from ..models import FEEDBACK_KINDS, PREFERENCE_TIERS, SUGGESTION_TAGS, Listing, utcnow_iso
 from ..repository import Repository
@@ -38,6 +38,10 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title=f"{APP_NAME} — apartment finder for Alyssa", lifespan=lifespan)
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
+
+# G9: the local raw-capture archive (detail pages the human loaded in their own
+# browser). Present in local dev; absent on the deploy hub (which captures live).
+_ARCHIVE_DIR = BASE_DIR / "data_test" / "captures"
 
 
 # ---------------------------------------------------------------------------
@@ -1204,6 +1208,47 @@ def eval_page(request: Request):
         llm_model=settings.get("llm_model") or llm.DEFAULT_MODEL,
         enriched=enriched, no_text=no_text, total=r.count_listings(), outbound=outbound,
     ))
+
+
+@app.get("/develop/coverage", response_class=HTMLResponse)
+def coverage_page(request: Request):
+    """G9 data-foundation coverage: the honest DB-wide numbers (descriptions, decisive
+    fields, entities, snapshots, history/transit/media) + the migration/backfill record.
+    'Did it help' is a measured number here, never a claim."""
+    from .. import data_foundation
+
+    r = repo()
+    conn = r._conn()
+    try:
+        cov = data_foundation.coverage(conn)
+    finally:
+        conn.close()
+    events = [{"type": d.event_type, "summary": d.summary, "when": d.created_at}
+              for d in r.list_decisions(limit=600)
+              if d.event_type in ("migration", "backfill")][:12]
+    return templates.TemplateResponse(request, "coverage.html", _ctx(
+        request, cov=cov, events=events, archive=str(_ARCHIVE_DIR),
+        archive_exists=_ARCHIVE_DIR.is_dir(),
+    ))
+
+
+@app.post("/develop/backfill")
+async def coverage_backfill(request: Request):
+    """Re-run the archive backfill over the locally-captured detail pages (idempotent:
+    fills only NULLs, dedups snapshots). Runs the current parser, so re-running after a
+    parser change re-derives from the stored captures — never re-visits StreetEasy (I2)."""
+    from .. import data_foundation
+
+    files = sorted(str(p) for p in _ARCHIVE_DIR.glob("raw-*.json")) if _ARCHIVE_DIR.is_dir() else []
+    r = repo()
+    conn = r._conn()
+    try:
+        tally = data_foundation.backfill_from_archive(conn, files)
+        conn.commit()
+    finally:
+        conn.close()
+    services.rescore_all(r, reason="g9 archive backfill")
+    return RedirectResponse("/develop/coverage", status_code=303)
 
 
 @app.post("/develop/enrich")

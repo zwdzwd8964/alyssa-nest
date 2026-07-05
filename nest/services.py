@@ -285,8 +285,41 @@ def ingest_capture(repo: Repository, url, title, kind, html) -> dict:
         ))
         score_and_store(repo, listing, config=config, log=False)
         added += 1
+
+    # G9 (§3): a DETAIL capture ALSO writes an immutable snapshot and seeds the rich
+    # RSC/ld+json blocks (property-history / transit / media) + fills any grounded
+    # NULLs the search-shaped mapper leaves behind — closing the main-path raw-discard
+    # gap. Additive and fill-if-null, so it never clobbers what the flow above set.
+    snapshot = None
+    if _is_detail_capture(kind, url, html):
+        from . import data_foundation
+        conn = repo._conn()
+        try:
+            res = data_foundation.ingest_detail(conn, url, html)
+            conn.commit()
+            snapshot = res.get("snapshot")
+        finally:
+            conn.close()
+        relisting = repo.get_listing(res["listing_id"])
+        if relisting is not None:
+            score_and_store(repo, relisting, config=config, log=False)
+
     return {"ok": True, "parsed": len(parsed), "added": added,
-            "enriched": enriched, "total": repo.count_listings()}
+            "enriched": enriched, "total": repo.count_listings(), "snapshot": snapshot}
+
+
+def _is_detail_capture(kind, url, html) -> bool:
+    """A capture is a DETAIL page when its URL is a building/unit or /rental link.
+
+    The URL gate is authoritative and takes precedence over ``kind``: the G9 parser
+    tournament verified that StreetEasy detail pages can arrive tagged ``kind='search'``,
+    so trusting ``kind`` alone would silently drop real detail captures. An explicit
+    ``kind='detail'`` still forces the detail path (for synthetic/legacy captures)."""
+    import re
+
+    if re.search(r"/building/[^/?#]+/[^/?#]+|/rental/\d+", (url or "").split("?")[0]):
+        return True
+    return (kind or "").lower() == "detail"
 
 
 # ---------------------------------------------------------------------------
