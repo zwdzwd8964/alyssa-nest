@@ -587,3 +587,93 @@ Conventions:
 - **Next-generation recommendation:** per the brain-last strategy, the **preference-learning brain (M2)** is now
   the biggest gap — the body (data, presenting, map, commute, feedback) is polished. Also: HTMX instant-filter;
   a removable auto-context chip; the evolution dashboard under Develop; two-way feedback reply; DHCR enrichment.
+
+### G8 — LLM-assisted feature enrichment + new explainable scoring engine (brain, phase 1)
+
+- **Generation ID:** G8 (the first step of the 3–5 generation "brain" arc)
+- **Parent version(s):** G7 (144b7ae)
+- **History note:** a first G8 build (winner grounded_vibe_v1) was rolled back by the director because no OpenAI
+  key was configured, and preserved on branch `g8-dormant` (b159b9a). This entry is the **fresh re-run** with the
+  key configured — run independently of that branch (a different winner emerged).
+- **Child variants:** a **10-design engine tournament** (substitutes — competing explainable LLM-augmented
+  scoring philosophies): feature_fusion, control_aware, explanation_enriched, evidence_weighted, preference_prior,
+  lean_minimal, aspect_card, dual_channel, tradeoff_aware, grounded_alignment. Each self-scored + adversarially
+  refuted; head judge kept the **top 5** (lean_minimal 83, evidence_weighted 80, explanation_enriched 71,
+  dual_channel 69, aspect_card 68); director picked **lean_minimal_v1 + 4 grafts**. The refuters were decisive:
+  they killed every design that scaled points by an ungrounded LLM confidence (aspect_card / control_aware /
+  feature_fusion — an I5/I2 breach) or carried a variable-denominator inversion (a grounded cue LOWERING a listing
+  below a silent peer), and caught that grounded_alignment's directional thesis literally inverts against the real
+  baseline (whose `possible += weight` fires unconditionally). The robust minimal design won on the humility test.
+- **Constitutional context:** North Star **v1.4, NO amendment**. The one principle: **the LLM extracts grounded
+  features + drafts prose; a transparent function decides the total** (I5 binding — the LLM never emits the score).
+  LLMs approved for G8+ (reverses G7's no-LLM lock); M2 preference *learning* stays deferred to G9+.
+- **Mode:** Pick (the M1 scoring tournament — §10). Director's decisions: winner **lean_minimal_v1 + all grafts**;
+  model **gpt-5-mini** (extraction is a small structured task); a grounded NEGATIVE ("dark / needs work")
+  **counts** (ranks a confessed-negative listing below a silent one, with the quote surfaced so she can override,
+  I7); ships **DORMANT / non-default** — flip only if the eval shows lift (the humility test).
+- **⚠ THE HONEST DATA FINDING (the real result of this generation):** with the key configured and a real full
+  backfill run (gpt-5-mini, 319 listings, logged), **302/319 listings have NO description text** — the captures
+  stored structured fields + a photo, not the listing prose — so the whole DB yielded only **3 grounded features**
+  (distribution: 316 listings × 0, 2 × 1, 1 × 2). And the feedback record is **1 liked, 0 rejected** → the eval has
+  **0 comparison pairs** and cannot measure anything. So on the current data the brain is architecturally correct
+  but has **almost no fuel**: it degrades to the baseline on ~99% of listings and is unmeasurable. This is a DATA
+  bottleneck, not a design flaw — the spec's premise (the LLM reads listing text) does not hold when the captures
+  never stored descriptions. **The real next step is DATA: capture listing descriptions + record reactions.**
+- **Scores (§4) / gate:** Gate **PASS**. I5: the LLM adapter has NO scoring method; the value is a BOOLEAN bucket
+  and confidence is a GATE ONLY (never multiplied into a point — unit-tested: 0.6-conf total == 0.99-conf total);
+  the total is `100*earned/possible` from the actual breakdown sums; every point traces to a `DimensionScore`. I2:
+  a soft feature scores only if grounded (source_quote re-verified as a substring of the text at score time, fail
+  closed to abstain); silence ABSTAINS (never penalized/diluted); NYC gates unchanged. I1: only listing text to
+  OpenAI. I3: every call logged (`outbound_llm`, key never echoed). I6: feature cache + scores additive; baseline a
+  living fossil. I7: provenance shown, she can override; the default-engine flip is her reversible Pick. I8 English.
+- **What shipped:**
+  - *LLM adapter* (`nest/sources/llm.py`): mirrors the routing choke-point — ONE send-time logged `outbound_llm`
+    entry (logs even on failure; key + full text never in the payload), an I1 whitelist (only text + a JSON schema),
+    strict structured outputs, graceful degrade (`available()` False without a key). It cannot emit a score.
+  - *Grounded enrichment* (`nest/enrichment/llm_features.py` + `services.enrich_listing_llm` / `backfill_llm`):
+    a fixed soft-axis vocab (natural_light / quiet / renovated / outdoor_space / pet_friendly / dishwasher /
+    in_unit_laundry), each `{value 0..1, confidence, source_quote}`; the **grounding gate** drops any feature whose
+    quote is not in the text. Cached by a text hash (a namespaced `llm_<name>` + an inspectable `llm_features`
+    provenance bundle), so extraction runs once per listing and `rescore_all` makes ZERO LLM calls.
+  - *The engine* (`nest/scoring/lean_minimal_scorer.py`, `lean_minimal_v1`, composes `WeightedRuleScorer`): the
+    baseline byte-for-byte + a soft channel over the 3 highest-signal axes; each axis is decisive-positive
+    (value≥0.6 → earns w) / grounded-negative (value≤0.4 → possible+=w, earns 0) / abstain (absent / conf<0.6 /
+    dead-band / stale quote → 0 possible). Confidence is a binary GATE, never scaled. `total` from the actual
+    breakdown sums; soft-empty → reuse `base.total` (byte-identical degrade). Faithful by construction (templated
+    detail + a `_faithfulness_violations` polarity + score-time quote re-verify). Grafts folded: explanation_enriched
+    (faithfulness validator + re-check), evidence_weighted ("confidence shown, never spent" + `soft_provenance`),
+    aspect_card (always-rendered comparable card — every axis a row, abstainers as info rows), dual_channel (a
+    fact-vs-inference metrics ledger — the metric only, not the broken fusion).
+  - *Eval harness* (`nest/scoring/evaluation.py` + `/develop/eval` under a new Develop **Eval** tab): replays every
+    engine over her liked/saved-vs-rejected fossils, reporting concordance in **two strata** — (a) contentful pairs
+    (a listing's text carries a decisive cue → where an LLM engine can beat the blind baseline) and (b) silent pairs
+    (must be EXACT parity — a regression check on the byte-identical degrade) — plus an honest verdict
+    (lift / ties / below baseline / **insufficient data**). A backfill button + the `outbound_llm` audit strip.
+    `POST /develop/engine` is the director's reversible Pick (flips the `engine` setting). The page shows the
+    data-gap note honestly.
+- **Selection result:** implemented on a working branch, **138 tests pass**, real-data smoke green — awaiting the
+  director's explicit approval to merge to `main` (I7). Ships DORMANT: default engine stays `weighted_rule_v0`; the
+  eval honestly reports "insufficient data" on the current DB (1 like / 0 rejects, 3 features). *(fill on approval:
+  survived — lean_minimal_v1 registered, available but non-default until the data + eval earn it.)*
+- **Fossil status:** living = lean_minimal_v1 + 4 grafts + the `weighted_rule_v0` baseline. Fossils (recorded,
+  revivable): the 6 culled designs (control_aware / feature_fusion / grounded_alignment / preference_prior /
+  tradeoff_aware + the runners-up not merged) with their scores + rejection reasons; and the earlier
+  grounded_vibe_v1 build on branch `g8-dormant`.
+- **Dependencies / cost:** OpenAI SDK (`openai>=1.40`) added (M8). Model **gpt-5-mini**. The full backfill cost was
+  small (319 short calls, gpt-5-mini). The key lives ONLY in the gitignored local DB (`secret_openai_api_key`) /
+  env `NEST_OPENAI_API_KEY` — never committed; for Railway, set it as a service variable.
+- **Tests:** **138 pass** (16 new in `test_g8.py`: adapter dormant + no-scoring-method + logged choke-point +
+  no-key-leak + logs-on-failure; grounding gate; cache + rescore-zero-LLM + text-change re-extract; backfill dormant;
+  engine registered + degrades byte-identical + directional (dark<silent<bright) + confidence-gate-only + abstain on
+  dead-band + always-rendered card + faithful + score-time quote re-verify fail-closed + deal-breaker blocks +
+  scoring zero-LLM; eval honest-when-sparse + silent-pairs-exact-parity). Real-data smoke: byte-identical degrade on
+  the live DB; eval "insufficient data" with silent parity True.
+- **Human notes:** first G8 (grounded_vibe) rolled back for want of a key → key now configured (local DB), fresh
+  re-run picked lean_minimal_v1 + grafts, gpt-5-mini, grounded-negative counts, ships dormant. **The honest verdict:
+  the brain can't yet add measurable value because the captured listings have no description text and there is
+  almost no feedback — a DATA problem, surfaced plainly. Ship the correct foundation now; the real unlock is the
+  data.**
+- **Next-generation recommendation:** **the DATA, not more brain** — (1) capture the listing DESCRIPTION prose (the
+  parser stores structured fields + photo but drops the blurb) + re-enrich, and (2) gather reactions (like/reject a
+  set) so the eval has signal. THEN G9 preference elicitation (learn by asking) + value-calibration become
+  meaningful, over this foundation. The eval harness is the gate throughout (keep only learning that provably helps).

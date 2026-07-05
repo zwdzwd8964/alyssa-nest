@@ -9,3 +9,9 @@ python-multipart>=0.0.9
 # stdlib html.parser if it is absent.
 beautifulsoup4>=4.12
 lxml>=5.0
+# G8 (the brain, phase 1): OpenAI SDK for LLM-assisted GROUNDED feature extraction.
+# The LLM only extracts grounded features (with a cited source quote) + draft prose; a
+# transparent function decides the score (I5). Key via get_secret (NEST_OPENAI_API_KEY
+# / secret_openai_api_key); with no key the whole path no-ops and scoring degrades to
+# weighted_rule_v0. Model configurable (llm_model), default a GPT-5 tier.
+openai>=1.40

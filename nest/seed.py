@@ -53,6 +53,12 @@ DEFAULT_SETTINGS = {
     # ships DORMANT — the inbox is the source of truth until then. Seeded to the
     # director's address, editable in Preferences.
     "maker_email": "zwdzwd1997@gmail.com",
+    # G8 (the brain, phase 1). The active scoring engine ("engine", above) stays the
+    # honest weighted_rule_v0 baseline until the director's Pick flips it (the humility
+    # test). llm_model = the OpenAI model for GROUNDED feature extraction (a structured
+    # small task — a mini tier is plenty); the key is a get_secret secret
+    # (NEST_OPENAI_API_KEY / secret_openai_api_key).
+    "llm_model": "gpt-5-mini",
 }
 
 

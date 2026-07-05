@@ -549,3 +549,68 @@ def pull_sync(repo: Repository, hub_url: str, since_id: int = 0, limit: int = 50
         payload={"hub": base, "since": since_id, "max_id": max_id, "added": added, "skipped": skipped},
     ))
     return {"pulled": len(listings), "added": added, "skipped": skipped, "max_id": max_id}
+
+
+# ---------------------------------------------------------------------------
+# G8 — LLM grounded feature enrichment (cached; the brain's data foundation, §2)
+# ---------------------------------------------------------------------------
+def _llm_text_hash(text: str) -> str:
+    import hashlib
+    return hashlib.sha256((text or "").encode("utf-8")).hexdigest()[:16]
+
+
+def enrich_listing_llm(repo, listing, settings=None, force=False) -> dict:
+    """Extract grounded LLM features for one listing and CACHE them in attributes.
+
+    Cached by a hash of the source text: the LLM runs ONCE per listing and only re-runs
+    when the text changes — so ``rescore_all`` makes ZERO LLM calls and scoring stays
+    deterministic + free given cached features. Degrades to a no-op without a key. The
+    grounded features are stored two ways: an inspectable provenance under
+    attributes['llm_features'] (I5 — she can see the quote), and a flat, namespaced
+    attributes['llm_<name>'] value that ``get_field`` (+ preference specs) consume — the
+    'llm_' prefix keeps LLM-derived signals unmistakably distinct from verified data and
+    never clobbers a real column/attribute. Returns {status, extracted}."""
+    from .enrichment import llm_features
+    from .models import utcnow_iso
+    from .sources import llm
+
+    settings = settings if settings is not None else repo.get_settings()
+    text = llm_features.source_text(listing)
+    if not text:
+        return {"status": "no_text", "extracted": 0}
+    thash = _llm_text_hash(text)
+    if not force and (listing.attributes or {}).get("_llm_text_hash") == thash:
+        return {"status": "cached", "extracted": len((listing.attributes or {}).get("llm_features") or {})}
+    provider = llm.get_provider(settings)
+    if not provider.available(settings):
+        return {"status": "dormant", "extracted": 0}          # no key -> no-op (rule scorer stands)
+
+    features = llm_features.extract(provider, repo, listing)   # grounding gate applied inside
+    model = settings.get(llm.MODEL_SETTING) or llm.DEFAULT_MODEL
+    when = utcnow_iso()
+    attrs = dict(listing.attributes or {})
+    bundle = {}
+    for name, prov in features.items():
+        bundle[name] = {**prov, "llm_extracted": True, "model": model, "extracted_at": when}
+        attrs[f"llm_{name}"] = prov.get("value")              # namespaced, get_field-consumable
+    attrs["llm_features"] = bundle                            # inspectable provenance (I5)
+    attrs["_llm_text_hash"] = thash
+    listing.attributes = attrs
+    repo.update_listing(listing)
+    return {"status": "extracted", "extracted": len(features)}
+
+
+def backfill_llm(repo, settings=None, limit=None) -> dict:
+    """Enrich every listing that needs it (never enriched / text changed). Each real LLM
+    call is logged (I3); cheap + idempotent thanks to the text-hash cache."""
+    settings = settings if settings is not None else repo.get_settings()
+    listings = repo.list_listings()
+    if limit:
+        listings = listings[:limit]
+    tally = {"listings": len(listings), "extracted": 0, "cached": 0, "dormant": 0, "no_text": 0, "features": 0}
+    for listing in listings:
+        res = enrich_listing_llm(repo, listing, settings)
+        tally[res["status"]] = tally.get(res["status"], 0) + 1
+        if res["status"] == "extracted":
+            tally["features"] += res["extracted"]
+    return tally
