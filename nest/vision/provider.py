@@ -1,0 +1,168 @@
+"""OpenAI GPT-5 vision adapter — the single logged choke-point for G10 (North Star v1.4).
+
+Mirrors ``nest/sources/llm.py`` (the G8 text adapter), now for pixels. Three gates by
+construction:
+
+- **I3 (transparency floor).** EVERY vision call is logged to ``decision_log`` AT SEND
+  TIME through this ONE choke-point (``event_type="outbound_vision"``), so a call that
+  leaves and then fails is still recorded. The key and the raw image bytes are NEVER
+  echoed — only which listing/photo, the purpose, the model, and the image count.
+- **I1 (mission fidelity).** Only image bytes + an analysis prompt leave the machine, to
+  serve *her* search. No Listing/Preference/settings object is shippable through here.
+- **Graceful degrade.** ``available()`` is False without a key, so the whole vision path
+  no-ops. A network/API/parse error is caught and returns None; Nest never crashes and
+  never fabricates a result.
+
+The image is read from the LOCAL archive (``data/media/``) — offline, no StreetEasy
+contact (the hard boundary).
+"""
+from __future__ import annotations
+
+import base64
+import hashlib
+import json
+import os
+
+from ..config import get_secret
+from ..models import DecisionLog
+
+VISION_KEY = "openai_api_key"           # shared with the G8 text adapter
+MODEL_SETTING = "vision_model"
+DEFAULT_MODEL = "gpt-5"                  # director: gpt-5 default, gpt-5-mini switchable in the Lab
+ALT_MODEL = "gpt-5-mini"
+SUPPORTED_MODELS = (DEFAULT_MODEL, ALT_MODEL)
+
+_MIME = {".webp": "image/webp", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+         ".png": "image/png", ".gif": "image/gif"}
+
+
+def image_content_hash(path):
+    """SHA-256 of the image bytes — the cache key (each image analyzed once per
+    engine+model). None if the file is unreadable (an honest gap, not a crash)."""
+    try:
+        with open(path, "rb") as f:
+            return hashlib.sha256(f.read()).hexdigest()
+    except Exception:
+        return None
+
+
+def _data_uri(path):
+    ext = os.path.splitext(path)[1].lower()
+    mime = _MIME.get(ext, "image/webp")
+    with open(path, "rb") as f:
+        b64 = base64.b64encode(f.read()).decode("ascii")
+    return f"data:{mime};base64,{b64}"
+
+
+def available_vision(settings=None) -> bool:
+    return get_secret(VISION_KEY, settings) is not None
+
+
+class NullVisionProvider:
+    """No key — every call no-ops so the vision path degrades cleanly."""
+
+    name = "null"
+    model = DEFAULT_MODEL
+
+    def available(self, settings=None) -> bool:
+        return False
+
+    def complete_vision(self, *a, **k):
+        return None
+
+
+class OpenAIVisionProvider:
+    name = "openai"
+
+    def __init__(self, settings=None, model=None):
+        self._settings = settings or {}
+        self.model = model or self._settings.get(MODEL_SETTING) or DEFAULT_MODEL
+        if self.model not in SUPPORTED_MODELS:
+            self.model = DEFAULT_MODEL
+
+    def available(self, settings=None) -> bool:
+        s = settings if settings is not None else self._settings
+        return get_secret(VISION_KEY, s) is not None
+
+    def complete_vision(self, repo, purpose, image_paths, system, user_text,
+                        schema=None, listing_id=None, media_id=None):
+        """Send one or more LOCAL images + a prompt to GPT-5 vision and return the
+        parsed JSON dict (or None on degrade/error). Logs the attempt AT SEND TIME (I3).
+
+        ``image_paths`` is a list of local file paths (the engine decides how many —
+        single-image or whole-listing). Never raises."""
+        paths = [p for p in (image_paths or []) if p]
+        if repo is not None:
+            repo.log_decision(DecisionLog(              # AT SEND TIME (before the request)
+                event_type="outbound_vision",
+                summary=f"Sent {len(paths)} local photo(s) to OpenAI ({self.model}) for {purpose}.",
+                listing_id=listing_id,
+                # never the key, never the image bytes — only what is auditable + safe
+                payload={"provider": "openai", "model": self.model, "purpose": purpose,
+                         "listing_id": listing_id, "media_id": media_id, "images": len(paths)},
+            ))
+        key = get_secret(VISION_KEY, self._settings)
+        if not key or not paths:
+            return None
+        try:
+            from openai import OpenAI
+
+            content = [{"type": "text", "text": user_text}]
+            for p in paths:
+                content.append({"type": "image_url", "image_url": {"url": _data_uri(p)}})
+            messages = []
+            if system:
+                messages.append({"role": "system", "content": system})
+            messages.append({"role": "user", "content": content})
+
+            if schema is not None:
+                response_format = {"type": "json_schema",
+                                   "json_schema": {"name": "vision", "schema": schema, "strict": True}}
+            else:
+                response_format = {"type": "json_object"}
+
+            # timeout + bounded retries so a stalled call degrades (caught below) instead
+            # of hanging the analysis forever (G10 freeze fix). key -> OpenAI ONLY, never logged.
+            client = OpenAI(api_key=key, timeout=120.0, max_retries=1)
+            resp = client.chat.completions.create(
+                model=self.model, messages=messages, response_format=response_format)
+            raw = resp.choices[0].message.content
+            return json.loads(raw) if raw else None
+        except Exception:
+            return None                                 # the attempt was logged; caller degrades
+
+    def complete_text(self, repo, purpose, system, user_text, listing_id=None, media_id=None):
+        """A TEXT-ONLY completion (no image leaves the machine) — used for the image-blind
+        caption graft (render prose from the surviving features so it cannot outrun the
+        evidence). Logged as an outbound_vision call with images=0. Returns text or None."""
+        if repo is not None:
+            repo.log_decision(DecisionLog(
+                event_type="outbound_vision",
+                summary=f"Text-only vision-caption render ({self.model}) for {purpose} (no image sent).",
+                listing_id=listing_id,
+                payload={"provider": "openai", "model": self.model, "purpose": purpose,
+                         "listing_id": listing_id, "media_id": media_id, "images": 0},
+            ))
+        key = get_secret(VISION_KEY, self._settings)
+        if not key or not (user_text or "").strip():
+            return None
+        try:
+            from openai import OpenAI
+
+            messages = []
+            if system:
+                messages.append({"role": "system", "content": system})
+            messages.append({"role": "user", "content": user_text})
+            client = OpenAI(api_key=key, timeout=120.0, max_retries=1)   # bounded (freeze fix)
+            resp = client.chat.completions.create(model=self.model, messages=messages)
+            return (resp.choices[0].message.content or "").strip() or None
+        except Exception:
+            return None
+
+
+def get_vision_provider(settings, model=None):
+    """The active vision provider — OpenAI when a key is present, else a Null provider
+    whose calls no-op (graceful degrade)."""
+    if get_secret(VISION_KEY, settings) is not None:
+        return OpenAIVisionProvider(settings, model=model)
+    return NullVisionProvider()

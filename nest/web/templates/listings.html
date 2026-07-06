@@ -128,18 +128,31 @@
     <div class="lgrid">
     {% for row in rows %}
       {% set l = row.listing %}{% set s = row.score %}
-      {% set img = l.attributes.get('image') %}
       {% set ba = l.attributes.get('baths') %}
       {% set ptype = l.attributes.get('property_type') %}
       <article class="lcard {{ 'blocked' if s and s.blocked else '' }} {{ 'fossil' if l.status == 'rejected' else '' }}">
-        <a class="lmedia" href="/listings/{{ l.id }}">
-          {% if img %}<img src="{{ img }}" loading="lazy" alt="listing photo">
-          {% else %}<div class="noimg">&#127961;</div>{% endif %}
+        <div class="lmedia">
+          {% if row.photos %}
+          <div class="carousel" data-n="{{ row.photos|length }}">
+            <div class="ctrack">
+              {% for ph in row.photos %}
+              <a class="cslide" href="/listings/{{ l.id }}" tabindex="{{ 0 if loop.first else -1 }}">
+                <img src="{{ ph.local or ph.url }}" data-fallback="{{ ph.url }}" loading="lazy" alt="listing photo {{ loop.index }}">
+              </a>
+              {% endfor %}
+            </div>
+            {% if row.photos|length > 1 %}
+            <button type="button" class="cnav prev" aria-label="Previous photo">&#8249;</button>
+            <button type="button" class="cnav next" aria-label="Next photo">&#8250;</button>
+            <div class="cdots">{% for ph in row.photos %}<i{% if loop.first %} class="on"{% endif %}></i>{% endfor %}</div>
+            {% endif %}
+          </div>
+          {% else %}<a class="noimg" href="/listings/{{ l.id }}">&#127961;</a>{% endif %}
           {% if l.attributes.get('featured') %}<span class="lbadge feat">Featured</span>{% endif %}
           {% if l.is_no_fee is true %}<span class="lbadge nofee">No&nbsp;fee</span>{% endif %}
           {% if row.fold %}<span class="lbadge fold">&#9636;&nbsp;{{ row.fold.n }}</span>{% endif %}
           <span class="lfit">{{ m.fit_pill(s) }}</span>
-        </a>
+        </div>
         <div class="lbody">
           <div class="lprice">
             {% if l.rent and l.rent > 0 %}{{ l.rent|money }}{% else %}&mdash;{% endif %}

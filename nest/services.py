@@ -461,6 +461,32 @@ def commute_for_rows(repo: Repository, rows: list, settings=None, mode="transit"
     return rows
 
 
+def media_web_src(local_path):
+    """A downloaded media file's ``local_path`` -> the ``/media/<name>`` route URL, or
+    None if it hasn't been downloaded yet (gen9.1 local-first serving)."""
+    import os
+    return ("/media/" + os.path.basename(local_path)) if local_path else None
+
+
+def _attach_pin_photos(repo: Repository, pins, rows, per_limit=8):
+    """gen9.1: give each map pin up to ``per_limit`` gallery photos for the popup
+    carousel — local-first src + the CDN url as the client-side fallback. A pin with no
+    gallery falls back to its single search thumbnail (never invents an image)."""
+    if not pins:
+        return
+    gmap = repo.gallery_photos([p["id"] for p in pins], per_limit=per_limit)
+    listings = {row["listing"].id: row["listing"] for row in rows}
+    for p in pins:
+        photos = [{"local": media_web_src(m["local_path"]), "url": m["source_url"]}
+                  for m in (gmap.get(p["id"]) or [])]
+        if not photos:
+            lst = listings.get(p["id"])
+            url = lst.attributes.get("image") if lst else None
+            if url:
+                photos = [{"local": media_web_src(lst.attributes.get("image_local")), "url": url}]
+        p["photos"] = photos
+
+
 def map_rows(repo: Repository, statuses=None, filters=None, mode="transit") -> dict:
     """Map-ready data: the SAME ranked_grouped rows the list shows (fold-after-filter),
     each with coords + a per-row honesty_state (a fold takes its WORST member's state)
@@ -493,6 +519,7 @@ def map_rows(repo: Repository, statuses=None, filters=None, mode="transit") -> d
             "honesty_state": state, "fold_n": row["fold"]["n"] if row.get("fold") else 0,
             "members": members, "commute": row.get("commute"),
         })
+    _attach_pin_photos(repo, pins, rows)     # gen9.1: popup-carousel photos (local-first)
     # Mark the single best-fit pin (highest fit among the non-blocked, un-flagged), so
     # T2's "highlight = best-fit" mirrors the ranking she already trusts. Blocked and
     # unverified pins are never eligible to be the celebrated best pin.

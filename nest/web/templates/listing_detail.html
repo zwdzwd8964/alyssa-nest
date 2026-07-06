@@ -14,6 +14,26 @@
     <div class="detail-score">{{ m.fit_pill(score) }}</div>
   </header>
 
+  {% if photos %}
+  <section class="gallery" data-n="{{ photos|length }}" tabindex="0" aria-label="Listing photos">
+    <div class="gmain">
+      <div class="gtrack">
+        {% for ph in photos %}<img class="gslide" src="{{ ph.local or ph.url }}" data-fallback="{{ ph.url }}" loading="lazy" alt="photo {{ loop.index }}">{% endfor %}
+      </div>
+      {% if photos|length > 1 %}
+      <button type="button" class="gnav prev" aria-label="Previous photo">&#8249;</button>
+      <button type="button" class="gnav next" aria-label="Next photo">&#8250;</button>
+      <div class="gcount"><span class="gcur">1</span> / {{ photos|length }}</div>
+      {% endif %}
+    </div>
+    {% if photos|length > 1 %}
+    <div class="gthumbs">
+      {% for ph in photos %}<img class="gthumb{% if loop.first %} on{% endif %}" data-i="{{ loop.index0 }}" src="{{ ph.local or ph.url }}" data-fallback="{{ ph.url }}" loading="lazy" tabindex="0" role="button" aria-label="Show photo {{ loop.index }}" alt="">{% endfor %}
+    </div>
+    {% endif %}
+  </section>
+  {% endif %}
+
   {% if fb == 'ok' %}
   <div class="toast">Thanks — your feedback updated the preference model and re-ranked everything.
     See <a href="/memory">Memory</a> for exactly what changed.</div>

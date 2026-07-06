@@ -173,6 +173,31 @@ class Repository:
         finally:
             conn.close()
 
+    def gallery_photos(self, listing_ids, per_limit=None) -> dict:
+        """{listing_id: [{'source_url','local_path'} …]} for variant='gallery', ordered
+        by position (nulls last). ``per_limit`` caps photos per listing (None = all).
+        Hydrates the list/detail/map carousels (gen9.1)."""
+        ids = [int(i) for i in listing_ids if i is not None]
+        if not ids:
+            return {}
+        conn = self._conn()
+        try:
+            ph = ",".join("?" for _ in ids)
+            rows = conn.execute(
+                "SELECT listing_id, source_url, local_path FROM listing_media "
+                "WHERE variant='gallery' AND listing_id IN (%s) "
+                "ORDER BY listing_id, position IS NULL, position, id" % ph,
+                tuple(ids),
+            ).fetchall()
+        finally:
+            conn.close()
+        out: dict = {}
+        for row in rows:
+            bucket = out.setdefault(row["listing_id"], [])
+            if per_limit is None or len(bucket) < per_limit:
+                bucket.append({"source_url": row["source_url"], "local_path": row["local_path"]})
+        return out
+
     def get_listing_by_url(self, url: str) -> Optional[Listing]:
         """The earliest listing stored under this exact url, or None. Used to
         dedupe/enrich captures (a detail capture finds the search-created stub)."""

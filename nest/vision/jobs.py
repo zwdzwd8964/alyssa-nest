@@ -1,0 +1,87 @@
+"""G10 — single-flight background job runner for vision analysis.
+
+A long GPT-5-vision run must never block the web worker. Routes hand the work to
+``start(...)``, which runs it in a daemon thread; the Lab polls ``status()`` for live
+progress and can ``stop()`` it. ONE job at a time — a second request is refused
+('busy') instead of piling up (which is what froze the single-worker server + ran up
+cost). In-process + in-memory is the right size for this local, single-worker app.
+"""
+import threading
+import time
+
+_lock = threading.Lock()
+_job = None   # the current/last job dict, or None
+
+
+def _snapshot():
+    if not _job:
+        return None
+    snap = {k: v for k, v in _job.items() if k != "cancel"}
+    snap["elapsed"] = round((_job.get("ended") or time.time()) - _job.get("started", time.time()))
+    return snap
+
+
+def status():
+    """A JSON-safe snapshot of the current/last job (without the cancel Event), or None."""
+    with _lock:
+        return _snapshot()
+
+
+def running():
+    with _lock:
+        return bool(_job and _job["status"] == "running")
+
+
+def stop():
+    """Signal the running job to cancel (it stops between photos). Returns True if signalled."""
+    with _lock:
+        if _job and _job["status"] == "running":
+            _job["cancel"].set()
+            return True
+        return False
+
+
+def start(kind, label, total, run):
+    """Run ``run(cancel, bump)`` in a daemon thread IF no job is running.
+
+    ``run`` does the work, checking ``cancel.is_set()`` between units and calling
+    ``bump(n=1)`` to advance progress. Returns ``(True, snapshot)`` or ``(False, 'busy')``.
+    """
+    global _job
+    with _lock:
+        if _job and _job["status"] == "running":
+            return False, "busy"
+        cancel = threading.Event()
+        job = {"kind": kind, "label": label, "total": int(total or 0), "done": 0,
+               "status": "running", "error": None, "started": time.time(),
+               "ended": None, "cancel": cancel}
+        _job = job                      # captured below so a later job can't be clobbered
+
+    def bump(n=1):
+        with _lock:
+            if job["status"] == "running":
+                job["done"] += n
+
+    def worker():
+        fin = "error"
+        try:
+            run(cancel, bump)
+            fin = "stopped" if cancel.is_set() else "done"
+        except Exception as exc:        # surface any failure to the Lab, never crash the thread
+            with _lock:
+                job["error"] = str(exc)[:240]
+        finally:                        # ALWAYS leave a terminal status — never stuck 'running'
+            with _lock:
+                job["status"] = fin
+                job["ended"] = time.time()
+
+    try:
+        threading.Thread(target=worker, daemon=True).start()
+    except BaseException:               # a failed launch must not leave the guard stuck 'running'
+        with _lock:
+            job["status"] = "error"
+            job["error"] = "could not start worker thread"
+            job["ended"] = time.time()
+        raise
+    with _lock:
+        return True, _snapshot()

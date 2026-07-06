@@ -77,6 +77,30 @@
   // blocked renders on top; then best-fit; then liked/saved; then the rest.
   function zrank(p){ return p.honesty_state==='blocked' ? 4 : (p.best ? 3 : ((p.status==='liked'||p.status==='saved') ? 2 : 1)); }
 
+  function photoHTML(p){
+    var ph = p.photos || []; if(!ph.length) return '';
+    function a(s){ return esc(s).replace(/"/g,'&quot;'); }   // attribute-safe (esc() misses ")
+    var slides = ph.map(function(x,k){
+      return '<img class="ppslide" src="'+a(x.local||x.url)+'" data-fallback="'+a(x.url)+'"'+(k?' hidden':'')+' alt="">';
+    }).join('');
+    var nav = ph.length>1
+      ? '<button type="button" class="ppnav prev" aria-label="previous">&#8249;</button>'
+        +'<button type="button" class="ppnav next" aria-label="next">&#8250;</button>'
+        +'<span class="ppcount">1/'+ph.length+'</span>'
+      : '';
+    return '<div class="ppcar" data-i="0" data-n="'+ph.length+'">'+slides+nav+'</div>';
+  }
+  // popup carousel arrows — delegated, since popups are built on demand into the page DOM
+  document.addEventListener('click', function(e){
+    var b = e.target.closest && e.target.closest('.ppnav'); if(!b) return;
+    e.preventDefault();
+    var car = b.closest('.ppcar'); if(!car) return;
+    var n = parseInt(car.dataset.n,10)||1, i = parseInt(car.dataset.i,10)||0;
+    i = (i + (b.classList.contains('next')?1:-1) + n) % n; car.dataset.i = i;
+    car.querySelectorAll('.ppslide').forEach(function(s,k){ s.hidden = (k!==i); });
+    var cc = car.querySelector('.ppcount'); if(cc) cc.textContent = (i+1)+'/'+n;
+  });
+
   function popupHTML(p){
     var c = p.commute || {};
     var flags = { verified:'', unverified:' · <b>unverified</b>', blocked:' · <b>deal-breaker</b>', none:'' }[p.honesty_state] || '';
@@ -84,6 +108,7 @@
              + (p.status==='liked'?'<span class="ptag liked">liked</span>':'')
              + (p.status==='saved'?'<span class="ptag saved">saved</span>':'');
     return '<div class="pop">'
+      + photoHTML(p)
       + '<div class="pt">'+esc(p.title)+tags+'</div>'
       + '<div class="pm">'+money(p.rent)+'/mo · '+esc(p.neighborhood)+flags+'</div>'
       + (p.fold_n>1 ? '<div class="pf">▤ '+p.fold_n+' folded sources</div>' : '')

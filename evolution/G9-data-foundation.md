@@ -5,6 +5,17 @@
 **This is the supply-side prerequisite that makes the G8 "brain" actually pay off** — G8 reasons over
 listing text, and the text is almost entirely missing today (§0). Roadmap re-ordering in §9.
 
+> **⚠ ERRATUM (2026-07-06, post-ship — this spec's §2 pre-build assumption was wrong; kept for lineage per
+> I6, corrected here not rewritten).** The RSC financial shape is **NESTED under a `pricing` object**
+> (`price` / `securityDeposit` / `netEffectiveRent` / `monthsFree` / `moveInFees[]`; broker fee + `is_no_fee`
+> are **derived** from `moveInFees`) plus `propertyHistory[].rentalEventsOfInterest[]` and
+> `media.photos[].key`, with top-level scalars `bedroomCount` / `fullBathroomCount`+`halfBathroomCount` /
+> `livingAreaSize` / `yearBuilt` / `daysOnMarket` / `onMarketAt` / `listingId` / `geoCenter`. The flat
+> `grossRent` / `brokerFee` / `noFee` / `sqft` / `floor` keys named in §2 **do not exist** on the real page.
+> The eval corpus was **248 captures / 68 detail pages**, not "213". Tournament winner = **Block-Specialist
+> 89 + grafts** (a cross-validating strategy). **Source of truth: `nest/sources/se_detail.py`** and the
+> `EVOLUTION_LOG.md` G9 entry; `DATA_COLLECTION_NORTH_STAR.md` §3 was corrected to match.
+
 - **Generation ID:** G9
 - **Parent version:** G8 (LLM-assisted feature enrichment + new explainable scoring engine) → committed
   lineage `…→G6→G6.1→G7→G8`.

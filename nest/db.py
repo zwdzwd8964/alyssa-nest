@@ -217,6 +217,31 @@ CREATE TABLE IF NOT EXISTS transit_proximity (            -- precomputed subway 
     UNIQUE(building_id, station, lines)
 );
 
+-- G10 vision engine: grounded per-image analysis of the local photo archive. One
+-- row per (listing_media, engine, model) — cached by the image content_hash so each
+-- image is analyzed once per engine (re-runs reuse it). caption + features_json
+-- (each feature carries basis observed|inferred + confidence + cue + source photo,
+-- I2) + a labelled subjective appeal estimate (I5, NOT wired to ranking this gen).
+-- parse_status='raw_only' records an image we could not analyze (fail-soft).
+CREATE TABLE IF NOT EXISTS media_vision (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    media_id       INTEGER NOT NULL REFERENCES listing_media(id),
+    listing_id     INTEGER NOT NULL REFERENCES listings(id),
+    engine         TEXT    NOT NULL,                    -- vision engine name (tournament finalist)
+    model          TEXT    NOT NULL DEFAULT '',         -- gpt-5 | gpt-5-mini | ...
+    content_hash   TEXT    NOT NULL DEFAULT '',         -- image bytes hash (the cache key)
+    room_type      TEXT    NOT NULL DEFAULT '',
+    caption        TEXT    NOT NULL DEFAULT '',
+    features_json  TEXT    NOT NULL DEFAULT '[]',        -- JSON: [{name,value,basis,confidence,cue}]
+    appeal         REAL,                                 -- subjective 0-100 estimate (labelled)
+    appeal_cues    TEXT    NOT NULL DEFAULT '[]',        -- JSON: the cues the estimate rests on
+    parse_status   TEXT    NOT NULL DEFAULT 'analyzed',  -- analyzed | raw_only
+    engine_version TEXT    NOT NULL DEFAULT '',
+    analyzed_at    TEXT    NOT NULL,
+    created_at     TEXT    NOT NULL,
+    UNIQUE(media_id, engine, model, content_hash)
+);
+
 CREATE INDEX IF NOT EXISTS idx_scores_listing ON scores(listing_id);
 CREATE INDEX IF NOT EXISTS idx_feedback_listing ON feedback_events(listing_id);
 CREATE INDEX IF NOT EXISTS idx_listings_status ON listings(status);
@@ -231,6 +256,9 @@ CREATE INDEX IF NOT EXISTS idx_snapshots_hash ON listing_snapshots(content_hash)
 CREATE INDEX IF NOT EXISTS idx_media_listing ON listing_media(listing_id);
 CREATE INDEX IF NOT EXISTS idx_prophist_unit ON property_history(unit_id);
 CREATE INDEX IF NOT EXISTS idx_transit_building ON transit_proximity(building_id);
+CREATE INDEX IF NOT EXISTS idx_media_vision_media ON media_vision(media_id);
+CREATE INDEX IF NOT EXISTS idx_media_vision_listing ON media_vision(listing_id);
+CREATE INDEX IF NOT EXISTS idx_media_vision_engine ON media_vision(engine);
 """
 
 
@@ -240,6 +268,9 @@ def connect() -> sqlite3.Connection:
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
+    # A background vision job (G10) writes from its own thread while web requests read;
+    # wait (don't instantly error) for a brief lock instead of raising "database is locked".
+    conn.execute("PRAGMA busy_timeout = 8000")
     return conn
 
 

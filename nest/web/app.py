@@ -8,6 +8,7 @@ Every route is a thin adapter over ``repository`` / ``services`` / ``feedback``.
 from __future__ import annotations
 
 import json
+import os
 import time
 from contextlib import asynccontextmanager
 from math import ceil
@@ -15,12 +16,12 @@ from typing import Optional
 from urllib.parse import urlencode
 
 from fastapi import FastAPI, Query, Request
-from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
 from .. import services, suggestions
-from ..config import APP_NAME, BASE_DIR, STATIC_DIR, TEMPLATES_DIR, get_secret
+from ..config import APP_NAME, BASE_DIR, DATA_DIR, STATIC_DIR, TEMPLATES_DIR, get_secret
 from ..feedback import apply_feedback
 from ..models import FEEDBACK_KINDS, PREFERENCE_TIERS, SUGGESTION_TAGS, Listing, utcnow_iso
 from ..repository import Repository
@@ -308,6 +309,41 @@ def _active_chips(request: Request) -> list:
     return chips
 
 
+# ---------------------------------------------------------------------------
+# gen9.1 — local-first photo serving + list / detail / map carousels
+# ---------------------------------------------------------------------------
+_MEDIA_DIR = DATA_DIR / "media"
+CARD_PHOTOS = 8   # max photos in a list/map card carousel; the detail page shows all
+
+
+@app.get("/media/{name}")
+def media_file(name: str):
+    """Serve a downloaded listing photo from the local media store. Path-safe: only a
+    bare filename is accepted (no separators / '..'); a miss returns 404 so the client's
+    data-fallback quietly swaps in the original CDN url. Local-first serving (gen9.1)."""
+    if not name or "/" in name or "\\" in name or os.path.basename(name) != name:
+        return Response(status_code=404)
+    path = _MEDIA_DIR / name
+    if path.is_file():
+        return FileResponse(str(path), headers={"Cache-Control": "public, max-age=604800"})
+    return Response(status_code=404)
+
+
+def _photos_for(repo_, listing, gmap=None, limit=None):
+    """[{local, url}] for a listing: variant='gallery' photos (local-first, capped at
+    ``limit``; None = all), else the single search thumbnail. ``gmap`` is a pre-fetched
+    {id: media} batch (list/map); when None we fetch this one listing (detail)."""
+    if gmap is None:
+        gmap = repo_.gallery_photos([listing.id], per_limit=limit)
+    photos = [{"local": services.media_web_src(m["local_path"]), "url": m["source_url"]}
+              for m in (gmap.get(listing.id) or [])]
+    if not photos:
+        url = listing.attributes.get("image")
+        if url:
+            photos = [{"local": services.media_web_src(listing.attributes.get("image_local")), "url": url}]
+    return photos
+
+
 @app.get("/", response_class=HTMLResponse)
 def home(request: Request, status: str = "shortlist",
          price_min: str = "", price_max: str = "",
@@ -370,6 +406,11 @@ def home(request: Request, status: str = "shortlist",
     pages = max(1, ceil(total / PER_PAGE))
     page = max(1, min(page, pages))
     page_rows = rows[(page - 1) * PER_PAGE: page * PER_PAGE]
+    # gen9.1: hydrate up to CARD_PHOTOS gallery photos per visible card (one batched
+    # query), local-first with a CDN fallback — only the paginated slice, never all 619.
+    _gmap = r.gallery_photos([row["listing"].id for row in page_rows], per_limit=CARD_PHOTOS)
+    for row in page_rows:
+        row["photos"] = _photos_for(r, row["listing"], gmap=_gmap, limit=CARD_PHOTOS)
     qp = [(k, v) for k, v in request.query_params.multi_items() if k != "page"]
     pager = {"page": page, "pages": pages, "total": total, "per_page": PER_PAGE,
              "qs": urlencode(qp), "params": qp, "window": _page_window(page, pages)}
@@ -633,6 +674,7 @@ def listing_detail(request: Request, listing_id: int, fb: str = ""):
     score = r.latest_score(listing_id)
     return templates.TemplateResponse(request, "listing_detail.html", _ctx(
         request, listing=listing, score=score,
+        photos=_photos_for(r, listing),            # gen9.1: full gallery (local-first)
         groups=_breakdown_by_tier(score),
         feedback_history=r.list_feedback(listing_id),
         reject_reason=r.latest_reject_reason(listing_id),
@@ -1249,6 +1291,153 @@ async def coverage_backfill(request: Request):
         conn.close()
     services.rescore_all(r, reason="g9 archive backfill")
     return RedirectResponse("/develop/coverage", status_code=303)
+
+
+def _vision_photo_src(local_path):
+    """Web src for a locally-stored gallery photo, reusing the /media/<name> route."""
+    if not local_path:
+        return None
+    return "/media/" + os.path.basename(str(local_path).replace("\\", "/"))
+
+
+@app.get("/develop/vision", response_class=HTMLResponse)
+def vision_lab(request: Request, listing_id: int = 0, model: str = ""):
+    """G10 Vision Lab — an engine-testing workbench (NOT a product surface). Shows, for a
+    chosen listing, each finalist engine's grounded per-photo output (caption + observed/
+    inferred features + red flags + labelled appeal) side by side, plus the corpus report.
+    GET makes NO vision calls (safe to refresh) — it reads only cached results (§4)."""
+    import json as _json
+
+    from ..vision import available_vision_engines, provider as _vp
+    from ..vision import store as _vstore
+
+    r = repo()
+    settings = r.get_settings()
+    model = model or settings.get("vision_model") or _vp.DEFAULT_MODEL
+    engines = available_vision_engines()
+
+    conn = r._conn()
+    try:
+        # listings that have local gallery photos (the picker)
+        pickable = [dict(row) for row in conn.execute(
+            "SELECT l.id, l.address, COUNT(m.id) n FROM listings l "
+            "JOIN listing_media m ON m.listing_id=l.id AND m.variant='gallery' AND m.local_path IS NOT NULL "
+            "GROUP BY l.id ORDER BY l.id DESC LIMIT 300").fetchall()]
+        cov = _vstore.coverage(conn)
+        listing = r.get_listing(listing_id) if listing_id else None
+        photos, by_engine = [], {}
+        if listing is not None:
+            media = [dict(m) for m in conn.execute(
+                "SELECT id, local_path, source_url, position FROM listing_media "
+                "WHERE listing_id=? AND variant='gallery' AND local_path IS NOT NULL ORDER BY position, id",
+                (listing_id,)).fetchall()]
+            photos = [{"media_id": m["id"], "src": _vision_photo_src(m["local_path"]),
+                       "cdn": m["source_url"]} for m in media]
+            for eng in engines:
+                results = {res["media_id"]: res for res in _vstore.list_listing_vision(conn, listing_id, eng, model)}
+                by_engine[eng] = {"per_media": results,
+                                  "analyzed": sum(1 for v in results.values() if v.get("parse_status") == "analyzed")}
+    finally:
+        conn.close()
+
+    report = settings.get("vision_corpus_report")
+    if isinstance(report, str):
+        try:
+            report = _json.loads(report)
+        except (TypeError, ValueError):
+            report = None
+
+    from ..vision import jobs as _vjobs
+    return templates.TemplateResponse(request, "vision.html", _ctx(
+        request, engines=engines, model=model, models=list(_vp.SUPPORTED_MODELS),
+        vision_available=_vp.available_vision(settings), pickable=pickable, listing=listing,
+        photos=photos, by_engine=by_engine, cov=cov, report=report,
+        job=_vjobs.status(), busy=request.query_params.get("busy"),
+    ))
+
+
+@app.post("/develop/vision/analyze")
+async def vision_analyze(request: Request):
+    """Kick off per-listing vision analysis as a BACKGROUND job (single-flight) — it runs
+    in a daemon thread so it NEVER blocks the web worker; the Lab polls progress + can Stop
+    it. Cache-first (repeats free), every call logged. Only one vision job at a time."""
+    from ..vision import analyze_listing, available_vision_engines, jobs
+    from ..vision import provider as _vp
+    from ..vision.engines import _gallery_media
+
+    form = await request.form()
+    listing_id = _int(form.get("listing_id")) or 0
+    engine = (form.get("engine") or "").strip()
+    which = [engine] if engine and engine != "__all__" else available_vision_engines()
+    r0 = repo()
+    model = (form.get("model") or "").strip() or r0.get_settings().get("vision_model") or _vp.DEFAULT_MODEL
+    qs = f"?listing_id={listing_id}&model={model}"
+
+    if listing_id and which:
+        conn = r0._conn()
+        try:
+            nphotos = len(_gallery_media(conn, listing_id))
+        finally:
+            conn.close()
+
+        def run(cancel, bump):
+            rr = repo()                          # the thread gets its OWN repo / db connections
+            for eng in which:
+                if cancel.is_set():
+                    break
+                analyze_listing(rr, listing_id, engine_name=eng, model=model,
+                                cancel=cancel, progress=bump)
+
+        ok, _snap = jobs.start("analyze", f"#{listing_id} · {len(which)} engine(s)",
+                               nphotos * len(which), run)
+        if not ok:
+            qs += "&busy=1"
+    return RedirectResponse("/develop/vision" + qs, status_code=303)
+
+
+@app.post("/develop/vision/eval")
+async def vision_eval(request: Request):
+    """Run the CORPUS-WIDE per-engine measurement as a BACKGROUND job (single-flight,
+    cancellable) — grounded accuracy / fabrication / coverage over the sampled photos.
+    Cache-first + logged. Never blocks the web worker."""
+    from ..vision import available_vision_engines, run_corpus_eval, jobs
+    from ..vision import provider as _vp
+
+    form = await request.form()
+    r0 = repo()
+    model = (form.get("model") or "").strip() or r0.get_settings().get("vision_model") or _vp.DEFAULT_MODEL
+    engines = [e for e in available_vision_engines() if e != "vision_baseline_v1"]
+    n_sample = 48
+    from ..vision.evaluation import _target_media
+    conn = r0._conn()
+    try:
+        n_targets = len(_target_media(conn, n_sample))     # DB-only (no vision calls) — safe inline
+    finally:
+        conn.close()
+
+    def run(cancel, bump):
+        rr = repo()
+        run_corpus_eval(rr, engines, model, n=n_sample, cancel=cancel, progress=bump)
+
+    ok, _snap = jobs.start("eval", f"corpus eval · {len(engines)} engines",
+                           n_targets * len(engines), run)
+    return RedirectResponse("/develop/vision" + ("?busy=1" if not ok else ""), status_code=303)
+
+
+@app.post("/develop/vision/stop")
+async def vision_stop(request: Request):
+    """Signal the running vision job to cancel (it stops between photos, keeping what's done)."""
+    from ..vision import jobs
+    jobs.stop()
+    form = await request.form()
+    return RedirectResponse(form.get("next") or "/develop/vision", status_code=303)
+
+
+@app.get("/develop/vision/status")
+def vision_status():
+    """Live job progress for the Lab's poller (JSON). Cheap; makes NO vision calls."""
+    from ..vision import jobs
+    return JSONResponse(jobs.status() or {"status": "idle"})
 
 
 @app.post("/develop/enrich")

@@ -55,6 +55,7 @@
           Inbox{% if inbox_new %} <b class="ct">{{ inbox_new }}</b>{% endif %}</a>
         <a class="tab{% if path.startswith('/develop/sync') %} on{% endif %}" href="/develop/sync">Sync</a>
         <a class="tab{% if path.startswith('/develop/coverage') %} on{% endif %}" href="/develop/coverage">Data</a>
+        <a class="tab{% if path.startswith('/develop/vision') %} on{% endif %}" href="/develop/vision">Vision</a>
         <a class="tab{% if path.startswith('/develop/eval') %} on{% endif %}" href="/develop/eval">Eval</a>
       {% else %}
         <span class="ctxstrip">Preferences &mdash; Alyssa's settings, hers to tune</span>
@@ -109,6 +110,65 @@
         sync();
       }
     }
+  })();
+  </script>
+
+  <!-- gen9.1: local-first image fallback + list/detail photo carousels -->
+  <script>
+  (function () {
+    // If a local /media/ image 404s, quietly swap in the original CDN url. The error
+    // event doesn't bubble, so listen in the capture phase; runs once per image.
+    document.addEventListener('error', function (e) {
+      var img = e.target;
+      if (img && img.tagName === 'IMG' && img.dataset && img.dataset.fallback
+          && img.src !== img.dataset.fallback) {
+        img.src = img.dataset.fallback;
+      }
+    }, true);
+
+    document.addEventListener('DOMContentLoaded', function () {
+      // ---- list / map-card mini carousels ----
+      document.querySelectorAll('.carousel').forEach(function (car) {
+        var track = car.querySelector('.ctrack');
+        var n = parseInt(car.dataset.n, 10) || 1, i = 0;
+        var dots = car.querySelectorAll('.cdots i');
+        var slides = car.querySelectorAll('.cslide');
+        function go(d) {
+          i = (i + d + n) % n;
+          if (track) track.style.transform = 'translateX(-' + (i * 100) + '%)';
+          dots.forEach(function (x, k) { x.classList.toggle('on', k === i); });
+          slides.forEach(function (s, k) { s.tabIndex = (k === i ? 0 : -1); });
+        }
+        var pv = car.querySelector('.cnav.prev'), nx = car.querySelector('.cnav.next');
+        if (pv) pv.addEventListener('click', function (e) { e.preventDefault(); e.stopPropagation(); go(-1); });
+        if (nx) nx.addEventListener('click', function (e) { e.preventDefault(); e.stopPropagation(); go(1); });
+      });
+
+      // ---- detail-page gallery (main + thumbnail strip) ----
+      document.querySelectorAll('.gallery').forEach(function (g) {
+        var track = g.querySelector('.gtrack');
+        var n = parseInt(g.dataset.n, 10) || 1, i = 0;
+        var cur = g.querySelector('.gcur'), thumbs = g.querySelectorAll('.gthumb');
+        function set(k) {
+          i = (k + n) % n;
+          if (track) track.style.transform = 'translateX(-' + (i * 100) + '%)';
+          if (cur) cur.textContent = i + 1;
+          thumbs.forEach(function (t, j) { t.classList.toggle('on', j === i); });
+          var on = thumbs[i]; if (on && on.scrollIntoView) on.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+        }
+        var pv = g.querySelector('.gnav.prev'), nx = g.querySelector('.gnav.next');
+        if (pv) pv.addEventListener('click', function () { set(i - 1); });
+        if (nx) nx.addEventListener('click', function () { set(i + 1); });
+        thumbs.forEach(function (t) {
+          function pick() { set(parseInt(t.dataset.i, 10) || 0); }
+          t.addEventListener('click', pick);
+          t.addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(); } });
+        });
+        g.addEventListener('keydown', function (e) {
+          if (e.key === 'ArrowLeft') { set(i - 1); } else if (e.key === 'ArrowRight') { set(i + 1); }
+        });
+      });
+    });
   })();
   </script>
 </body>

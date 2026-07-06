@@ -756,3 +756,68 @@ Conventions:
 - **Next-generation recommendation:** the deferred leaves (image download, NYC Open-Data enrichment, capture-UX) →
   then **G10 preference elicitation** (learn her tastes by asking) + richer feedback capture, now sitting on real
   listing data. The G8 eval harness stays the gate throughout.
+
+---
+
+### G10 — Vision engine: read / understand / evaluate listing photos (module + Vision Lab)
+
+- **Generation ID:** G10
+- **Parent version(s):** G9 (+ the working-tree G9.1 local-media pipeline: ~2221 photos downloaded to `data/media/`,
+  1721 `listing_media` rows with `local_path`) → lineage `…→G8→G9→(G9.1)→G10`.
+- **Child variants:** 8 competing GPT-5-vision engine designs in a Pick tournament (§2) — single-pass / two-stage /
+  schema-first / evidence-cited / whole-listing / prefilter-hybrid / self-critique / calibration-forward. The AI
+  narrowed to **3 finalists the director tests hands-on** (the G10 correction — AI does NOT auto-pick one).
+- **Mutation description (§5 domain / data-intelligence):** a self-contained `nest/vision/` module that turns the
+  local photo archive into GROUNDED per-image caption + structured features (each `{value, basis: observed|inferred,
+  confidence, cue}`) + a labelled subjective appeal, rolled up to a listing visual profile with honest coverage gaps.
+  - *Provider (`nest/vision/provider.py`):* OpenAI GPT-5 vision, ONE logged `outbound_vision` choke-point (logs at
+    send time; key + image bytes never echoed), gpt-5 default / gpt-5-mini switchable, graceful degrade, a text-only
+    caption path (the image-blind graft). *Store:* a new `media_vision` table (cached by image content-hash — each
+    image analyzed once per engine+model) + a `listings.attributes.vision_profile.<engine>` rollup (namespaced).
+  - *The 3 finalists* (`nest/vision/finalists.py`), the head-judge's 3 orthogonal grounding philosophies — because
+    (verified in code) pixels have NO exogenous ground truth like G8's broker prose, so a gate must do something
+    genuinely different: **`vision_refuter_v1`** (propose → independent pixel RE-LOOK that can only demote → default
+    REFUTE), **`vision_ledger_v1`** (judgment-free evidence registry → cite-only extraction with no field to invent
+    an object), **`vision_atlas_v1`** (whole-listing council: native cross-photo dedupe / conflict / coverage +
+    single-photo vision re-checks). All share the universal grafts: inherently-inferential axes (condition /
+    natural_light / view_quality / layout) FORCED to `basis='inferred'`; confidence capped at 0.7 on inferred +
+    fine material/appliance observed; the image-blind caption (prose rendered from surviving features, image
+    withheld); a labelled non-ranking appeal. The honest single-pass `vision_baseline_v1` stays as the control.
+  - *Vision Lab (`/develop/vision`, Develop **Vision** tab):* an engine workbench (NOT a product surface) — a
+    photo × engine matrix with observed (green) / inferred (amber) / red-flag (red) chips + cues on hover, an
+    engine + model selector, on-demand cached analysis, and the corpus report. GET makes zero vision calls.
+- **Mode:** Pick tournament (8 → **3 finalists → the DIRECTOR tests hands-on → the director picks**). North Star v1.4
+  + data sub-charter §5 (images = personal-use archive, never redistributed); no amendment (I2/I5/I1/I3 by design).
+- **Scores (§5, quality-weighted):** Gate **PASS** — I2 observed-vs-inferred split + unseen→NULL + red flags surfaced
+  + provenance to the source photo; I5 appeal explainable + **not wired to ranking** (asserting test); I3 every vision
+  call logged (`outbound_vision`); I8 English. Fitness (grounded accuracy > coverage + calibration > cost): measured
+  in the Vision Lab corpus report over the hand-labeled (14 photos, a human inspected them) + sampled = 60 photos,
+  gpt-5-mini. All three: **grounded accuracy 100%** on the labeled subset + **calibration 100%** (the forced-inferred
+  axes hold). **`vision_refuter_v1`** — room acc **100%**, fabrication **3.9%**, 13.2 features/photo (the skeptic
+  trims). **`vision_ledger_v1`** — room acc 91%, fabrication **2.98%** (lowest) + **17.3 features/photo** (most
+  coverage). **`vision_atlas_v1`** — room acc 91%, fabrication 4.7% (highest), 12.5 features/photo, best listing-level
+  reasoning. **Humility test:** the report + the director's hands-on read decide; the AI does not declare a winner.
+- **Selection result:** *(pending the director's hands-on test + Pick — I7).* 3 finalists shipped behind the module
+  interface, switchable in the Vision Lab. Graft menu (fold in after the pick): free CPU prefilter (pHash dedupe +
+  blur + floorplan detect), verbal confidence ladder + rewarded abstention, strict structural separation, caption-
+  first ordering, monotonic-demote discipline. **The boundary held:** vision changes NO score or ranking this gen.
+- **Fossil status:** living = the 3 finalists + baseline + the module + Vision Lab. Fossils (recorded, revivable):
+  the 5 culled designs with corpus reasons — notably the single-pass Caption-as-Anchor (its caption-vs-features gate
+  is circular: same call, so it verifies self-consistency not the image) and the schema-first cue-or-drop validator
+  (anti-correlated with truth — rewards articulate hallucinations).
+- **Dependencies / cost:** OpenAI GPT-5 vision (approved; key in the gitignored local DB, never committed). Offline
+  over the local archive — no scraping / no StreetEasy contact. Cost is real per image (2-3 calls for the multi-pass
+  finalists) but bounded by the content-hash cache (each image once) and waived by the director.
+- **Tests:** **160 pass** (10 new `test_g10.py`: provider dormant-without-key + logged choke-point + no-key-leak +
+  API-error-caught-no-crash; normalize drops-malformed + humble-default; apply_corrections forces-inferred + caps;
+  cache analyze-once + rescan-zero-calls; aggregation honest-coverage-gaps; engines registered incl per_listing;
+  **the HARD BOUNDARY — vision data never changes a score + no scorer references vision_/appeal**). Full suite
+  unaffected by the additive module + `media_vision` table.
+- **Human notes:** *(director: engine-first not the full frontend; modular; GPT-5 vision; caption + structured
+  features + appeal; a separate Vision Lab; I narrow to 3, the director tests + picks. Build decisions: both models
+  selectable, self-labeled subset + adversarial check, ~80-photo corpus, on-demand live+cached Lab.)* The fuel was
+  already on disk — the photos were captured (G9.1); G10 makes them legible, grounded, and auditable.
+- **Next-generation recommendation:** after the director's pick, graft the runners-up + integrate the visual profile
+  into product surfaces (detail-gallery insights, list/map badges) as a G10.x leaf → then **G11 preference
+  elicitation** on real text + vision data → the recommendation surface + the brain that finally consumes it all,
+  gated by the eval harness throughout.

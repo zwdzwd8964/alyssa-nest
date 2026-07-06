@@ -1,0 +1,203 @@
+{% extends "base.html" %}
+{% block title %}Vision Lab{% endblock %}
+{% block content %}
+<style>
+ .vismatrix{border-collapse:collapse;width:100%;font-size:13px}
+ .vismatrix th,.vismatrix td{border:1px solid var(--line,#ECE4D8);vertical-align:top;padding:8px;text-align:left}
+ .vismatrix th{background:#faf6ef;position:sticky;top:0}
+ .vphotocol{width:190px}
+ .vphoto{width:180px;height:120px;object-fit:cover;border-radius:8px;display:block}
+ .viscell{min-width:220px;max-width:320px}
+ .visroom{font-weight:600;color:var(--accent,#C2673F);font-size:12px;margin-bottom:3px}
+ .viscap{color:#5f574e;line-height:1.4;margin-bottom:6px}
+ .vischips{display:flex;flex-wrap:wrap;gap:4px}
+ .chip{display:inline-block;font-size:11px;padding:2px 7px;border-radius:10px;border:1px solid transparent;cursor:help;line-height:1.5}
+ .chip.obs{background:#e7f0e8;border-color:#c5ddc9;color:#2f5d36}
+ .chip.inf{background:#fbeedd;border-color:#f0d9bc;color:#8a5a2b}
+ .chip.flag{background:#fbe4e2;border-color:#f2c9c4;color:#9a3025}
+ .visionjob{display:flex;align-items:center;gap:12px;margin:10px 0 0;padding:10px 12px;border:1px solid var(--line,#ECE4D8);border-radius:10px;background:#fbf7ef;font-size:13px}
+ .visionjob[hidden]{display:none}
+ .vbar{display:inline-block;flex:0 0 160px;height:7px;border-radius:4px;background:#eadfce;overflow:hidden;margin-left:8px;vertical-align:middle}
+ .vbar i{display:block;height:100%;background:var(--accent,#C2673F);transition:width .4s ease}
+ .vbusy{color:#9a3025;font-weight:600;margin:8px 0 0}
+</style>
+<div class="page-head">
+  <h1>Vision Lab <small>&mdash; engine workbench</small></h1>
+  <p class="sub">A workbench for reading listing <b>photos</b> (G10), not a product surface. Each engine is a
+    GPT-5-vision finalist; compare them over the same photos. <b>Observed</b> facts are green, <b>inferred</b>
+    guesses amber (with confidence), <b>red flags</b> red &mdash; honesty cuts both ways. The appeal score is a
+    labelled subjective estimate and is <b>not</b> wired into ranking (that&rsquo;s the brain&rsquo;s job, later).
+    Photos are read from the local archive; every call is logged.</p>
+</div>
+
+<section class="panel">
+  <div class="evalstate">
+    <span>Vision: {% if vision_available %}<b class="live">live</b> ({{ model }}){% else %}<b class="dormant">dormant</b> &mdash; no key{% endif %}</span>
+    <span>{{ cov.analyzed_images }} / {{ cov.gallery_photos }} gallery photos analyzed</span>
+    <span>engines: <b class="mono">{{ engines|join(', ') }}</b></span>
+  </div>
+  <form method="get" action="/develop/vision" class="inline-form" style="flex-wrap:wrap;gap:8px">
+    <label>Listing
+      <select name="listing_id" onchange="this.form.submit()">
+        <option value="0">&mdash; pick a listing with photos &mdash;</option>
+        {% for p in pickable %}
+        <option value="{{ p.id }}" {{ 'selected' if listing and p.id == listing.id }}>#{{ p.id }} &middot; {{ (p.address or 'unknown')[:40] }} ({{ p.n }} photos)</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label>Model
+      <select name="model" onchange="this.form.submit()">
+        {% for m in models %}<option value="{{ m }}" {{ 'selected' if m == model }}>{{ m }}</option>{% endfor %}
+      </select>
+    </label>
+  </form>
+  {% if busy %}<p class="vbusy">&#9888; A vision job is already running — this request was skipped (one at a time). Watch its progress below, or Stop it first.</p>{% endif %}
+  {% set jobrunning = job and job.status == 'running' %}
+
+  <div id="vjobwrap" class="visionjob" {% if not job or job.status == 'idle' %}hidden{% endif %}>
+    <span id="vjob"></span>
+    <form method="post" action="/develop/vision/stop" style="display:inline">
+      <input type="hidden" name="next" value="/develop/vision?listing_id={{ listing.id if listing else 0 }}&amp;model={{ model }}">
+      <button class="btn ghost" type="submit" id="vjobstop">Stop</button>
+    </form>
+  </div>
+
+  {% if listing %}
+  <form method="post" action="/develop/vision/analyze" class="inline-form" onsubmit="return vconfirm(this)">
+    <input type="hidden" name="listing_id" value="{{ listing.id }}">
+    <input type="hidden" name="model" value="{{ model }}">
+    <label>Engine
+      <select name="engine">
+        <option value="__all__">all engines ({{ engines|length }})</option>
+        {% for eng in engines %}<option value="{{ eng }}">{{ eng }}</option>{% endfor %}
+      </select>
+    </label>
+    <button class="btn" type="submit" {{ 'disabled' if (not vision_available) or jobrunning else '' }}>Analyze on #{{ listing.id }}</button>
+    <span class="hint">{{ photos|length }} photos &middot; uncached run with {{ model }} (cached free) &middot; <b>runs in the background</b>, logged</span>
+  </form>
+  {% endif %}
+
+  <form method="post" action="/develop/vision/eval" class="inline-form" style="margin-top:6px"
+        onsubmit="return confirm('CORPUS-WIDE eval: samples ~48 photos across the WHOLE library × {{ engines|length - 1 }} engines (many GPT-5 calls, cached ones free). Runs in the background. Continue?')">
+    <input type="hidden" name="model" value="{{ model }}">
+    <button class="btn ghost" type="submit" {{ 'disabled' if (not vision_available) or jobrunning else '' }}>Run corpus eval (whole library)</button>
+    <span class="hint">measures grounded accuracy / fabrication over a sample &mdash; background</span>
+  </form>
+</section>
+
+{% if report %}
+<section class="panel">
+  <h3>Corpus report <small>&mdash; measured over {{ report.sample_size }} photos ({{ report.labeled }} hand-labeled), model {{ report.model }}</small></h3>
+  <div class="compare-wrap">
+  <table class="evaltable">
+    <tr><th>Engine</th><th>Room acc.</th><th>Grounded accuracy</th><th>Fabrication</th><th>Coverage (feats/photo)</th><th>Calibration</th><th>Cost/photo</th></tr>
+    {% for row in report.engines %}
+    <tr>
+      <td class="mono">{{ row.engine }}</td>
+      <td>{{ '%.0f%%'|format(row.room_accuracy * 100) if row.room_accuracy is not none else '—' }}</td>
+      <td>{{ '%.0f%%'|format(row.grounded_accuracy * 100) if row.grounded_accuracy is not none else '—' }}</td>
+      <td><span class="verdict {{ 'v-below-baseline' if (row.fabrication_rate or 0) > 0.08 else 'v-baseline' }}">{{ '%.0f%%'|format(row.fabrication_rate * 100) if row.fabrication_rate is not none else '—' }}</span></td>
+      <td>{{ '%.1f'|format(row.features_per_photo) if row.features_per_photo is not none else '—' }}</td>
+      <td>{{ '%.0f%%'|format(row.calibration * 100) if row.calibration is not none else '—' }}</td>
+      <td>{{ row.cost_note or '—' }}</td>
+    </tr>
+    {% endfor %}
+  </table>
+  </div>
+  <p class="fine">Grounded accuracy + fabrication are the deciding weights (a hallucinated feature scores hard down).
+    These numbers narrow the field; your hands-on read below is the final judge. {{ report.note or '' }}</p>
+</section>
+{% endif %}
+
+{% if listing %}
+<section class="panel">
+  <h3>#{{ listing.id }} &middot; {{ listing.address or 'unknown' }} <small>&mdash; {{ photos|length }} gallery photos &times; {{ engines|length }} engines</small></h3>
+  {% if not photos %}<p class="hint">No local gallery photos for this listing.</p>{% endif %}
+  <div class="compare-wrap">
+  <table class="vismatrix">
+    <tr>
+      <th class="vphotocol">Photo</th>
+      {% for eng in engines %}<th>{{ eng }}<br><span class="hint">{{ by_engine[eng].analyzed }}/{{ photos|length }} analyzed</span></th>{% endfor %}
+    </tr>
+    {% for ph in photos %}
+    <tr>
+      <td class="vphotocol">
+        <img class="vphoto" src="{{ ph.src }}" onerror="this.onerror=null;this.src='{{ ph.cdn }}'" alt="listing photo" loading="lazy">
+      </td>
+      {% for eng in engines %}
+        {% set res = by_engine[eng].per_media.get(ph.media_id) %}
+        <td class="viscell">
+          {% if not res %}<span class="hint">not analyzed</span>
+          {% elif res.parse_status != 'analyzed' %}<span class="verdict v-below-baseline">raw_only</span>
+          {% else %}
+            <div class="visroom">{{ res.room_type or '—' }}{% if res.appeal %} &middot; <span title="subjective, not ranked">appeal {{ res.appeal.score|int }}</span>{% endif %}</div>
+            <div class="viscap">{{ (res.caption or '')[:220] }}</div>
+            <div class="vischips">
+              {% for f in res.features %}
+                {% if f.basis == 'observed' %}<span class="chip obs" title="{{ f.cue }}">{{ f.name }}{% if f.value %}: {{ f.value[:24] }}{% endif %}</span>
+                {% else %}<span class="chip inf" title="{{ f.cue }} (conf {{ '%.0f'|format((f.confidence or 0)*100) }}%)">{{ f.name }}?</span>{% endif %}
+              {% endfor %}
+              {% for rf in res.red_flags %}<span class="chip flag" title="{{ rf.cue }}">&#9888; {{ rf.name }}</span>{% endfor %}
+            </div>
+          {% endif %}
+        </td>
+      {% endfor %}
+    </tr>
+    {% endfor %}
+  </table>
+  </div>
+  <p class="fine">Hover a chip to see its visual cue. <span class="chip obs">observed</span>
+    <span class="chip inf">inferred?</span> <span class="chip flag">&#9888; red flag</span>.
+    &ldquo;not analyzed&rdquo; means this engine hasn&rsquo;t seen this photo yet &mdash; use <b>Analyze</b> above.</p>
+</section>
+{% endif %}
+
+<script>
+// gen9.x G10 freeze fix — live progress for the background vision job + a spend confirm.
+(function () {
+  var wrap = document.getElementById('vjobwrap'),
+      out = document.getElementById('vjob'),
+      stopForm = document.querySelector('#vjobwrap form');
+  function esc(s) { var d = document.createElement('div'); d.textContent = (s == null ? '' : String(s)); return d.innerHTML; }
+  function render(j) {
+    if (!j || j.status === 'idle') { if (wrap) wrap.hidden = true; return 'idle'; }
+    if (wrap) wrap.hidden = false;
+    var label = { analyze: 'Analyzing', eval: 'Corpus eval' }[j.kind] || 'Vision job';
+    var pct = j.total ? Math.min(100, Math.round(j.done / j.total * 100)) : 0;
+    if (j.status === 'running') {
+      out.innerHTML = '⏳ <b>' + label + '</b> ' + esc(j.label || '') + ' — <b>' + j.done + ' / ' + (j.total || '?') + '</b> (' + pct + '%) · ' + j.elapsed + 's<span class="vbar"><i style="width:' + pct + '%"></i></span>';
+      if (stopForm) stopForm.style.display = '';
+    } else {
+      var icon = { done: '✅', stopped: '⏹️', error: '⚠️' }[j.status] || '';
+      out.innerHTML = icon + ' <b>' + label + ' ' + j.status + '</b>' + (j.error ? (' — ' + esc(j.error)) : '') + ' — ' + j.done + '/' + (j.total || '?') + ' done.';
+      if (stopForm) stopForm.style.display = 'none';
+    }
+    return j.status;
+  }
+  var wasRunning = false;
+  function poll() {
+    fetch('/develop/vision/status', { headers: { 'Accept': 'application/json' } })
+      .then(function (r) { return r.json(); })
+      .then(function (j) {
+        var st = render(j);
+        if (st === 'running') { wasRunning = true; setTimeout(poll, 2500); }
+        else if (wasRunning) { wasRunning = false; setTimeout(function () { location.reload(); }, 1200); }
+      })
+      .catch(function () { setTimeout(poll, 4000); });
+  }
+  // exactly ONE poll chain: running -> poll(); finished-but-present -> render + one delayed
+  // catch-up poll (for a job just kicked off via the redirect). Never start two.
+  {% if job and job.status == 'running' %}wasRunning = true; poll();{% elif job %}render({{ job|tojson }}); setTimeout(poll, 800);{% endif %}
+})();
+function vconfirm(f) {
+  var photos = {{ photos|length if listing else 0 }};
+  // per-photo GPT-5 calls by engine (mirrors evaluation.py cost_note) so the ceiling is honest.
+  var W = { vision_baseline_v1: 1, vision_ledger_v1: 2, vision_refuter_v1: 3, vision_atlas_v1: 2 };
+  var all = {{ engines|tojson }};
+  var sel = (f.engine.value === '__all__') ? all : [f.engine.value];
+  var calls = 0; sel.forEach(function (e) { calls += photos * (W[e] || 1); });
+  return confirm('Analyze ' + photos + ' photos with ' + sel.length + ' engine(s) ≈ up to ' + calls +
+    ' GPT-5 calls (cached photos are free). Runs in the background — the site stays usable. Continue?');
+}
+</script>
+{% endblock %}

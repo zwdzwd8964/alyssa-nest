@@ -792,3 +792,69 @@ td.unk .cval, dd.unk .cval { color: var(--muted); border-bottom: 1px dotted var(
 .v-ties-baseline { background: #fcf3e6; color: #b58a3c; }
 .v-below-baseline { background: #fbe9e7; color: #b23b3b; }
 .v-insufficient-data { background: #f0eef1; color: #7c7484; }
+
+/* ===========================================================================
+   gen9.1 — local-first photo carousels: list cards · detail gallery · map popup.
+   Images load from /media/ (local) with a CDN data-fallback (base.html handler).
+   =========================================================================== */
+/* list-card mini carousel — fills the existing .lmedia 4:3 frame */
+.lmedia .carousel { position: absolute; inset: 0; overflow: hidden; }
+.lmedia .ctrack { display: flex; height: 100%; transition: transform .25s ease; }
+.lmedia .cslide { flex: 0 0 100%; width: 100%; height: 100%; display: block; }
+.lmedia .cslide img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.lbadge { pointer-events: none; }               /* badge clicks fall through to the photo link */
+.cnav {
+  position: absolute; top: 50%; transform: translateY(-50%); z-index: 2;
+  width: 30px; height: 30px; padding: 0; border: none; border-radius: 50%; cursor: pointer;
+  display: flex; align-items: center; justify-content: center;
+  background: rgba(255, 255, 255, .82); color: #2b2724; font-size: 20px; line-height: 1;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, .28); opacity: 0; transition: opacity .12s ease;
+}
+.lcard:hover .cnav, .cnav:focus-visible { opacity: 1; }
+.cnav.prev { left: 8px; } .cnav.next { right: 8px; }
+.cnav:hover { background: #fff; }
+.cdots { position: absolute; left: 0; right: 0; bottom: 8px; z-index: 2;
+  display: flex; gap: 5px; justify-content: center; pointer-events: none; }
+.cdots i { width: 6px; height: 6px; border-radius: 50%; background: rgba(255, 255, 255, .6); box-shadow: 0 0 2px rgba(0, 0, 0, .4); }
+.cdots i.on { background: #fff; }
+/* touch devices have no hover -> keep the list-card arrows visible so photos stay reachable */
+@media (hover: none), (pointer: coarse) { .lmedia .cnav { opacity: 1; } }
+
+/* detail-page gallery — big frame + arrows + thumbnail strip */
+.gallery { margin: 12px 0 18px; outline: none; }
+.gmain { position: relative; aspect-ratio: 3 / 2; max-height: 460px; overflow: hidden;
+  border-radius: var(--radius); background: #f1e9dc; border: 1px solid var(--line); }
+.gtrack { display: flex; height: 100%; transition: transform .28s ease; }
+.gslide { flex: 0 0 100%; width: 100%; height: 100%; object-fit: cover; display: block; }
+.gnav {
+  position: absolute; top: 50%; transform: translateY(-50%); z-index: 2;
+  width: 40px; height: 40px; padding: 0; border: none; border-radius: 50%; cursor: pointer;
+  display: flex; align-items: center; justify-content: center;
+  background: rgba(255, 255, 255, .9); color: #2b2724; font-size: 26px; line-height: 1;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, .25);
+}
+.gnav:hover { background: #fff; }
+.gnav.prev { left: 12px; } .gnav.next { right: 12px; }
+.gcount { position: absolute; right: 12px; bottom: 12px; z-index: 2;
+  background: rgba(43, 39, 36, .72); color: #fff; font-size: .8rem; font-weight: 600;
+  padding: 3px 10px; border-radius: 999px; }
+.gthumbs { display: flex; gap: 8px; margin-top: 8px; overflow-x: auto; padding-bottom: 4px; scrollbar-width: thin; }
+.gthumb { flex: 0 0 auto; width: 84px; height: 60px; object-fit: cover; border-radius: 8px;
+  cursor: pointer; opacity: .6; border: 2px solid transparent; transition: opacity .12s ease; }
+.gthumb:hover { opacity: .85; }
+.gthumb.on { opacity: 1; border-color: var(--accent); }
+
+/* map-popup mini carousel */
+.ppcar { position: relative; width: 230px; max-width: 100%; aspect-ratio: 3 / 2; overflow: hidden;
+  border-radius: 8px; margin-bottom: 8px; background: #f1e9dc; }
+.ppslide { width: 100%; height: 100%; object-fit: cover; display: block; }
+.ppslide[hidden] { display: none; }             /* author `display:block` must not defeat [hidden] */
+.ppnav { position: absolute; top: 50%; transform: translateY(-50%); z-index: 2;
+  width: 26px; height: 26px; padding: 0; border: none; border-radius: 50%; cursor: pointer;
+  display: flex; align-items: center; justify-content: center;
+  background: rgba(255, 255, 255, .85); color: #2b2724; font-size: 17px; line-height: 1;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, .3); }
+.ppnav.prev { left: 6px; } .ppnav.next { right: 6px; }
+.ppcount { position: absolute; right: 6px; bottom: 6px; z-index: 2;
+  background: rgba(43, 39, 36, .72); color: #fff; font-size: .68rem; font-weight: 600;
+  padding: 2px 7px; border-radius: 999px; }
