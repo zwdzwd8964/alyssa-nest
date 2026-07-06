@@ -82,6 +82,46 @@ main { max-width: 960px; margin: 0 auto; padding: 28px 24px 60px; }
 .pill-blocked { background: var(--red); }
 .pill-none { background: #cfc6ba; color: #5b5349; }
 
+/* G11 honest fit chip: number loudest, band word beside it, a 9-segment coverage meter,
+   and an always-visible coverage caption. Three tiers by how much we know. */
+.fitchip {
+  display: inline-flex; flex-direction: column; gap: 3px; align-items: flex-start;
+  padding: 5px 10px; border-radius: 12px; border: 1px solid var(--line);
+  background: var(--panel); line-height: 1.12; --band: var(--muted);
+}
+.fitchip.fit-none { color: #5b5349; background: #efe9e1; font-weight: 600; font-size: .82rem; }
+.fit-head { display: flex; align-items: baseline; gap: 6px; }
+.fit-num { font-size: 1.15rem; font-weight: 800; color: var(--ink); }   /* the loudest element */
+.fit-x { color: var(--red); font-size: .9rem; }
+.fit-band { font-size: .68rem; font-weight: 700; letter-spacing: .02em; text-transform: uppercase; color: var(--band); white-space: nowrap; }
+.fit-meter { display: flex; gap: 2px; }
+.fit-meter i { width: 8px; height: 5px; border-radius: 2px; background: #e7ded1; display: block; }
+.fit-meter i.on { background: var(--band); }
+.fit-cov { font-size: .62rem; color: var(--muted); }
+
+/* band colours (the word + meter agree with the number's range) */
+.band-strong-match { --band: #4f7c66; }   /* sage */
+.band-good-match   { --band: #6e8b74; }   /* softer sage, distinct from strong */
+.band-fair-match   { --band: #b58a3c; }   /* amber */
+.band-weak-match   { --band: #b0603f; }   /* terracotta */
+.band-limited-info { --band: #a99f92; }
+.band-blocked      { --band: var(--red); }
+
+/* tiers: muted (nothing known) / thin (a little — hedged + dimmed) / confident (a majority) */
+.fitchip.fit-confident { background: #f3f7f4; border-color: #d7e4db; }
+.fitchip.fit-thin { border-style: dashed; border-color: #e0d6c8; }
+.fitchip.fit-thin .fit-meter i.on { opacity: calc(.55 + var(--cov) * .45); }   /* paler when thinner */
+.fitchip.fit-muted { background: #f2ede6; }
+.fit-muted .fit-num { color: var(--muted); }
+.fitchip.fit-blocked { background: #f6e7e4; border-color: var(--red); }
+
+/* detail-page variant: bigger number + meter */
+.fitchip.is-detail { padding: 8px 13px; gap: 4px; }
+.is-detail .fit-num { font-size: 2rem; }
+.is-detail .fit-band { font-size: .82rem; }
+.is-detail .fit-meter i { width: 12px; height: 6px; }
+.is-detail .fit-cov { font-size: .8rem; }
+
 /* Panels */
 .panel {
   background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius);

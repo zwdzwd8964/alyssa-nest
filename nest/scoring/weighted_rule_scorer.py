@@ -29,6 +29,43 @@ from ..models import get_field
 from .base import DimensionScore, ScoreResult, ScoringEngine
 from .registry import register
 
+# G11 honest fit calibration: below this many KNOWN must/nice dimensions, a fit is presented
+# muted ("limited info"). The director set K=1 (2026-07-06): mute ONLY when we know NOTHING
+# about a place; otherwise show the honest band + an always-visible, inviting coverage caveat
+# ("based on N of 9 factors — capture more to sharpen") that carries the honesty. Today's data
+# is sparse (~99% of listings know only ~1 factor: within-budget), so the caveat is doing the
+# heavy lifting — the real unlock is feeding more signals into coverage (a later generation).
+MIN_COVERAGE = 1
+# G11 three-tier confidence (tournament winner + head-judge graft): at/above this many known
+# dimensions the band is shown FULLY confident; between MIN_COVERAGE and here it is shown as
+# THIN (band + a "· thin" qualifier + a dimmed colour + the coverage meter), so the modal
+# sparse listing gets an honest, hedged band rather than either a false-confident one or a
+# fully muted one. The honest number is identical across tiers — only the confidence cue changes.
+MIN_CONFIDENT = 5
+
+
+def confidence_tier(known_dims):
+    """muted (we know nothing) / thin (we know a little) / confident (we know a majority)."""
+    if known_dims < MIN_COVERAGE:
+        return "muted"
+    if known_dims >= MIN_CONFIDENT:
+        return "confident"
+    return "thin"
+
+
+def fit_band(fit, low_coverage=False):
+    """Map an honest fit % to a band LABEL (a word over the number, never a replacement).
+    Nothing known -> 'Limited info' (we do not assert a band with zero evidence)."""
+    if low_coverage:
+        return "Limited info"
+    if fit >= 75:
+        return "Strong match"
+    if fit >= 55:
+        return "Good match"
+    if fit >= 35:
+        return "Fair match"
+    return "Weak match"
+
 
 @register
 class WeightedRuleScorer(ScoringEngine):
@@ -41,7 +78,10 @@ class WeightedRuleScorer(ScoringEngine):
         flags = list(nyc["flags"])          # NYC flags are always surfaced (honesty)
         breakdown: list = []
         earned = 0.0
-        possible = 0.0
+        possible = 0.0            # all active must/nice weight (kept for the breakdown + provenance)
+        known_possible = 0.0      # G11: only the weight of dimensions we actually have DATA for
+        known_dims = 0            # G11: how many must/nice dimensions evaluated to a KNOWN result
+        active_dims = 0           # G11: how many must/nice dimensions are active (the coverage base)
         blocked = False
 
         for pref in preferences:
@@ -69,7 +109,10 @@ class WeightedRuleScorer(ScoringEngine):
             # must / nice
             state, frac, detail = self._evaluate(pref, listing, config)
             possible += pref.weight
+            active_dims += 1
             if frac is None:
+                # G11: an UNKNOWN dimension no longer inflates the fit denominator — we
+                # measure "of what we know, how well does it fit", not penalize missing data.
                 breakdown.append(DimensionScore(
                     pref.key, pref.label, pref.tier, "unknown", 0.0, pref.weight,
                     f"{detail} — no data yet, 0 of {pref.weight:g} pts.",
@@ -81,6 +124,8 @@ class WeightedRuleScorer(ScoringEngine):
                         "verify_hint": "",
                     })
             else:
+                known_possible += pref.weight        # G11: a known dim IS in the denominator
+                known_dims += 1
                 pts = round(pref.weight * frac, 2)
                 earned += pts
                 breakdown.append(DimensionScore(
@@ -94,11 +139,22 @@ class WeightedRuleScorer(ScoringEngine):
                         "verify_hint": pref.rationale,
                     })
 
-        fit = round(100.0 * earned / possible, 1) if possible > 0 else 0.0
+        # G11 honest fit: divide by the KNOWN weight, not the full (missing-data-inflated) one.
+        fit = round(100.0 * earned / known_possible, 1) if known_possible > 0 else 0.0
+        coverage = round(known_dims / active_dims, 3) if active_dims > 0 else 0.0
+        low_coverage = known_dims < MIN_COVERAGE
         metrics = {
             "fit": fit,
             "earned": round(earned, 2),
             "possible": round(possible, 2),
+            "known_possible": round(known_possible, 2),
+            "coverage": coverage,               # known / active dimensions (0..1)
+            "known_dims": known_dims,
+            "active_dims": active_dims,
+            "min_coverage": MIN_COVERAGE,
+            "low_coverage": low_coverage,       # nothing known -> present muted, not confident
+            "confidence": confidence_tier(known_dims),   # muted | thin | confident
+            "band": fit_band(fit, low_coverage),
             "upfront_cost": nyc["upfront_cost"]["total"],
             "upfront_complete": nyc["upfront_cost"]["complete"],
             "upfront_breakdown": nyc["upfront_cost"],

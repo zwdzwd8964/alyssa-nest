@@ -11,7 +11,7 @@
         · <span class="status s-{{ listing.status }}">{{ listing.status }}</span></p>
       {% if listing.url %}<p><a href="{{ listing.url }}" target="_blank" rel="noopener">source link ↗</a></p>{% endif %}
     </div>
-    <div class="detail-score">{{ m.fit_pill(score) }}</div>
+    <div class="detail-score">{{ m.fit_pill(score, 'detail') }}</div>
   </header>
 
   {% if photos %}
@@ -83,7 +83,8 @@
   {% if score %}
   <section class="panel">
     <h3>Why this score
-      <small>({{ score.metrics.get('earned') }} of {{ score.metrics.get('possible') }} pts → {{ score.total }} fit)</small></h3>
+      <small>({{ score.metrics.get('earned') }} of {{ score.metrics.get('known_possible') }} known pts &rarr; {{ score.total }} fit &middot;
+        based on {{ score.metrics.get('known_dims') }} of {{ score.metrics.get('active_dims') }} factors we could check)</small></h3>
     {% for tier in tiers %}
       {% set dims = groups.get(tier, []) %}
       {% if dims %}

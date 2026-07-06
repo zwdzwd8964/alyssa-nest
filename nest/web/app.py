@@ -344,6 +344,28 @@ def _photos_for(repo_, listing, gmap=None, limit=None):
     return photos
 
 
+# G11 Track A — a no-auth welcome/splash. Comics are auto-discovered from the folder at
+# request time, so the director can drop images in with no code change. Empty folder ->
+# a graceful branded greeting (never a broken image). First-visit greeting is a tiny
+# client-side redirect (base.html), so server routes + tests are unchanged.
+_WELCOME_DIR = STATIC_DIR / "welcome"
+_WELCOME_EXTS = (".png", ".jpg", ".jpeg", ".webp", ".gif")
+
+
+@app.get("/welcome", response_class=HTMLResponse)
+def welcome(request: Request):
+    import random
+
+    comics = []
+    if _WELCOME_DIR.is_dir():
+        comics = sorted("/static/welcome/" + p.name for p in _WELCOME_DIR.iterdir()
+                        if p.is_file() and p.suffix.lower() in _WELCOME_EXTS)
+        random.shuffle(comics)                       # fresh random order each visit
+    return templates.TemplateResponse(request, "welcome.html",
+                                      {"request": request, "app_name": APP_NAME,
+                                       "renter": "Alyssa", "comics": comics})
+
+
 @app.get("/", response_class=HTMLResponse)
 def home(request: Request, status: str = "shortlist",
          price_min: str = "", price_max: str = "",

@@ -36,7 +36,8 @@ from __future__ import annotations
 from ..enrichment.llm_features import is_grounded, source_text
 from .base import DimensionScore, ScoreResult
 from .registry import register
-from .weighted_rule_scorer import WeightedRuleScorer
+from .weighted_rule_scorer import (
+    MIN_COVERAGE, WeightedRuleScorer, confidence_tier, fit_band)
 
 DEFAULT_SOFT_AXES = ["natural_light", "quiet", "renovated"]
 DEFAULT_SOFT_WEIGHT = 5.0
@@ -54,7 +55,9 @@ class LeanMinimalScorer(WeightedRuleScorer):
         # STEP 1 — inherit the baseline byte-for-byte (NYC gates, deal-breakers, tri-state).
         base = super().score(listing, preferences, config)
         base_earned = float(base.metrics.get("earned", 0.0))
-        base_possible = float(base.metrics.get("possible", 0.0))
+        # G11: compose over the KNOWN (masked) denominator, mirroring weighted_rule_v0, so a
+        # later engine swap keeps the honest fit consistent.
+        base_possible = float(base.metrics.get("known_possible", 0.0))
 
         axes = config.get("llm_soft_axes") or DEFAULT_SOFT_AXES
         w = float(config.get("llm_soft_weight", DEFAULT_SOFT_WEIGHT))
@@ -84,9 +87,19 @@ class LeanMinimalScorer(WeightedRuleScorer):
 
         breakdown = list(base.breakdown) + soft_breakdown
         violations = _faithfulness_violations(soft_breakdown, text)
+        # G11: recompute coverage + band over base + the decisive soft dimensions (an
+        # abstaining soft axis has possible 0 -> it is 'unknown', not counted as coverage).
+        soft_known = sum(1 for d in soft_breakdown if d.possible > 0)
+        known_dims = int(base.metrics.get("known_dims", 0)) + soft_known
+        active_dims = int(base.metrics.get("active_dims", 0)) + len(axes)
+        low_coverage = known_dims < MIN_COVERAGE
         metrics = dict(base.metrics)
         metrics.update({
             "fit": total,
+            "known_dims": known_dims, "active_dims": active_dims,
+            "coverage": round(known_dims / active_dims, 3) if active_dims > 0 else 0.0,
+            "low_coverage": low_coverage, "band": fit_band(total, low_coverage),
+            "confidence": confidence_tier(known_dims),
             "soft_earned": round(soft_earned, 2), "soft_possible": round(soft_possible, 2),
             # fact-vs-inference ledger (dual_channel graft — the metric only)
             "fact_subtotal": round(base_earned, 2), "inference_subtotal": round(soft_earned, 2),

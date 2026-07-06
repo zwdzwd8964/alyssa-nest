@@ -156,7 +156,12 @@ def test_engine_is_directional_positive_silent_negative(repo):
     bright.attributes["llm_features"] = _grounded(natural_light=(0.95, 0.9, "sunny and bright"), quiet=(0.9, 0.9, "quiet block"))
     dark = _base(notes="A dark north-facing studio.")
     dark.attributes["llm_features"] = _grounded(natural_light=(0.05, 0.9, "dark north-facing"))
-    assert _score(repo, dark).total < silent < _score(repo, bright).total      # grounded-negative < silent < positive
+    # Directional: a grounded-negative pulls the fit DOWN; a positive never lowers it (under
+    # G11 honest masking the baseline can already sit at the 100 ceiling on its known dims, so
+    # a positive stays at the ceiling rather than exceeding it — dark < bright still holds).
+    assert _score(repo, dark).total < silent
+    assert _score(repo, bright).total >= silent
+    assert _score(repo, dark).total < _score(repo, bright).total
 
 
 def test_engine_confidence_is_gate_only_never_scaled(repo):

@@ -821,3 +821,65 @@ Conventions:
   into product surfaces (detail-gallery insights, list/map badges) as a G10.x leaf → then **G11 preference
   elicitation** on real text + vision data → the recommendation surface + the brain that finally consumes it all,
   gated by the eval harness throughout.
+
+---
+
+### G11 — Welcome screen + honest fit-score calibration
+
+- **Generation ID:** G11 (small — the vision line is G10.x; these two changes are a new topic, and the
+  fit recalibration changes the default engine's output for every listing, so it earns its own lineage entry, I6).
+- **Parent version(s):** G10.1 (`1196042`) → lineage `…→G9→G9.1→G10→G10.1→G11`.
+- **Child variants:** a small 5-child presentation tournament (director asked to keep the tournament + elimination
+  even though the doc said Open). Winner **Coverage-meter / data-transparent (87)** · Warm-minimal 85 · Classic-pill
+  82 · Comic-cohesive 81 · Confidence-forward 79 (fossilized: it made the warm band the headline and demoted the
+  honest number — the exact anti-pattern the refuters converged on).
+- **Mutation description (§5 UX + a scoring-normalization fix):**
+  - *Track A — welcome/splash (M5,* `/welcome` *+* `welcome.html`*).* A no-auth branded greeting ("Hi, Alyssa.") +
+    a randomized looping comic carousel that **auto-discovers** every image in `nest/web/static/welcome/` at request
+    time (drop files in, no code change), fits each whole (`object-fit: contain`, mixed 16:9 / 9:16), gentle
+    auto-advance + prev/next/dots/pause + swipe, respects `prefers-reduced-motion`, and degrades to a plain greeting
+    when the folder is empty (never a broken image). "Enter Nest" → `/`; a first-visit greeting is a tiny
+    client-side redirect in the shell (`nest_welcomed` in localStorage) so server routes + tests are unchanged and
+    it never nags; a footer link makes it re-viewable. The director supplies the comics.
+  - *Track B — honest fit calibration (M1,* `weighted_rule_scorer.py` *+ mirrored in* `lean_minimal_scorer.py`*).*
+    Root cause: `possible += pref.weight` ran unconditionally, so UNKNOWN dimensions inflated the denominator and
+    dragged the fit down by what we DON'T know. Fix: mask unknowns — `fit = 100·earned/known_possible` (only
+    dimensions with data). Added metrics `known_possible` · `coverage` (known/active) · `known_dims` · `active_dims`
+    · `low_coverage` · a three-tier `confidence` (**muted** <MIN_COVERAGE=1 known / **thin** / **confident**
+    ≥MIN_CONFIDENT=5) · a `band` label. The `fit_pill` macro (used on card + detail) became the winner's design:
+    the honest NUMBER stays loudest, a band word beside it (Strong/Good/Fair/Weak; "· thin" qualifier in the thin
+    tier), a **9-segment coverage meter**, and an always-visible "N of 9 factors — capture more to sharpen" caption;
+    the muted tier shows grey "Limited info"; **blocked overrides everything** (red, still sinks last, number never
+    rescues it). `rescore_all` + log.
+  - **THE honest reality surfaced (and the director's call):** a live scan showed ~99% of listings KNOW only ~1 of 9
+    factors (mostly just within-budget) — the denominator bug had been *masking* this by making everything look
+    uniformly low. The director chose floor **K=1** (mute only when we know nothing) + the loud inviting caveat, so
+    the 616 thin-tier listings read e.g. "Strong · thin · based on 1 of 9 factors — capture more to sharpen" (an
+    honest, hedged band) rather than all-muted. The deeper unlock (feeding vision/transit signals into coverage) is
+    recorded for a later generation — G11 stays small.
+- **Mode:** the doc specced Open; the director kept a small Pick tournament + elimination. North Star v1.4, no
+  amendment.
+- **Scores (§4):** Gate **PASS** — I2: the fit rises ONLY by removing a missing-data penalty (masking), never by
+  flattering (a known-miss listing tested to stay low + weak band; no constant multiply / curve); blocked still
+  sinks last regardless of number; coverage always shown; breakdown + unknown flags intact; nothing fabricated. I5:
+  fit still traces to the breakdown, the band is a label over the honest number, coverage is exposed. I8 English.
+  Rescored 619 live listings → 478 Strong / 139 Weak / 2 partial, all honestly tier-tagged (616 thin, 3 confident).
+- **Selection result:** *(pending the director's Pick + visual check — I7).* Winner Coverage-meter + grafts
+  (number-loudest from Warm-minimal; inline coverage from Confidence-forward; welcome warmth from Comic-cohesive;
+  safest-delta reuse of the single macro + committed metrics from Classic-pill; the three-tier treatment from the
+  head-judge synthesis). Reversible: revert the denominator rule (one flag) + the macro; no schema change.
+- **Fossil status:** living. The pre-mask denominator behavior is the recorded prior; the culled tournament designs
+  keep their scores + reasons.
+- **Dependencies / cost:** none. $0. No schema change.
+- **Tests:** **170 pass** (10 new `test_g11.py`: confidence-tier + band helpers; unknowns-don't-dilute; a-known-miss-
+  still-lowers; no-inflation-poor-fit-stays-low; blocked-sinks-last-regardless-of-fit; coverage-metric-exposed;
+  lean-mirrors-the-masked-denominator; rescore-logs; welcome-renders-greeting-Enter-no-auth; shell-has-first-visit-
+  redirect-+-footer-link). One G8 directional test updated for the honest ceiling (a positive soft can't exceed 100
+  when the base is already perfect on its known dims). **Visual check pending** (it's for showing Alyssa).
+- **Human notes:** *(director: a small presentation gen to show Alyssa tomorrow; welcome not login; fix the scores
+  honestly, not fake-inflated; keep a small tournament; K=1 + loud caveat; keep G11 small — the data unlock is
+  later.)* The honest twist: fixing the fit MATH exposed that the scores were low because we genuinely know ~1
+  factor per listing — the real lever for "nicer scores" is more captured data, not the presentation.
+- **Next-generation recommendation:** feed the signals we already have into coverage (transit → near_subway,
+  walkup_or_elevator → elevator; then the G10 vision profile → natural_light/renovated) so the honest fit gets real
+  breadth → then preference elicitation + the recommendation surface, gated by the eval harness.

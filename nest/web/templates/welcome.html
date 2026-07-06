@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Welcome to {{ app_name }}</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <style>
+    /* G11 welcome/splash — warm, calm, on-brand. Full-bleed; not the app shell. */
+    .wel { min-height: 100dvh; display: flex; flex-direction: column; align-items: center;
+      justify-content: center; gap: 14px; padding: 24px 16px calc(24px + env(safe-area-inset-bottom));
+      text-align: center; background: linear-gradient(180deg, var(--bg) 0%, #eef2ec 100%); }
+    .wel .brand { display: flex; align-items: center; gap: 8px; color: var(--muted); font-weight: 600; }
+    .wel .brand img { width: 34px; height: 34px; }
+    .wel h1 { margin: 6px 0 0; font-size: 2rem; color: var(--ink); }
+    .wel .tag { margin: 0; color: var(--muted); max-width: 46ch; line-height: 1.5; }
+    .stage { position: relative; width: min(92vw, 720px); margin: 8px 0;
+      background: var(--panel); border: 1px solid var(--line); border-radius: 18px;
+      box-shadow: var(--shadow); padding: 10px; min-height: 180px; }
+    .stage .slide { position: absolute; inset: 10px; display: flex; align-items: center; justify-content: center;
+      opacity: 0; transition: opacity .6s ease; }
+    .stage .slide.on { position: relative; opacity: 1; }
+    .stage img { max-width: 100%; max-height: 62vh; object-fit: contain; display: block; border-radius: 8px; }
+    .controls { display: flex; align-items: center; gap: 10px; }
+    .controls button { width: 36px; height: 36px; border-radius: 999px; border: 1px solid var(--line);
+      background: var(--panel); color: var(--muted); cursor: pointer; font-size: 1rem; }
+    .controls button:hover { color: var(--accent); border-color: var(--accent); }
+    .dots { display: flex; gap: 6px; }
+    .dots i { width: 8px; height: 8px; border-radius: 999px; background: #d8cebf; display: block; cursor: pointer; }
+    .dots i.on { background: var(--accent); }
+    .enter { margin-top: 8px; display: inline-block; background: var(--accent); color: #fff;
+      border: none; border-radius: 999px; padding: 12px 26px; font-size: 1rem; font-weight: 600;
+      cursor: pointer; text-decoration: none; }
+    .enter:hover { filter: brightness(1.05); text-decoration: none; }
+    @media (prefers-reduced-motion: reduce) { .stage .slide { transition: none; } }
+    @media (max-width: 560px) { .stage img { max-height: 52vh; } .wel h1 { font-size: 1.6rem; } }
+  </style>
+</head>
+<body>
+  <main class="wel">
+    <div class="brand">
+      <img src="/static/mascot.png?v=2" width="34" height="34" alt="" aria-hidden="true">
+      <span>{{ app_name }}</span>
+    </div>
+    <h1>Hi, {{ renter }}.</h1>
+    <p class="tag">{{ app_name }} is your patient, honest apartment finder &mdash; it shows the good
+      <em>and</em> the bad of every place, never hides a red flag, and says plainly when it doesn&rsquo;t
+      know something yet.</p>
+
+    {% if comics %}
+    <div class="stage" id="stage" aria-label="Welcome comics">
+      {% for src in comics %}
+      <figure class="slide{% if loop.first %} on{% endif %}" data-i="{{ loop.index0 }}">
+        <img src="{{ src }}" alt="A Nest comic" loading="{{ 'eager' if loop.first else 'lazy' }}"
+             onerror="this.closest('.slide').remove()">
+      </figure>
+      {% endfor %}
+    </div>
+    {% if comics|length > 1 %}
+    <div class="controls">
+      <button type="button" id="prev" title="Previous" aria-label="Previous">&#8249;</button>
+      <div class="dots" id="dots">{% for src in comics %}<i class="{{ 'on' if loop.first }}" data-i="{{ loop.index0 }}"></i>{% endfor %}</div>
+      <button type="button" id="next" title="Next" aria-label="Next">&#8250;</button>
+      <button type="button" id="pause" title="Pause / play" aria-label="Pause or play">&#10074;&#10074;</button>
+    </div>
+    {% endif %}
+    {% endif %}
+
+    <a class="enter" href="/" id="enter">Enter {{ app_name }} &rarr;</a>
+  </main>
+
+  <script>
+  (function () {
+    // Remember the greeting so it does not nag (the base-page redirect reads this).
+    var enter = document.getElementById('enter');
+    if (enter) enter.addEventListener('click', function () {
+      try { localStorage.setItem('nest_welcomed', '1'); } catch (e) {}
+    });
+
+    var slides = [].slice.call(document.querySelectorAll('#stage .slide'));
+    if (slides.length < 2) return;
+    var dots = [].slice.call(document.querySelectorAll('#dots i'));
+    var i = 0, timer = null;
+    var reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    function show(n) {
+      i = (n + slides.length) % slides.length;
+      slides.forEach(function (s, k) { s.classList.toggle('on', k === i); });
+      dots.forEach(function (d, k) { d.classList.toggle('on', k === i); });
+    }
+    function next() { show(i + 1); }
+    function prev() { show(i - 1); }
+    function start() { if (!reduce && !timer) timer = setInterval(next, 6000); }
+    function stop() { if (timer) { clearInterval(timer); timer = null; } }
+
+    document.getElementById('next').addEventListener('click', function () { next(); });
+    document.getElementById('prev').addEventListener('click', function () { prev(); });
+    dots.forEach(function (d) { d.addEventListener('click', function () { show(+d.dataset.i); }); });
+    var pause = document.getElementById('pause');
+    pause.addEventListener('click', function () {
+      if (timer) { stop(); pause.textContent = '▶'; } else { start(); pause.textContent = '❙❙'; }
+    });
+    var stage = document.getElementById('stage');
+    stage.addEventListener('mouseenter', stop);
+    stage.addEventListener('mouseleave', start);
+    // swipe (mobile)
+    var x0 = null;
+    stage.addEventListener('touchstart', function (e) { x0 = e.touches[0].clientX; }, { passive: true });
+    stage.addEventListener('touchend', function (e) {
+      if (x0 === null) return; var dx = e.changedTouches[0].clientX - x0;
+      if (Math.abs(dx) > 40) { dx > 0 ? prev() : next(); } x0 = null;
+    }, { passive: true });
+    start();
+  })();
+  </script>
+</body>
+</html>

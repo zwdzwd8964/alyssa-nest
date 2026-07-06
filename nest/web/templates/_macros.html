@@ -1,13 +1,33 @@
 {# Shared UI fragments: fit pill, flag item, tri-state select. #}
 
-{% macro fit_pill(score) %}
+{# G11 honest fit chip: the NUMBER stays loudest; a band word sits beside it; a 9-segment
+   coverage meter + an always-visible "N of M factors" caption keep a thin-evidence score
+   transparent. Three tiers by how much we know — muted (nothing) / thin (a little, band
+   hedged) / confident (a majority). Blocked overrides everything and the number never
+   rescues it. variant = 'card' (compact) | 'detail' (larger). Presentation only. #}
+{% macro fit_pill(score, variant='card') %}
   {% if score is none %}
-    <span class="pill pill-none">not scored</span>
-  {% elif score.blocked %}
-    <span class="pill pill-blocked" title="A deal-breaker was triggered">&#9940; {{ score.total }}</span>
+    <span class="fitchip is-{{ variant }} fit-none">not scored</span>
   {% else %}
-    {% set cls = 'good' if score.total >= 70 else ('ok' if score.total >= 45 else 'low') %}
-    <span class="pill pill-{{ cls }}">{{ score.total }}<small>fit</small></span>
+    {% set m = score.metrics %}
+    {% set n = m.get('known_dims', 0) %}
+    {% set mtot = m.get('active_dims', 9) or 9 %}
+    {% set tier = 'blocked' if score.blocked else m.get('confidence', 'thin') %}
+    {% set band = 'Blocked' if score.blocked else m.get('band', '') %}
+    {% set bandkey = 'blocked' if score.blocked else (band|lower|replace(' ','-')) %}
+    <span class="fitchip is-{{ variant }} fit-{{ tier }} band-{{ bandkey }}"
+          style="--cov: {{ '%.2f'|format(n / mtot if mtot else 0) }}"
+          title="{{ score.total }} fit · {{ n }} of {{ mtot }} factors known{{ ' · deal-breaker' if score.blocked }}">
+      <span class="fit-head">
+        {% if score.blocked %}<span class="fit-x" aria-hidden="true">&#9940;</span>{% endif %}
+        <b class="fit-num">{{ score.total }}</b>
+        <span class="fit-band">{{ band }}{% if tier == 'thin' %} &middot; thin{% endif %}</span>
+      </span>
+      <span class="fit-meter" aria-hidden="true">
+        {% for i in range(mtot) %}<i class="{{ 'on' if i < n else 'off' }}"></i>{% endfor %}
+      </span>
+      <small class="fit-cov">{{ n }} of {{ mtot }} factors{% if variant == 'detail' %} we could check{% endif %}{% if tier != 'confident' and not score.blocked %} &middot; capture more to sharpen{% endif %}</small>
+    </span>
   {% endif %}
 {% endmacro %}
 
