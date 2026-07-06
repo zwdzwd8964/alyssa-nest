@@ -10,6 +10,7 @@ boundary).
 """
 from __future__ import annotations
 
+import hashlib
 import os
 
 from ..config import BASE_DIR
@@ -57,6 +58,24 @@ def _resolve_path(local_path):
     return None
 
 
+def _image_ref(media):
+    """The image to send GPT-5: the LOCAL file path if it exists (offline, preferred),
+    else the CDN ``source_url`` — so vision works on a host WITHOUT the local archive
+    (e.g. the Railway deploy, where OpenAI fetches the public CDN image). None if neither."""
+    return _resolve_path(media.get("local_path")) or media.get("source_url")
+
+
+def _image_hash(media):
+    """A stable per-image cache key: the LOCAL file's content hash when present, else a
+    hash of the CDN ``source_url`` (stable per image) — so caching still works on a host
+    without the local file."""
+    h = image_content_hash(_resolve_path(media.get("local_path")))
+    if h:
+        return h
+    url = media.get("source_url")
+    return hashlib.sha256(url.encode("utf-8")).hexdigest() if url else None
+
+
 class VisionEngine:
     """Base engine = an honest SINGLE-PASS captioner. Subclasses override the prompt
     (``user_prompt``) or, for multi-pass strategies, ``analyze_media`` wholesale."""
@@ -80,7 +99,7 @@ class VisionEngine:
 
     def analyze_media(self, provider, repo, media, model=None):
         """Analyze one image -> a normalized VisionResult. Single-pass by default."""
-        path = _resolve_path(media.get("local_path"))
+        path = _image_ref(media)
         if not path:
             return normalize_result(None, media.get("id"))
         raw = provider.complete_vision(
@@ -132,7 +151,7 @@ def analyze_listing(repo, listing_id, engine_name=None, model=None, use_cache=Tr
     conn = repo._conn()
     try:
         media = _gallery_media(conn, listing_id, limit=limit)
-        hashes = {m["id"]: image_content_hash(_resolve_path(m.get("local_path"))) for m in media}
+        hashes = {m["id"]: _image_hash(m) for m in media}
         cache = ({m["id"]: store.get_cached(conn, m["id"], engine.name, model, hashes[m["id"]])
                   for m in media} if use_cache else {})
 

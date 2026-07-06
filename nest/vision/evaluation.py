@@ -18,7 +18,7 @@ import json
 
 from ..models import utcnow_iso
 from . import store
-from .engines import get_vision_engine, _resolve_path
+from .engines import get_vision_engine, _resolve_path, _image_ref, _image_hash
 from .provider import get_vision_provider, image_content_hash
 from .schema import INFERRED_AXES
 from .labels import VISION_LABELS
@@ -28,7 +28,7 @@ def sample_media(conn, n, engine_for_listing_scope="vision_atlas_v1"):
     """A deterministic ~n-photo sample spread across listings (so Atlas has real
     multi-photo listings). Returns [{media_id, listing_id, local_path}]."""
     rows = conn.execute(
-        "SELECT id AS media_id, listing_id, local_path FROM listing_media "
+        "SELECT id AS media_id, listing_id, local_path, source_url FROM listing_media "
         "WHERE variant='gallery' AND local_path IS NOT NULL ORDER BY listing_id, position, id"
     ).fetchall()
     rows = [dict(r) for r in rows]
@@ -45,7 +45,7 @@ def adversarial_fabrication(provider, repo, media, observed_features):
     names = [f.get("name") + "=" + (f.get("value") or "") for f in observed_features]
     if not names:
         return (0, 0)
-    path = _resolve_path(media.get("local_path"))
+    path = _image_ref(media)
     if not path:
         return (0, 0)
     out = provider.complete_vision(
@@ -100,7 +100,7 @@ def _target_media(conn, n):
     by_id = {}
     labeled = {lb["media_id"] for lb in VISION_LABELS}
     for r in conn.execute(
-            "SELECT id AS media_id, listing_id, local_path FROM listing_media "
+            "SELECT id AS media_id, listing_id, local_path, source_url FROM listing_media "
             "WHERE variant='gallery' AND local_path IS NOT NULL AND id IN ({})".format(
                 ",".join("?" * len(labeled))), tuple(labeled)):
         by_id[r["media_id"]] = dict(r)
@@ -115,11 +115,12 @@ def _analyze_media_row(repo, provider, engine, media, model):
     for a spot measurement)."""
     conn = repo._conn()
     try:
-        chash = image_content_hash(_resolve_path(media.get("local_path")))
+        chash = _image_hash(media)
         hit = store.get_cached(conn, media["media_id"], engine.name, model, chash)
         if hit is not None and hit.get("parse_status") == "analyzed":
             return hit, 0        # a degraded/raw_only cache row is retried, not treated as a hit
-        m = {"id": media["media_id"], "listing_id": media["listing_id"], "local_path": media["local_path"]}
+        m = {"id": media["media_id"], "listing_id": media["listing_id"],
+             "local_path": media["local_path"], "source_url": media.get("source_url")}
         if getattr(engine, "per_listing", False):
             res = engine.analyze_media_batch(provider, repo, [m], model=model)[0]
         else:
@@ -188,7 +189,8 @@ def run_corpus_eval(repo, engines, model, labels=None, n=48, verify_sample=24,
             if not res:
                 continue
             obs = [f for f in res.get("features", []) if f.get("basis") == "observed"]
-            media = {"id": s["media_id"], "listing_id": s["listing_id"], "local_path": s["local_path"]}
+            media = {"id": s["media_id"], "listing_id": s["listing_id"],
+                     "local_path": s["local_path"], "source_url": s.get("source_url")}
             c, rf = adversarial_fabrication(provider, repo, media, obs)
             checked += c
             refuted += rf

@@ -54,6 +54,17 @@ def _data_uri(path):
     return f"data:{mime};base64,{b64}"
 
 
+def _is_url(ref):
+    return isinstance(ref, str) and ref.lower().startswith(("http://", "https://"))
+
+
+def _image_content_url(ref):
+    """The image payload for the API: a LOCAL file -> a base64 data: URI (offline,
+    preferred); an http(s) URL -> used directly (OpenAI fetches it — needed when the
+    local archive is absent on this host, e.g. the Railway deploy). Local-first."""
+    return ref if _is_url(ref) else _data_uri(ref)
+
+
 def available_vision(settings=None) -> bool:
     return get_secret(VISION_KEY, settings) is not None
 
@@ -92,14 +103,17 @@ class OpenAIVisionProvider:
         ``image_paths`` is a list of local file paths (the engine decides how many —
         single-image or whole-listing). Never raises."""
         paths = [p for p in (image_paths or []) if p]
+        n_url = sum(1 for p in paths if _is_url(p))
         if repo is not None:
             repo.log_decision(DecisionLog(              # AT SEND TIME (before the request)
                 event_type="outbound_vision",
-                summary=f"Sent {len(paths)} local photo(s) to OpenAI ({self.model}) for {purpose}.",
+                summary=f"Sent {len(paths)} photo(s) to OpenAI ({self.model}) for {purpose} "
+                        f"({len(paths) - n_url} local, {n_url} via CDN url).",
                 listing_id=listing_id,
                 # never the key, never the image bytes — only what is auditable + safe
                 payload={"provider": "openai", "model": self.model, "purpose": purpose,
-                         "listing_id": listing_id, "media_id": media_id, "images": len(paths)},
+                         "listing_id": listing_id, "media_id": media_id, "images": len(paths),
+                         "images_local": len(paths) - n_url, "images_url": n_url},
             ))
         key = get_secret(VISION_KEY, self._settings)
         if not key or not paths:
@@ -109,7 +123,7 @@ class OpenAIVisionProvider:
 
             content = [{"type": "text", "text": user_text}]
             for p in paths:
-                content.append({"type": "image_url", "image_url": {"url": _data_uri(p)}})
+                content.append({"type": "image_url", "image_url": {"url": _image_content_url(p)}})
             messages = []
             if system:
                 messages.append({"role": "system", "content": system})

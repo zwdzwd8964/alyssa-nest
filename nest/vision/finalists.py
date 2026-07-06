@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import json
 
-from .engines import VisionEngine, register, _resolve_path, DEFAULT_ENGINE  # noqa: F401
+from .engines import VisionEngine, register, _resolve_path, _image_ref, DEFAULT_ENGINE  # noqa: F401
 from .schema import apply_corrections, confidence_value, normalize_result, ROOM_TYPES
 
 
@@ -121,7 +121,7 @@ class RefuterVisionEngine(VisionEngine):
     description = "Propose (generous) -> independent pixel re-look that can only demote -> image-blind caption."
 
     def analyze_media(self, provider, repo, media, model=None):
-        path = _resolve_path(media.get("local_path"))
+        path = _image_ref(media)
         if not path:
             return normalize_result(None, media.get("id"))
         prop = provider.complete_vision(repo, f"vision:{self.name}:propose", [path],
@@ -208,7 +208,7 @@ class LedgerVisionEngine(VisionEngine):
     description = "Judgment-free evidence registry -> extraction that can ONLY cite the registry (structural wall)."
 
     def analyze_media(self, provider, repo, media, model=None):
-        path = _resolve_path(media.get("local_path"))
+        path = _image_ref(media)
         if not path:
             return normalize_result(None, media.get("id"))
         led = provider.complete_vision(repo, f"vision:{self.name}:ledger", [path],
@@ -269,7 +269,7 @@ class AtlasVisionEngine(VisionEngine):
     def analyze_media_batch(self, provider, repo, media_list, model=None):
         paths, idx_media = [], []
         for m in media_list:
-            p = _resolve_path(m.get("local_path"))
+            p = _image_ref(m)
             if p:
                 paths.append(p)
                 idx_media.append(m)
