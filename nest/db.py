@@ -242,6 +242,42 @@ CREATE TABLE IF NOT EXISTS media_vision (
     UNIQUE(media_id, engine, model, content_hash)
 );
 
+-- G12 API usage & spend ledger (Track B). Append-only (I6): one row per outbound paid
+-- call at every choke-point (llm / vision / google), written at response time with the
+-- real token/call usage. estimated_cost = usage x a published-price table (an ESTIMATE,
+-- labelled — never the provider's actual bill, I2). A billed-but-failed call is still
+-- recorded (status='error'). pricing_version lets the dashboard RE-PRICE from raw tokens
+-- without rewriting history. decision_log_id back-links to the send-time audit row.
+CREATE TABLE IF NOT EXISTS api_usage (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    provider        TEXT    NOT NULL DEFAULT '',          -- openai | google
+    step            TEXT    NOT NULL DEFAULT '',          -- llm-enrich | vision-analyze | vision-caption | geocode | matrix | directions
+    model           TEXT    NOT NULL DEFAULT '',
+    tokens_in       INTEGER NOT NULL DEFAULT 0,
+    tokens_out      INTEGER NOT NULL DEFAULT 0,
+    images          INTEGER NOT NULL DEFAULT 0,
+    google_calls    INTEGER NOT NULL DEFAULT 0,
+    estimated_cost  REAL    NOT NULL DEFAULT 0,           -- USD, ESTIMATE (usage x pricing table)
+    pricing_version TEXT    NOT NULL DEFAULT '',
+    status          TEXT    NOT NULL DEFAULT 'ok',         -- ok | error
+    purpose         TEXT    NOT NULL DEFAULT '',
+    listing_id      INTEGER,
+    decision_log_id INTEGER,                               -- back-link to the send-time outbound_* row
+    created_at      TEXT    NOT NULL
+);
+
+-- G12 persisted perceptual hash (Track A pre-filter). Keyed by the image content-hash so
+-- a webp is decoded ONCE ever; the hash + cheap signals travel with the DB (so a CDN-only
+-- host reuses locally-computed values). Rebuildable cache, not authority.
+CREATE TABLE IF NOT EXISTS media_phash (
+    content_hash  TEXT    PRIMARY KEY,
+    dhash         TEXT,                                    -- 64-bit dHash as a string (NULL if undecodable -> never dropped)
+    gray_std      REAL,
+    min_dim       INTEGER,
+    white_frac    REAL,
+    created_at    TEXT    NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_scores_listing ON scores(listing_id);
 CREATE INDEX IF NOT EXISTS idx_feedback_listing ON feedback_events(listing_id);
 CREATE INDEX IF NOT EXISTS idx_listings_status ON listings(status);

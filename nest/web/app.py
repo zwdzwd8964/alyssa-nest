@@ -356,9 +356,13 @@ _WELCOME_EXTS = (".png", ".jpg", ".jpeg", ".webp", ".gif")
 def welcome(request: Request):
     import random
 
+    import urllib.parse
+
     comics = []
     if _WELCOME_DIR.is_dir():
-        comics = sorted("/static/welcome/" + p.name for p in _WELCOME_DIR.iterdir()
+        # URL-encode the filename (comics may have spaces/commas, e.g. "ChatGPT Image ....png")
+        comics = sorted("/static/welcome/" + urllib.parse.quote(p.name)
+                        for p in _WELCOME_DIR.iterdir()
                         if p.is_file() and p.suffix.lower() in _WELCOME_EXTS)
         random.shuffle(comics)                       # fresh random order each visit
     return templates.TemplateResponse(request, "welcome.html",
@@ -1370,10 +1374,17 @@ def vision_lab(request: Request, listing_id: int = 0, model: str = ""):
             report = None
 
     from ..vision import jobs as _vjobs
+    from ..vision.engines import survivor_estimate
+    conn2 = r._conn()
+    try:
+        mine_est = survivor_estimate(conn2, 8)
+    finally:
+        conn2.close()
+    mine_est["est_cost"] = round(mine_est["survivors"] * 0.02, 2)   # rough ~$/photo estimate
     return templates.TemplateResponse(request, "vision.html", _ctx(
         request, engines=engines, model=model, models=list(_vp.SUPPORTED_MODELS),
         vision_available=_vp.available_vision(settings), pickable=pickable, listing=listing,
-        photos=photos, by_engine=by_engine, cov=cov, report=report,
+        photos=photos, by_engine=by_engine, cov=cov, report=report, mine_est=mine_est,
         job=_vjobs.status(), busy=request.query_params.get("busy"),
     ))
 
@@ -1460,6 +1471,58 @@ def vision_status():
     """Live job progress for the Lab's poller (JSON). Cheap; makes NO vision calls."""
     from ..vision import jobs
     return JSONResponse(jobs.status() or {"status": "idle"})
+
+
+@app.post("/develop/vision/mine")
+async def vision_mine(request: Request):
+    """G12: mine the WHOLE photo library through the cost-controlled pre-filter (soft cap-K),
+    as a single-flight background job. Cache-first + resumable; the survivor count + a rough
+    estimate are spend-confirmed client-side before this runs (I7 — a large paid run)."""
+    from ..vision import jobs, provider as _vp
+    from ..vision.engines import mine_library, survivor_estimate
+
+    form = await request.form()
+    r0 = repo()
+    engine = (form.get("engine") or "vision_ledger_v1").strip()
+    model = (form.get("model") or "").strip() or r0.get_settings().get("vision_model") or _vp.DEFAULT_MODEL
+    k = _int(form.get("k")) or 8
+    conn = r0._conn()
+    try:
+        est = survivor_estimate(conn, k)
+    finally:
+        conn.close()
+
+    def run(cancel, bump):
+        mine_library(repo(), engine, model, k=k, cancel=cancel, progress=bump)
+
+    ok, _snap = jobs.start("mine", f"mine library · {engine} · {model} · K={k}", est["survivors"], run)
+    return RedirectResponse("/develop/vision" + ("?busy=1" if not ok else ""), status_code=303)
+
+
+@app.get("/develop/costs", response_class=HTMLResponse)
+def costs_dashboard(request: Request):
+    """G12 Track B — the API spend monitor. Estimated $ (usage x a published-price table,
+    labelled ESTIMATE — never the provider's real bill) by provider / step / day, call +
+    token totals, an unpriced counter, and a link to the raw send-time audit on /memory."""
+    from .. import costs as _costs
+
+    r = repo()
+    conn = r._conn()
+    try:
+        data = _costs.dashboard(conn, r.get_settings())
+    finally:
+        conn.close()
+    return templates.TemplateResponse(request, "costs.html", _ctx(request, d=data))
+
+
+@app.post("/develop/costs/reprice")
+async def costs_reprice(request: Request):
+    """Recompute every ledger row's estimate from its stored raw usage x the CURRENT price
+    table (a price change never rewrites the tokens — only the estimate). Append-only safe."""
+    from .. import costs as _costs
+
+    _costs.reprice(repo())
+    return RedirectResponse("/develop/costs", status_code=303)
 
 
 @app.post("/develop/enrich")

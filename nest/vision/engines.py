@@ -132,8 +132,39 @@ def _gallery_media(conn, listing_id, limit=None):
     return rows[:limit] if limit else rows
 
 
+def survivor_estimate(conn, k=8):
+    """Cheap pre-run estimate (no decode): listings, total gallery photos, and post-cap-K
+    survivor count (byte-dedup is rare, so min(n,K) is a good approximation for the confirm)."""
+    counts = [r[0] for r in conn.execute(
+        "SELECT COUNT(*) FROM listing_media WHERE variant='gallery' AND local_path IS NOT NULL "
+        "GROUP BY listing_id")]
+    return {"listings": len(counts), "total_photos": sum(counts),
+            "survivors": sum(min(n, k) for n in counts)}
+
+
+def mine_library(repo, engine_name, model, k=8, cancel=None, progress=None, opts=None):
+    """Analyze the WHOLE gallery library listing-by-listing through the cost-controlled
+    pre-filter (soft cap-K, cache-first, resumable). A cancel stops between listings; each
+    already-analyzed photo is skipped at zero cost, so a stopped run resumes cleanly."""
+    conn = repo._conn()
+    try:
+        listing_ids = [r[0] for r in conn.execute(
+            "SELECT DISTINCT listing_id FROM listing_media WHERE variant='gallery' "
+            "AND local_path IS NOT NULL ORDER BY listing_id")]
+    finally:
+        conn.close()
+    done = 0
+    for lid in listing_ids:
+        if cancel is not None and cancel.is_set():
+            break
+        analyze_listing(repo, lid, engine_name=engine_name, model=model, prefilter_k=k,
+                        prefilter_opts=opts, cancel=cancel, progress=progress)
+        done += 1
+    return done
+
+
 def analyze_listing(repo, listing_id, engine_name=None, model=None, use_cache=True, limit=None,
-                    cancel=None, progress=None):
+                    cancel=None, progress=None, prefilter_k=None, prefilter_opts=None):
     """Analyze a listing's gallery photos with one engine (cache-first) and roll the
     per-image results into a listing visual profile. Returns
     ``{per_image, profile, calls_made, cached}``. Degrades to a no-op result set when
@@ -151,6 +182,23 @@ def analyze_listing(repo, listing_id, engine_name=None, model=None, use_cache=Tr
     conn = repo._conn()
     try:
         media = _gallery_media(conn, listing_id, limit=limit)
+        n_total = len(media)
+        skipped = []
+        if prefilter_k:                          # G12: cost-controlled pre-filter (soft cap-K)
+            from . import prefilter as _pf
+
+            entries = []
+            for m in media:
+                ch = _image_hash(m)
+                sig = _pf.get_or_compute_phash(conn, ch, _image_ref(m))
+                entries.append({"media_id": m["id"], "content_hash": ch, **sig})
+            keep_ids, skipped = _pf.select(
+                entries, k=int(prefilter_k),
+                perceptual_dedup=bool((prefilter_opts or {}).get("perceptual")),
+                low_info=bool((prefilter_opts or {}).get("low_info")))
+            keep = set(keep_ids)
+            media = [m for m in media if m["id"] in keep]
+
         hashes = {m["id"]: _image_hash(m) for m in media}
         cache = ({m["id"]: store.get_cached(conn, m["id"], engine.name, model, hashes[m["id"]])
                   for m in media} if use_cache else {})
@@ -201,6 +249,10 @@ def analyze_listing(repo, listing_id, engine_name=None, model=None, use_cache=Tr
             per_image.append(res)
 
         profile = aggregate(per_image)
+        # G12: honest "analyzed K of N" — a pre-filtered (thin) analysis is visible, and
+        # every skip is recorded with its reason so "analyze remaining" can recover it.
+        profile["analyzed_of_total"] = {"analyzed": len(per_image), "total": n_total,
+                                        "skipped": skipped}
         if per_image:
             store.write_listing_profile(conn, listing_id, engine.name, profile)
         return {"per_image": per_image, "profile": profile, "calls_made": calls,

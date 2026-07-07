@@ -141,6 +141,8 @@ class OpenAIVisionProvider:
             resp = client.chat.completions.create(
                 model=self.model, messages=messages, response_format=response_format)
             raw = resp.choices[0].message.content
+            _record_openai_usage(repo, "vision-analyze", self.model, resp, purpose,
+                                 listing_id, len(paths), self._settings)
             return json.loads(raw) if raw else None
         except Exception:
             return None                                 # the attempt was logged; caller degrades
@@ -169,9 +171,24 @@ class OpenAIVisionProvider:
             messages.append({"role": "user", "content": user_text})
             client = OpenAI(api_key=key, timeout=120.0, max_retries=1)   # bounded (freeze fix)
             resp = client.chat.completions.create(model=self.model, messages=messages)
+            _record_openai_usage(repo, "vision-caption", self.model, resp, purpose, listing_id, 0, self._settings)
             return (resp.choices[0].message.content or "").strip() or None
         except Exception:
             return None
+
+
+def _record_openai_usage(repo, step, model, resp, purpose, listing_id, images, settings):
+    """Best-effort: settle the real token usage of a vision call into the api_usage ledger
+    (G12 Track B). Never breaks the call it measures."""
+    try:
+        from ..costs import record_usage, usage_from_openai
+
+        ti, to = usage_from_openai(resp)
+        record_usage(repo, provider="openai", step=step, model=model, tokens_in=ti,
+                     tokens_out=to, images=images, purpose=purpose, listing_id=listing_id,
+                     settings=settings)
+    except Exception:
+        pass
 
 
 def get_vision_provider(settings, model=None):

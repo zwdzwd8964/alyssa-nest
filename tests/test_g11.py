@@ -130,8 +130,9 @@ def test_welcome_renders_greeting_enter_and_no_auth(client):
     assert r.status_code == 200                               # open, no auth
     assert "Hi, Alyssa" in r.text and "Enter Nest" in r.text
     assert 'href="/"' in r.text                               # Enter -> the app
-    # empty asset folder in the test env -> graceful greeting, no comic stage, no broken image
-    assert 'id="stage"' not in r.text
+    # renders whatever comics the folder holds (or a plain greeting if none) — and any comic
+    # <img> carries an onerror handler, so a missing asset is never a broken image.
+    assert ('id="stage"' not in r.text) or ('onerror=' in r.text)
 
 
 def test_home_shell_has_first_visit_redirect_and_footer_link(client):

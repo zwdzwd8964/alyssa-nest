@@ -114,7 +114,16 @@ class GoogleRoutingProvider(RoutingProvider):
             ))
         key = get_secret(ROUTING_KEY, self._settings)      # URL only — never in the log/response
         full = _URLS[endpoint] + "?" + urllib.parse.urlencode({**params, "key": key or ""})
-        return _http.get_json(full)
+        try:
+            return _http.get_json(full)
+        finally:
+            try:                                    # G12: meter the billed Google call -> api_usage
+                from ..costs import record_usage
+
+                record_usage(repo, provider="google", step=endpoint, model=endpoint,
+                             google_calls=1, purpose=f"google-{endpoint}", settings=self._settings)
+            except Exception:
+                pass
 
     def matrix(self, repo, origin, dests, mode="transit"):
         """origin=(lat,lng); dests=[(id, (lat,lng)), ...]. Returns [minutes|None] aligned."""

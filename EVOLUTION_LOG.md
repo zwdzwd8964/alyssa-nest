@@ -883,3 +883,74 @@ Conventions:
 - **Next-generation recommendation:** feed the signals we already have into coverage (transit → near_subway,
   walkup_or_elevator → elevator; then the G10 vision profile → natural_light/renovated) so the honest fit gets real
   breadth → then preference elicitation + the recommendation surface, gated by the eval harness.
+
+---
+
+### G12 — Cost-controlled vision at scale + an API spend monitor
+
+- **Generation ID:** G12
+- **Parent version(s):** G11 (`04b3934`) + the vision CDN hotfix (`e11308f`) → lineage `…→G10.1→G11→G12`.
+- **Child variants:** a fierce 10-child tournament (director's call: keep 4, archive each's pros/cons), each a
+  cohesive pre-filter + cost-monitor design; adversarial refuter (coverage loss + estimate honesty) → head-judge.
+  **The 4 kept (archived for the record):**
+  - **Two-tier model routing (WINNER, 86).** *Strengths:* the ONLY entrant that refuses to buy savings by hiding
+    photos — the cost lever is the MODEL (gpt-5-mini floor + optional selective gpt-5), which is the brief's own
+    dominant cost factor (~18x), so it keeps FULL coverage. *Weaknesses:* its "every survivor analyzed = full
+    coverage" claim rests on gpt-5-mini's red-flag recall (unvalidated). *Best for:* mining the whole library at
+    max coverage.
+  - **Conservative coverage-first (82).** *Strengths:* cleanest pass of the coverage-honesty gate (highest
+    refuter-corrected total); drops only true dupes + blank/corrupt; deferred-never-forbidden. *Weaknesses:*
+    weakest savings (~14%). *Best for:* when coverage is paramount and cost secondary (the honest control).
+  - **Ledger + Coverage-FPS (80).** *Strengths:* the best cost-MONITOR — a dedicated append-only api_usage table
+    with a decision_log back-link, per-row pricing_version, a live RE-PRICE toggle, an unpriced counter.
+    *Weaknesses:* its cap-K=8 FPS drops genuinely-distinct photos on this corpus. *Best for:* when Track B is the
+    priority.
+  - **Beacon — novelty-gated info-content (79).** *Strengths:* the strongest drop-based coverage mechanism
+    (novelty-primary; a low-info-but-distinct red-flag frame is protected). *Weaknesses:* rests on a one-listing
+    Hamming measurement. *Best for:* a drop-based single-model filter with max coverage.
+- **Mutation description (§5 data-intelligence):** the doc specced Open (no tournament); the director ran the
+  tournament anyway. Its verified lesson reshaped the build: on this corpus StreetEasy photos are genuinely
+  DISTINCT rooms (a 28-photo listing had ZERO near-dupes; min pairwise Hamming 23), so any aggressive photo-drop
+  discards a distinct space — **so the pre-filter drops almost nothing and the cost lever is the MODEL.**
+  - *Track A — pre-filter (`nest/vision/prefilter.py`, wired into `analyze_listing` + `mine_library`):* a
+    hand-rolled Pillow dHash (persisted in a new `media_phash` table, decoded once ever) → **lossless byte-identical
+    dedup only** (default) → **soft cap-K=8 via farthest-point sampling** (keep the K most-different; every drop is
+    DEFERRED, logged with reason + the nearest kept photo, and "analyze remaining" recovers it) → coverage guard (an
+    undecodable photo is NEVER dropped; a listing never goes below its one photo). Perceptual near-dedup + low-info
+    drop are opt-in, OFF by default. The listing profile records **"analyzed K of N"**. Cache-first + resumable via
+    the G10.1 background runner; a "Mine whole library" button with a spend-confirm (survivor count + estimate).
+    Director's run params: engine **Ledger-Cited**, model **gpt-5-mini**, **K=8** (a build+verify gen — the big paid
+    run is the director's to trigger, I7). **Honest savings headline: the photo-drop is ~0% by default (~17% with
+    K=8, but those are distinct photos → soft/reversible); the real lever is gpt-5-mini + the image-hash cache.**
+  - *Track B — spend monitor (`nest/costs.py` + the 3 choke-points + `/develop/costs`):* usage captured at RESPONSE
+    time into an append-only **`api_usage` ledger** (provider/step/model/tokens_in/out/images/google_calls/
+    estimated_cost/pricing_version/status) at `llm.py`, `vision/provider.py`, `routing.py` (a billed-but-failed call
+    is still recorded). A one-place **PRICING** table (labelled ESTIMATE, overridable via a `pricing_overrides`
+    setting) + a **RE-PRICE** that recomputes estimates from stored raw tokens without rewriting history (I6). A
+    **Costs** dashboard: total estimated spend + by provider/step/day + call/token totals + an unpriced counter,
+    "estimated — not the provider's bill" everywhere, linked to the `/memory` send-time audit.
+- **Mode:** Open per the doc; the director ran a Pick tournament + kept 4. North Star v1.4 + data sub-charter; no
+  amendment.
+- **Scores (§4):** Gate **PASS** — I2 coverage-aware (never drops a distinct/red-flag photo by default; over-cap is
+  deferred + logged; "K of N" shown), costs labelled ESTIMATE (never the real bill), vision grounding unchanged;
+  I3 every call usage-captured; I6 ledger + phash append-only/rebuildable; boundary: vision NOT wired to scoring
+  (tested). Verified end-to-end on a real listing (pre-filter 28→8 with deferred logging; a 2-photo analysis wrote
+  6 `api_usage` rows with estimated cost; the dashboard renders).
+- **Selection result:** *(pending the director's Pick from the 4 + the big-run trigger — I7).* Built = winner's
+  discipline (model-lever + near-lossless pre-filter) + the Ledger cost-monitor graft + Conservative's deferred-
+  never-forbidden + Beacon's coverage-floor spirit, reconciled to the director's engine/model/K choices.
+- **Fossil status:** living; the pre-filter is a revertible pure stage in front of the untouched engine (revert =
+  pass all media). The culled tournament designs keep their scores + reasons.
+- **Dependencies / cost:** **Pillow** added (M8, soft — the pre-filter degrades to keep-all if absent). Cost: $0 for
+  the build; the mining run's real spend will show on the new dashboard (the whole point).
+- **Tests:** **181 pass** (11 new `test_g12.py`: byte-dedup collapse; soft cap-K keeps the most-different + deferred
+  with nearest_kept; 1-photo kept + undecodable never dropped; perceptual dedup opt-in; estimate math; ledger write
+  + failed-billed capture; dashboard aggregate + re-price; vision choke-point records usage; the boundary — pre-
+  filter/usage never change a score). One G11 welcome test relaxed (the director added comics, so the stage now
+  renders) + the welcome route now URL-encodes filenames (a comic had spaces).
+- **Human notes:** *(director: mine the library but pre-filter for cost; K-diverse per listing; estimated $ + token
+  dashboard across LLM/vision/Google; a fiercer 8-12 child tournament, keep 4, archive pros/cons.)* The verified
+  reframe: on genuinely-distinct photos, dropping = losing coverage, so cost control belongs on the model, not the
+  photo count — the pre-filter's honest job is dedup + a soft, visible, reversible cap.
+- **Next-generation recommendation:** integrate the vision profile into product surfaces + NYC Open-Data enrichment
+  → G13 preference elicitation on the now-rich text + vision data.

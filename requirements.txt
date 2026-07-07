@@ -15,3 +15,7 @@ lxml>=5.0
 # / secret_openai_api_key); with no key the whole path no-ops and scoring degrades to
 # weighted_rule_v0. Model configurable (llm_model), default a GPT-5 tier.
 openai>=1.40
+# G12: decode webp photos for the cost-controlled vision pre-filter's perceptual hash
+# (a hand-rolled dHash — no imagehash/opencv/numpy). It is a soft dependency: the
+# pre-filter degrades to keep-all (analyze every survivor) if Pillow is absent.
+Pillow>=10.0

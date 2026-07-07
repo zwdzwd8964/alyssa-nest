@@ -1,0 +1,83 @@
+{% extends "base.html" %}
+{% block title %}Costs{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>API spend <small>&mdash; estimated</small></h1>
+  <p class="sub">What Nest's metered calls (LLM, vision, Google) roughly cost. Every figure is an
+    <b>estimate</b> &mdash; recorded token/call usage &times; a published-price table &mdash; <b>not</b> the
+    provider's actual bill. The ledger is append-only; the raw send-time audit is on
+    <a href="/memory">Memory</a>. Prices last set {{ d.pricing.updated }} (v{{ d.pricing.version }}).</p>
+</div>
+
+<section class="panel">
+  <div class="evalstate">
+    <span>Total est. spend <b class="mono">${{ '%.2f'|format(d.total_cost) }}</b></span>
+    <span>{{ d.total_calls }} calls</span>
+    <span>{{ '{:,}'.format(d.tokens_in) }} in / {{ '{:,}'.format(d.tokens_out) }} out tokens</span>
+    {% if d.unpriced %}<span title="calls with no price rule">{{ d.unpriced }} unpriced</span>{% endif %}
+    {% if d.errors %}<span title="billed-but-failed calls still recorded">{{ d.errors }} errored</span>{% endif %}
+  </div>
+  <p class="fine">&ldquo;Estimated&rdquo; means usage &times; the price table below &mdash; the real charge is on the
+    provider's dashboard. A price change never rewrites history: <b>Re-price</b> recomputes every row's
+    estimate from its stored raw tokens.</p>
+  <form method="post" action="/develop/costs/reprice" class="inline-form">
+    <button class="btn ghost" type="submit">Re-price from current table</button>
+    <span class="hint">recompute estimates after editing prices (in <span class="mono">nest/costs.py</span> or the
+      <span class="mono">pricing_overrides</span> setting)</span>
+  </form>
+</section>
+
+<section class="panel">
+  <h3>By provider</h3>
+  <div class="compare-wrap">
+  <table class="evaltable">
+    <tr><th>Provider</th><th>Calls</th><th>Est. cost</th></tr>
+    {% for r in d.by_provider %}
+    <tr><td class="mono">{{ r.provider or '—' }}</td><td>{{ r.calls }}</td><td>${{ '%.2f'|format(r.cost or 0) }}</td></tr>
+    {% else %}<tr><td colspan="3" class="hint">No calls recorded yet.</td></tr>{% endfor %}
+  </table>
+  </div>
+</section>
+
+<section class="panel">
+  <h3>By step <small>&mdash; where the spend goes</small></h3>
+  <div class="compare-wrap">
+  <table class="evaltable">
+    <tr><th>Step</th><th>Model</th><th>Calls</th><th>Tokens in / out</th><th>Est. cost</th></tr>
+    {% for r in d.by_step %}
+    <tr><td>{{ r.step or '—' }}</td><td class="mono">{{ r.model or '—' }}</td><td>{{ r.calls }}</td>
+      <td>{{ '{:,}'.format(r.ti or 0) }} / {{ '{:,}'.format(r.tout or 0) }}</td>
+      <td>${{ '%.3f'|format(r.cost or 0) }}</td></tr>
+    {% else %}<tr><td colspan="5" class="hint">No calls recorded yet.</td></tr>{% endfor %}
+  </table>
+  </div>
+</section>
+
+<section class="panel">
+  <h3>By day</h3>
+  <div class="compare-wrap">
+  <table class="evaltable">
+    <tr><th>Day</th><th>Calls</th><th>Est. cost</th></tr>
+    {% for r in d.by_day %}
+    <tr><td class="mono">{{ r.day }}</td><td>{{ r.calls }}</td><td>${{ '%.2f'|format(r.cost or 0) }}</td></tr>
+    {% else %}<tr><td colspan="3" class="hint">No calls recorded yet.</td></tr>{% endfor %}
+  </table>
+  </div>
+</section>
+
+<section class="panel">
+  <h3>Price table <small>&mdash; the estimate basis (edit in one place)</small></h3>
+  <p class="fine">{{ d.pricing.note }}</p>
+  <div class="compare-wrap">
+  <table class="evaltable">
+    <tr><th>OpenAI model</th><th>$/1K in</th><th>$/1K out</th></tr>
+    {% for name, rate in d.pricing.openai.items() if not name.startswith('_') %}
+    <tr><td class="mono">{{ name }}</td><td>${{ rate.in_per_1k }}</td><td>${{ rate.out_per_1k }}</td></tr>
+    {% endfor %}
+    {% for name, price in d.pricing.google.items() if not name.startswith('_') %}
+    <tr><td class="mono">google/{{ name }}</td><td colspan="2">${{ price }} / call</td></tr>
+    {% endfor %}
+  </table>
+  </div>
+</section>
+{% endblock %}

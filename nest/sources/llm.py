@@ -89,6 +89,15 @@ class OpenAIProvider(LLMProvider):
                                  "json_schema": {"name": "extraction", "schema": schema, "strict": True}},
             )
             content = resp.choices[0].message.content
+            try:                                    # G12: settle real token usage -> api_usage ledger
+                from ..costs import record_usage, usage_from_openai
+
+                ti, to = usage_from_openai(resp)
+                record_usage(repo, provider="openai", step="llm-enrich", model=model,
+                             tokens_in=ti, tokens_out=to, purpose=purpose,
+                             listing_id=listing_id, settings=self._settings)
+            except Exception:
+                pass
             return json.loads(content) if content else None
         except Exception:
             return None                             # the attempt was logged; caller degrades

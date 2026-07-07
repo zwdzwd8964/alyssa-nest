@@ -83,6 +83,21 @@
     <button class="btn ghost" type="submit" {{ 'disabled' if (not vision_available) or jobrunning else '' }}>Run corpus eval (whole library)</button>
     <span class="hint">measures grounded accuracy / fabrication over a sample &mdash; background</span>
   </form>
+
+  {% if mine_est %}
+  <form method="post" action="/develop/vision/mine" class="inline-form" style="margin-top:6px"
+        onsubmit="return confirm('MINE THE WHOLE LIBRARY: {{ mine_est.listings }} listings → ~{{ mine_est.survivors }} survivor photos (of {{ mine_est.total_photos }}, cap K=8) with the selected engine on {{ model }}. Estimated ≈ ${{ mine_est.est_cost }} (an ESTIMATE, not the real bill). Cached photos are free; resumable. Runs in the background. Continue?')">
+    <label>Engine
+      <select name="engine">
+        {% for eng in engines if eng != 'vision_baseline_v1' %}<option value="{{ eng }}" {{ 'selected' if eng == 'vision_ledger_v1' }}>{{ eng }}</option>{% endfor %}
+      </select>
+    </label>
+    <input type="hidden" name="model" value="{{ model }}">
+    <input type="hidden" name="k" value="8">
+    <button class="btn" type="submit" {{ 'disabled' if (not vision_available) or jobrunning else '' }}>Mine whole library (pre-filtered)</button>
+    <span class="hint">{{ mine_est.listings }} listings &middot; ~{{ mine_est.survivors }}/{{ mine_est.total_photos }} photos (cap K=8) &middot; &asymp; ${{ mine_est.est_cost }} <b>estimated</b> &middot; see <a href="/develop/costs">Costs</a></span>
+  </form>
+  {% endif %}
 </section>
 
 {% if report %}
