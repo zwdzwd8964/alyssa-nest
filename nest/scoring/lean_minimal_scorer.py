@@ -37,7 +37,7 @@ from ..enrichment.llm_features import is_grounded, source_text
 from .base import DimensionScore, ScoreResult
 from .registry import register
 from .weighted_rule_scorer import (
-    MIN_COVERAGE, WeightedRuleScorer, confidence_tier, fit_band)
+    MIN_COVERAGE, WeightedRuleScorer, confidence_tier, fit_band, shrink_fit)
 
 DEFAULT_SOFT_AXES = ["natural_light", "quiet", "renovated"]
 DEFAULT_SOFT_WEIGHT = 5.0
@@ -76,22 +76,23 @@ class LeanMinimalScorer(WeightedRuleScorer):
                                "confidence": prov.get("confidence"), "source_quote": prov.get("source_quote"),
                                "model": prov.get("model"), "extracted_at": prov.get("extracted_at")})
 
-        # STEP 3 — total from the ACTUAL breakdown sums (reproducible by hand, I5). When the
-        # soft channel is empty (thin text / dormant), reuse base.total for byte-identical parity.
+        # STEP 3 — total from the ACTUAL breakdown sums (reproducible by hand, I5). G13: shrink
+        # toward the prior (mirrors weighted_rule_v0). Soft-empty -> reuse base.total for
+        # byte-identical parity (base.total is already shrunk).
         total_earned = base_earned + soft_earned
         total_possible = base_possible + soft_possible
-        if soft_possible == 0:
-            total = base.total
-        else:
-            total = round(100.0 * total_earned / total_possible, 1) if total_possible > 0 else 0.0
-
-        breakdown = list(base.breakdown) + soft_breakdown
-        violations = _faithfulness_violations(soft_breakdown, text)
-        # G11: recompute coverage + band over base + the decisive soft dimensions (an
-        # abstaining soft axis has possible 0 -> it is 'unknown', not counted as coverage).
+        # recompute coverage over base + the DECISIVE soft dimensions (an abstaining soft axis
+        # has possible 0 -> 'unknown', not counted); shrinkage needs the known-dim count.
         soft_known = sum(1 for d in soft_breakdown if d.possible > 0)
         known_dims = int(base.metrics.get("known_dims", 0)) + soft_known
         active_dims = int(base.metrics.get("active_dims", 0)) + len(axes)
+        if soft_possible == 0:
+            total = base.total
+        else:
+            total = shrink_fit(total_earned, total_possible, known_dims)
+
+        breakdown = list(base.breakdown) + soft_breakdown
+        violations = _faithfulness_violations(soft_breakdown, text)
         low_coverage = known_dims < MIN_COVERAGE
         metrics = dict(base.metrics)
         metrics.update({

@@ -189,7 +189,8 @@ def _nav_context(request: Request) -> dict:
     return {
         "nav_groups": NAV_GROUPS,
         "active_group": group,
-        "active_page": "list" if path == "/" else ("map" if path.startswith("/map") else ""),
+        "active_page": ("list" if path == "/" else "map" if path.startswith("/map")
+                        else "top" if path.startswith("/top-picks") else ""),
         "lens_qs": ("?" + qs) if qs else "",
         "tell_from": path,
         "inbox_new": inbox_new,
@@ -365,9 +366,40 @@ def welcome(request: Request):
                         for p in _WELCOME_DIR.iterdir()
                         if p.is_file() and p.suffix.lower() in _WELCOME_EXTS)
         random.shuffle(comics)                       # fresh random order each visit
+    teaser = _teaser_picks(repo(), 3)                # G13: a small honest "Your top picks" strip
     return templates.TemplateResponse(request, "welcome.html",
                                       {"request": request, "app_name": APP_NAME,
-                                       "renter": "Alyssa", "comics": comics})
+                                       "renter": "Alyssa", "comics": comics, "teaser": teaser})
+
+
+def _teaser_picks(r, n=3):
+    """The welcome/teaser subset: top picks with NO red flag (the highest-visibility surface
+    stays clean — the universal honesty graft), each still carrying its coverage caveat."""
+    from .. import recommend
+
+    data = recommend.top_picks(r, n=8)
+    clean = [p for p in data["picks"] if not any(f.get("level") == "red" for f in p["downsides"])]
+    picks = clean[:n]
+    gmap = r.gallery_photos([p["listing"].id for p in picks], per_limit=1) if picks else {}
+    for p in picks:
+        p["photos"] = _photos_for(r, p["listing"], gmap=gmap, limit=1)
+    return picks
+
+
+@app.get("/top-picks", response_class=HTMLResponse)
+def top_picks_page(request: Request, sort: str = "smart"):
+    """G13 Top Picks — a curated, honest top-N over the shrunk fit (trust-first + diversified),
+    excluding blocked/rejected/unmet-must/over-budget, each with reasons, downsides, coverage
+    caveat, and both links (Nest detail + the external listing)."""
+    from .. import recommend
+
+    r = repo()
+    data = recommend.top_picks(r, n=12, sort=("fit" if sort == "fit" else "smart"))
+    gmap = r.gallery_photos([p["listing"].id for p in data["picks"]], per_limit=CARD_PHOTOS)
+    for p in data["picks"]:
+        p["photos"] = _photos_for(r, p["listing"], gmap=gmap, limit=CARD_PHOTOS)
+    return templates.TemplateResponse(request, "top_picks.html", _ctx(
+        request, data=data, sort=sort))
 
 
 @app.get("/", response_class=HTMLResponse)

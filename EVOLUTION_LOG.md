@@ -954,3 +954,76 @@ Conventions:
   photo count — the pre-filter's honest job is dedup + a soft, visible, reversible cap.
 - **Next-generation recommendation:** integrate the vision profile into product surfaces + NYC Open-Data enrichment
   → G13 preference elicitation on the now-rich text + vision data.
+
+---
+
+### G13 — Top Picks recommendation surface + honest score recalibration (kill the fake 100s)
+
+- **Generation ID:** G13 (a new topic — recommendation surface + a recalibration that changes every listing's
+  displayed number → its own lineage entry, I6).
+- **Parent version(s):** G12 (`eef5568`) → lineage `…→G11→G12→G13`.
+- **Child variants:** a 7-child tournament (director's call: keep 3, archive pros/cons) for the recommendation
+  surface; adversarial honesty refuter → head-judge. **The 3 kept (archived for the record):**
+  - **Confidence-Weighted "Picks you can trust more, first" (WINNER, 86).** *Strengths:* the most honest ordering
+    on thin data — the few listings we KNOW MORE about lead within a near-tie band, so a thin pick reads
+    promising-not-proven; answers the judge's top two axes at once. *Weaknesses:* a bug where near-tie clusters
+    keyed on rec_score (which folds in boost) instead of the honest shrunk_fit — fixed in the build by keying the
+    stratum + near-tie window on shrunk_fit. *Best for:* an honest ranking on sparse data.
+  - **"The Spread" (diversity-forward, 85).** *Strengths:* maximizes usefulness on the data that ACTUALLY exists —
+    with ~478 near-identical 80s, spreading neighborhood/price/beds turns 12 near-clones into a browsable
+    cross-section. *Weaknesses:* its "boost < one band width" bound proof was vacuous (the Strong band 75-100 holds
+    the whole cluster + the confident 96s). *Best for:* browse when scores are clustered — grafted as the diversify
+    spine.
+  - **"Why These" (explanation-first, 84).** *Strengths:* every pick leads with 1-2 grounded reasons drawn from the
+    SAME breakdown that produced the rank, so the ranking argues its own case, nothing invented. *Weaknesses:* its
+    teaser stripped the mandatory downside/flag on the highest-visibility surface (an I2 breach ALL seven designs
+    shared). *Best for:* a self-justifying surface — grafted as the reasons-are-the-score-components why-block.
+- **Mutation description:** two coupled tracks (sequential spine: scoring first).
+  - *Track B — honest recalibration (M1,* `weighted_rule_scorer.py::shrink_fit` *+ mirrored in* `lean_minimal_v1`*).*
+    G11's raw masking over-corrected: with ~99% of listings knowing only 1 factor, `1 satisfied / 1 known` read a
+    fake 100 (77% of listings). Replaced with **weak Bayesian shrinkage** toward a neutral prior:
+    `fit = 100·(earned + m·p·w)/(known_possible + m·w)`, p=0.60, m=1 (in dimension units, weight-scaled so m=1
+    matches the per-dimension examples under varied weights). Now thin+satisfied → ~80 ("promising but barely
+    known"), thin+failed → ~30, nothing-known → the ~60 prior (shown muted), well-documented 9/9 → 96, and **a
+    literal 100 is structurally unreachable** (only as evidence→∞). Monotonic in earned; blocked still sinks; the
+    G11 coverage meter/caveat/tiers stay. Rescored 619 live listings + logged. Reversible (revert the formula).
+  - *Track A — Top Picks surface (M5 + a transparent behavior boost,* `nest/recommend.py` *+* `/top-picks` *+ a
+    welcome teaser).* `top_picks()` ranks recommendable listings (a hard eligibility gate: never blocked / rejected
+    / unmet-must / over-budget / nothing-known) with **confidence as a HARD stratum the boost can never cross** (a
+    thin 1-of-9 is never lifted above a confident 6-of-9 — trust-first), then the honest shrunk fit, then a
+    **bounded transparent behavior boost** (liked/saved + light freshness, capped at 5 pts so it only reshuffles
+    near-ties; shown on the card with its arithmetic "fit 80 + 4 = 84"), then **diversify near-ties** (facet penalty
+    3·hood + 2·price + 1·beds). Each pick carries grounded "why" reasons (from the same breakdown), always-shown
+    downsides + a coverage caveat, and BOTH links (Nest detail + the external listing). A `/top-picks` page (nav tab
+    under Places) with a "sort by fit only" honest toggle + an honest-empty state; a `/welcome` "Your top picks"
+    teaser strip that drops red-flagged listings (the universal graft). The behavior boost is a transparent rule,
+    NOT the M2 learning brain.
+- **Mode:** Open per the doc; the director ran a Pick tournament + kept 3. North Star v1.4, no amendment. The
+  vision-not-scored boundary HELD (the director chose pure shrinkage; wiring vision→coverage is a later gen, gated
+  by the eval harness).
+- **Scores (§4):** Gate **PASS** — I2: no fake 100s (verified: 0 listings at ≥100, was 478) + no fake lows (thin
+  miss ~30, not 0); blocked/rejected/unmet-must never recommended + blocked still sinks; every pick shows downsides
+  + coverage; the boost is bounded + transparent + can't cross the confidence stratum. I5: fit traces to the
+  breakdown, "why recommended" shown, coverage visible. I8 English. The honest reality is surfaced (top-N is an
+  early-clustered ~80 band, diversified across 9 neighborhoods, sharpening as coverage grows), not faked into false
+  precision.
+- **Selection result:** *(pending the director's Pick from the 3 — I7).* Built = Confidence-Weighted winner + grafts
+  (Spread's diversify spine, Why-These's grounded why-block, Fit-purist's boost-decomposition line + deterministic
+  tiebreakers, Two-Tiers' hard confidence stratum, the warm teaser voice, and the universal teaser-flag fix).
+- **Fossil status:** living; G11's raw-masking formula is the recorded prior; the culled tournament designs keep
+  their scores + reasons.
+- **Dependencies / cost:** none. $0. No schema change.
+- **Tests:** **190 pass** (9 new `test_g13.py`: shrinkage properties + no-literal-100 + monotonic + blocked-sinks;
+  top-picks excludes blocked/rejected/unmet-must/over-budget; confidence is a hard stratum the boost can't cross;
+  boost bounded + transparent; reasons + caveat + both links on every pick; diversify spreads neighborhoods;
+  honest-empty; the surfaces render). Two prior tests updated for the honest ceiling (a "perfect" listing now
+  scores high-but-never-100).
+- **Human notes:** *(director: a recommendation page + a welcome teaser; the 100s read too fake → weak shrinkage
+  (thin ~80); rank by fit + behavior weighting; diversify ties; keep pure-shrinkage (vision stays out of the score
+  this gen); a fiercer 6-8 child tournament, keep 3, archive pros/cons.)* The honest twist: killing the fake 100s
+  exposes that the top-N is a thin ~80 band today — the surface says so ("more detail sharpens these") and the
+  diversify makes it browsable; it sharpens as vision/transit feed coverage (a later gen, gated by the eval harness).
+- **Next-generation recommendation:** wire the now-mined vision (natural_light/renovated) + G9 transit into the
+  fit's COVERAGE — carefully, via the G8 eval-harness humility test — so the honest fit gains real breadth and the
+  top-N genuinely sharpens → then G14 preference elicitation → the recommendation brain (M1/M2) that plugs into this
+  G13 seam.

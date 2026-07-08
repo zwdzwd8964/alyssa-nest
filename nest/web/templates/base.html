@@ -44,6 +44,9 @@
           <span class="lensdot">·</span>
           <a class="lensbtn{% if active_page == 'map' %} on{% endif %}" href="/map{{ lens_qs }}">
             <span aria-hidden="true">&#128205;</span> Map</a>
+          <span class="lensdot">·</span>
+          <a class="lensbtn{% if active_page == 'top' %} on{% endif %}" href="/top-picks">
+            <span aria-hidden="true">&#11088;</span> Top Picks</a>
         </div>
         <button id="cmpAction" class="compareact" type="submit" form="cmp" disabled>Compare</button>
       {% elif active_group == 'add' %}

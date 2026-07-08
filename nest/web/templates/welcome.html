@@ -34,6 +34,19 @@
     .enter:hover { filter: brightness(1.05); text-decoration: none; }
     @media (prefers-reduced-motion: reduce) { .stage .slide { transition: none; } }
     @media (max-width: 560px) { .stage img { max-height: 52vh; } .wel h1 { font-size: 1.6rem; } }
+    .teaser { width: min(92vw, 720px); margin: 4px 0; }
+    .teaser-h { color: var(--muted); font-size: .82rem; margin-bottom: 8px; }
+    .teaser-h span { opacity: .8; }
+    .teaser-row { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; }
+    .tcard { display: flex; flex-direction: column; width: 160px; background: var(--panel); border: 1px solid var(--line);
+      border-radius: 12px; overflow: hidden; text-decoration: none; color: var(--ink); box-shadow: var(--shadow); }
+    .tcard img, .tcard .tph { width: 100%; height: 84px; object-fit: cover; background: #f1e9dc; display: block; }
+    .tc-body { padding: 7px 9px; text-align: left; }
+    .tc-body b { font-size: 1.05rem; }
+    .tc-band { font-size: .62rem; text-transform: uppercase; color: var(--muted); }
+    .tc-addr { font-size: .8rem; font-weight: 600; margin-top: 2px; }
+    .tc-meta { font-size: .68rem; color: var(--muted); }
+    .teaser-more { display: inline-block; margin-top: 8px; color: var(--accent); font-size: .85rem; }
   </style>
 </head>
 <body>
@@ -46,6 +59,27 @@
     <p class="tag">{{ app_name }} is your patient, honest apartment finder &mdash; it shows the good
       <em>and</em> the bad of every place, never hides a red flag, and says plainly when it doesn&rsquo;t
       know something yet.</p>
+
+    {% if teaser %}
+    <div class="teaser">
+      <div class="teaser-h">A few places worth a look &mdash; my early read <span>(still getting to know most of these)</span></div>
+      <div class="teaser-row">
+        {% for p in teaser %}
+        <a class="tcard" href="/listings/{{ p.listing.id }}">
+          {% if p.photos and (p.photos[0].local or p.photos[0].url) %}
+          <img src="{{ p.photos[0].local or p.photos[0].url }}" onerror="this.onerror=null;this.src='{{ p.photos[0].url }}'" alt="" loading="lazy">
+          {% else %}<div class="tph"></div>{% endif %}
+          <div class="tc-body">
+            <b>{{ p.shrunk_fit|int }}</b> <span class="tc-band">{{ p.band }}</span>
+            <div class="tc-addr">{{ (p.listing.address or 'A place')[:34] }}</div>
+            <div class="tc-meta">{% if p.listing.rent %}{{ p.listing.rent|money }}{% endif %} &middot; {{ p.known_dims }} of 9 known</div>
+          </div>
+        </a>
+        {% endfor %}
+      </div>
+      <a class="teaser-more" href="/top-picks">See all top picks &rarr;</a>
+    </div>
+    {% endif %}
 
     {% if comics %}
     <div class="stage" id="stage" aria-label="Welcome comics">

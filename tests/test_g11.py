@@ -56,8 +56,9 @@ def test_unknown_dimensions_do_not_dilute_the_fit(repo):
     known_good = Listing(address="A", rent=2000, tenant_broker_fee=0)
     res = _score(repo, known_good)
     m = res.metrics
-    # of what we KNOW, it fits perfectly -> high fit, NOT dragged toward 0 by the unknown dims
-    assert res.total == 100.0
+    # of what we KNOW it fits well -> a HIGH fit (G13 shrinkage: ~80-90, never a literal 100),
+    # NOT dragged toward 0 by the unknown dims
+    assert 80 <= res.total < 100.0
     assert m["known_dims"] < m["active_dims"]                 # most dims are unknown
     assert m["coverage"] == round(m["known_dims"] / m["active_dims"], 3)
     assert 0 < m["known_possible"] < m["possible"]           # masked denominator < full denominator

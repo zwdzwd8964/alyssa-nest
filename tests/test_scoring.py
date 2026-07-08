@@ -26,11 +26,13 @@ def test_engine_is_registered():
     assert isinstance(get_engine("weighted_rule_v0"), WeightedRuleScorer)
 
 
-def test_perfect_listing_scores_100_and_not_blocked():
+def test_well_documented_listing_scores_high_but_never_a_literal_100():
+    # G13 shrinkage: a listing that satisfies every KNOWN factor scores high, approaching but
+    # NEVER reaching a literal 100 (we can never be 100% certain) — the fake-100 fix.
     listing = Listing(rent=3000, laundry="in_unit", walkup_or_elevator="elevator",
                       attributes={"subway_walk_min": 5})
     result = get_engine("weighted_rule_v0").score(listing, prefs(), CONFIG)
-    assert result.total == 100.0
+    assert 88 <= result.total < 100.0
     assert result.blocked is False
 
 

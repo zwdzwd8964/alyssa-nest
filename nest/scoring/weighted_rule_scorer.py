@@ -43,6 +43,28 @@ MIN_COVERAGE = 1
 # fully muted one. The honest number is identical across tiers — only the confidence cue changes.
 MIN_CONFIDENT = 5
 
+# G13 honest recalibration — weak BAYESIAN SHRINKAGE toward a neutral prior (kills the fake
+# 100s that G11's raw masking produced when ~99% of listings know only 1 factor). Instead of
+# fit = 100·earned/known (so 1-of-1 satisfied read a fake 100), shrink toward the prior p with
+# strength m: thin+satisfied reads ~80 ("looks promising but we barely know it"), a thin miss
+# reads ~30, nothing-known reads the prior (~60, shown muted), well-documented approaches but
+# never REACHES 100 (we can never be 100% certain). Standard technique (a Bayesian average —
+# how "5 stars from 1 review" is handled). Named + tunable; m→~3 sharpens thin toward ~60.
+SHRINK_PRIOR = 0.60       # p: the fit of a listing we know nothing about
+SHRINK_STRENGTH = 1.0     # m: pseudo-count of "average dimensions of doubt" (weak = director's choice)
+
+
+def shrink_fit(earned, known_possible, known_dims):
+    """Weak Bayesian shrinkage toward SHRINK_PRIOR. ``m`` is expressed in DIMENSION units and
+    scaled by the average known-dimension weight, so m=1 matches the per-dimension examples even
+    when preferences carry different weights. Monotonic in ``earned`` at fixed coverage; a literal
+    100 is unreachable; nothing known -> the prior."""
+    if known_dims <= 0 or known_possible <= 0:
+        return round(100.0 * SHRINK_PRIOR, 1)          # nothing known -> the neutral prior (~60)
+    w = known_possible / known_dims                    # average known-dimension weight
+    return round(100.0 * (earned + SHRINK_STRENGTH * SHRINK_PRIOR * w)
+                 / (known_possible + SHRINK_STRENGTH * w), 1)
+
 
 def confidence_tier(known_dims):
     """muted (we know nothing) / thin (we know a little) / confident (we know a majority)."""
@@ -140,7 +162,8 @@ class WeightedRuleScorer(ScoringEngine):
                     })
 
         # G11 honest fit: divide by the KNOWN weight, not the full (missing-data-inflated) one.
-        fit = round(100.0 * earned / known_possible, 1) if known_possible > 0 else 0.0
+        # G13: shrink toward the neutral prior instead of the raw known-fraction (no fake 100s).
+        fit = shrink_fit(earned, known_possible, known_dims)
         coverage = round(known_dims / active_dims, 3) if active_dims > 0 else 0.0
         low_coverage = known_dims < MIN_COVERAGE
         metrics = {

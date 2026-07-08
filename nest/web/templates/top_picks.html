@@ -1,0 +1,85 @@
+{% extends "base.html" %}
+{% import "_macros.html" as m %}
+{% block title %}Top Picks{% endblock %}
+{% block content %}
+<style>
+ .tp-list{display:flex;flex-direction:column;gap:14px;margin-top:8px}
+ .tp-card{display:flex;gap:14px;background:var(--panel,#fff);border:1px solid var(--line,#ece3d8);border-radius:14px;padding:12px;box-shadow:var(--shadow)}
+ .tp-rank{font-weight:800;color:var(--muted,#7b7167);font-size:1.1rem;min-width:26px;text-align:center}
+ .tp-photo{width:150px;height:104px;object-fit:cover;border-radius:10px;flex:0 0 150px;background:#f1e9dc}
+ .tp-body{flex:1;min-width:0;display:flex;flex-direction:column;gap:5px}
+ .tp-top{display:flex;align-items:flex-start;justify-content:space-between;gap:10px}
+ .tp-addr{font-weight:600;color:var(--accent,#4f7c66);text-decoration:none;font-size:1rem}
+ .tp-meta{color:var(--muted);font-size:.85rem}
+ .tp-why{display:flex;flex-wrap:wrap;gap:5px}
+ .tp-why .r{font-size:.74rem;background:#e7f0e8;border:1px solid #c5ddc9;color:#2f5d36;border-radius:10px;padding:2px 8px}
+ .tp-boost{font-size:.74rem;background:#fbeedd;border:1px solid #f0d9bc;color:#8a5a2b;border-radius:10px;padding:2px 8px}
+ .tp-boost .dc{color:#a98a5a}
+ .tp-red{font-size:.8rem;color:#9a3025}
+ .tp-caveat{font-size:.76rem;color:var(--muted)}
+ .tp-badge{font-size:.68rem;color:#8a5a2b;border:1px solid #f0d9bc;background:#fbf3e7;border-radius:8px;padding:1px 6px}
+ .tp-links{display:flex;gap:12px;font-size:.82rem;margin-top:2px}
+ .tp-empty{padding:14px;color:var(--muted)}
+</style>
+<div class="page-head">
+  <h1>Top Picks <small>&mdash; my early read, honest not hype</small></h1>
+  <p class="sub">A curated shortlist ranked by the honest (shrunk) fit &mdash; the ones we know most about lead,
+    then a diverse spread of promising places. Every pick still shows its downsides + how much we actually know;
+    a blocked or rejected place is never here. Most listings are thin on data today, so this is a starting read
+    &mdash; <b>more detail sharpens it</b>.</p>
+</div>
+
+<section class="panel">
+  <div class="evalstate">
+    <span><b>{{ data.picks|length }}</b> picks of {{ data.eligible }} eligible</span>
+    <span class="hint">excluded: {{ data.excluded.over_budget }} over budget · {{ data.excluded.blocked }} blocked ·
+      {{ data.excluded.unmet_must }} unmet must-have · {{ data.excluded.rejected }} rejected · {{ data.excluded.muted }} nothing-known</span>
+    <span>sort:
+      <a href="/top-picks" class="{{ 'mono' if sort != 'fit' }}">{{ '▸' if sort != 'fit' }} smart</a> ·
+      <a href="/top-picks?sort=fit" class="{{ 'mono' if sort == 'fit' }}">{{ '▸' if sort == 'fit' }} fit only</a></span>
+  </div>
+</section>
+
+{% if not data.picks %}
+<section class="panel"><p class="tp-empty">Only a few places have enough info to recommend confidently yet &mdash;
+  capture more detail (or react to some listings) and this list sharpens. Nothing is padded with thin or blocked junk.</p></section>
+{% else %}
+<div class="tp-list">
+  {% for p in data.picks %}
+  {% set l = p.listing %}
+  <article class="tp-card">
+    <div class="tp-rank">{{ p.rank }}</div>
+    {% if p.photos %}<img class="tp-photo" src="{{ p.photos[0].local or p.photos[0].url }}" onerror="this.onerror=null;this.src='{{ p.photos[0].url }}'" alt="listing photo" loading="lazy">
+    {% else %}<div class="tp-photo"></div>{% endif %}
+    <div class="tp-body">
+      <div class="tp-top">
+        <div>
+          <a class="tp-addr" href="/listings/{{ l.id }}">{{ l.address or l.title or 'Untitled place' }}</a>
+          <div class="tp-meta">
+            {% if l.rent and l.rent > 0 %}{{ l.rent|money }}/mo{% else %}&mdash;{% endif %}
+            &middot; {% if l.bedrooms == 0 %}Studio{% else %}{{ l.bedrooms|int }} bd{% endif %}
+            {% if l.neighborhood %}&middot; {{ l.neighborhood }}{% endif %}
+          </div>
+        </div>
+        {{ m.fit_pill(p.score) }}
+      </div>
+      <div class="tp-why">
+        {% for r in p.why_reasons %}<span class="r">{{ r }}</span>{% endfor %}
+        {% if p.boost > 0 %}<span class="tp-boost">&#9650; Boosted +{{ p.boost|int }} &middot; {{ p.boost_reasons|join(' · ') }}
+          <span class="dc">(fit {{ p.shrunk_fit|int }} + {{ p.boost|int }} = {{ (p.shrunk_fit + p.boost)|int }})</span></span>{% endif %}
+      </div>
+      {% for f in p.downsides %}<div class="tp-red">&#9888; {{ f.message }}</div>{% endfor %}
+      <div>
+        {% if p.caveat %}<span class="tp-caveat">{{ p.caveat }}</span>{% endif %}
+        {% if p.db_unverified %} <span class="tp-badge" title="A deal-breaker (e.g. walk-up floor, bedroom window) is unconfirmed">deal-breaker unverified</span>{% endif %}
+      </div>
+      <div class="tp-links">
+        <a href="/listings/{{ l.id }}">Open in Nest &rarr;</a>
+        {% if p.url %}<a href="{{ p.url }}" target="_blank" rel="noopener">View original listing &#8599;</a>{% endif %}
+      </div>
+    </div>
+  </article>
+  {% endfor %}
+</div>
+{% endif %}
+{% endblock %}
