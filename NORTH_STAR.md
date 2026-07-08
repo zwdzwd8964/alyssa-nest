@@ -296,6 +296,14 @@ models for high-frequency support work.
 - *Lighter model:* lightweight logging, routine tidying, simple brainstorming, non-critical docs,
   everyday Q&A, low-risk formatting.
 
+**Formalization of this operating model (mutable, §11 Open-mode).** This §8 model has a formal,
+optional implementation — the coordination bylaw at `.orchestra/CHARTER.md` (specialist roles, an
+append-only ledger, and an R0→R3 activation ladder), enacted *under* this section and **subordinate to
+the immutable layer: void wherever it conflicts with any principle I1–I8**. It is dormant-by-default
+and currently at Rung R1 (a live task board + event log). Adopting or refining it is an Open-mode
+process refinement (§11), never a genome amendment. See `.orchestra/CHARTER.md` and
+`.orchestra/NEST-BINDING.md`.
+
 ---
 
 ## 9. The evolution loop (the whole flow)
