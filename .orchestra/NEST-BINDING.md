@@ -10,19 +10,19 @@
 (Archivist-written). Inbox routing (R2) and the full dispatch apparatus (R3) are **dormant**. R3 is
 gated on a second human principal — never on load or busy-ness.
 
-## Role ↔ chat map (chat IDs + archive status in `CHAT-REGISTRY.md`)
+## Role ↔ chat map (chat IDs; archive status in `CHAT-REGISTRY.md`)
 
 | Role | Verb | This project's chat |
 |------|------|---------------------|
 | Human (you) | sovereign / manager's-manager | you |
-| manager | ROUTE | NEW chat |
-| architect | DESIGN + product roadmap + design-scan | the direction/spec chat |
-| coder | BUILD (+ scraping, deploy sub-lanes) | the main-evolution chat |
-| tester | VERIFY | NEW chat (from the debug chat) |
-| diagnostician | DIAGNOSE | NEW chat (from the debug chat) |
-| navigator | BRIEF | NEW chat (from the insight chat) |
-| aide | ADVISE | NEW chat (from the insight chat) |
-| archivist | WRITE (audit log + dashboard) | the record/dashboard chat |
+| manager | ROUTE | `9af45a21` |
+| architect | DESIGN + product roadmap + design-scan | `8712ab23` |
+| coder | BUILD (+ scraping, deploy sub-lanes) | `5358334a` |
+| tester | VERIFY | `e03c6e31` |
+| diagnostician | DIAGNOSE | `b83eef1e` |
+| navigator | BRIEF | `013aaab3` |
+| aide | ADVISE | `7d3e7715` |
+| archivist | WRITE (audit log + dashboard + EVOLUTION_LOG) | `a8e7a6c2` |
 
 ## Manager authority line (concrete escalate-vs-autonomous split)
 
@@ -41,7 +41,7 @@ A product **generation** (NORTH_STAR §5) = ONE parent task `T-NNN`. The tournam
 limit. Only the surviving winner enters the tester → Human-merge lane. Flow:
 
 `architect writes evolution/G*.md → Human approves → coder runs the tournament on a branch → tester
-verifies the winner → Human merges (H3) → Archivist logs G-NNN in EVOLUTION_LOG + refreshes the dashboard`.
+verifies the winner → Human merges (H3) → Archivist appends G-NNN to EVOLUTION_LOG + refreshes the dashboard`.
 
 Cross-link: `STATE.md` task `T-NNN` note ↔ `EVOLUTION_LOG.md` `G-NNN`.
 
@@ -61,11 +61,12 @@ Adversarial product-critique is kept INDEPENDENT of the author:
 first (Human, H3); (2) smoke-verified by the tester; (3) explicitly promoted by the Human, who runs the
 deploy. No working-tree deploy reaches live listings without this.
 
-## Host operational lore
+## Host operational lore (lane seeds)
 
-Per-role operational knowledge (launching the local instance, the test-suite layout, DB-backup rituals,
-the scraping/deploy sub-lanes, the vision/costs subsystems) is seeded into `.orchestra/lanes/<role>.md`
-from the retired chats' memory. English-only (I8). A role reads its lane file in its startup ritual.
+The five NEW chats (manager, tester, diagnostician, navigator, aide) read their inherited host lore from
+`.orchestra/lanes/<role>.md` (distilled from the retired chats' memory; English-only, I8). The three
+re-briefed chats (coder = `5358334a`, architect = `8712ab23`, archivist = `a8e7a6c2`) keep their own
+chat memory and take host specifics from THIS file — they have no lane seed.
 
 ## The scanner (forcing function)
 
@@ -73,5 +74,7 @@ A read-only project-local scanner proposes rung changes + ledger entries; the Hu
 Archivist records. It lives at `.orchestra/bin/coord_scan.py`, wired via a **project-local**
 `.claude/settings.json` `SessionStart` hook + a local weekly schedule. It reads only THIS project's
 `git log`, this project's `~/.claude/projects/<id>/` transcripts, and `.orchestra/events.jsonl`; it
-**never writes** any governance/ledger file and never leaves the machine. It uses a product-term denylist
-(e.g. `dedup`, `duplicate`) and a since-marker so resolved pain is not re-fired.
+**never writes** any governance/ledger file (it caches only its own gitignored baseline) and never
+leaves the machine. **v1 uses structural signals only** — ledger-staleness (HEAD advanced but
+`events.jsonl` stale) and chat-count growth vs a cached baseline; phrase-level scanning and a
+since-marker are deliberately deferred.

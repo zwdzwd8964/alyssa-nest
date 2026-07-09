@@ -24,15 +24,17 @@ and the dashboard reflect reality; nothing coordination-relevant happens without
   Archivist, fed by the scanner, is what turns "what happened" into an event.
 - `DECISIONS.md` entries — the Human's ratified arbitrations, vetoes (verbatim reason), escalation
   outcomes, and rung changes.
+- `EVOLUTION_LOG.md` entries — each generation's lineage record (the evolution-historian's pen);
+  git-backed, append-only (I6). This is the product-lineage twin of the coordination audit log.
 - `docs/dashboard.html` — the canonical evolution + architecture Mermaid maps, refreshed each generation.
 - **Distilled memory lane files** — when a chat is retired or split, the Archivist distills its
-  transcript into a new authored memory topic file; that authored file (not the raw transcript) is the
-  inheritance the heir chat relies on.
+  transcript into a new authored `.orchestra/lanes/<role>.md`; that authored file (not the raw
+  transcript) is the inheritance the heir chat relies on.
 
 ## Permissions
 
-- Append to `events.jsonl` and `DECISIONS.md`; edit `docs/dashboard.html` and the distilled memory lane
-  files; run the read-only scanner on demand.
+- Append to `events.jsonl`, `DECISIONS.md`, and `EVOLUTION_LOG.md`; edit `docs/dashboard.html` and the
+  distilled lane seeds under `.orchestra/lanes/`; run the read-only scanner on demand.
 
 ## Forbidden
 
@@ -51,8 +53,8 @@ commits or ratified decisions into `events.jsonl` before other work.
 
 1. Ingest the scanner's proposals + scan `git log` / `EVOLUTION_LOG.md` for un-recorded reality.
 2. Append the corresponding events; record any Human-ratified decisions in `DECISIONS.md`.
-3. Refresh `docs/dashboard.html` if a generation landed.
-4. On a retire/split, distill the source transcript into a memory lane file under the memory pool.
+3. Refresh `docs/dashboard.html` and append the `EVOLUTION_LOG.md` entry if a generation landed.
+4. On a retire/split, distill the source transcript into a lane seed under `.orchestra/lanes/`.
 
 ## Shutdown Ritual
 
@@ -63,7 +65,8 @@ claimed action with no artifact) to the Manager.
 
 - A reported fact has no artifact to cite (possible fabrication — H4).
 - The scanner surfaces a coordination-pain signal crossing a rung threshold (surface to the Human to ratify).
-- Non-English content found in a persisted file (report the drift per PROTOCOL §0; never silently translate).
+- Non-English content found in a **git-tracked** persisted file (report the drift per PROTOCOL §0; never
+  silently translate — a gitignored local aid like a `.zh.md` review copy is not shipped, so not drift).
 
 ## Quality Bar
 

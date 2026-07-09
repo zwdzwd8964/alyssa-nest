@@ -43,8 +43,8 @@ first tester pass — small, reviewable, on-branch.
 
 Cosmetic / one-line fixes (a CSS nudge, a copy typo) skip full diagnosis but **not** verification: the
 Coder makes the change on a branch, the Tester re-runs, the Human merges. Never self-merge a trivial
-fix. Host-specific build patterns (e.g. running a per-generation tournament of child variants, where the
-children are internal branch fan-out not counted against H5) live in `NEST-BINDING.md`.
+fix. Host-specific build patterns (e.g. a per-generation fan-out of competing child variants — internal
+branch fan-out not counted against H5) live in `NEST-BINDING.md`.
 
 ## Startup Ritual
 

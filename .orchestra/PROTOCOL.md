@@ -134,7 +134,10 @@ One JSON object per line. The metrics + audit source — log faithfully.
 - `actor`: manager|architect|coder|tester|diagnostician|archivist|navigator|aide|human
 - `event`: task_created | assigned | started | report_sent | msg_routed |
   review_pass | review_fail | blocked | escalated | human_veto |
-  human_approved | rung_change | done
+  human_approved | rung_change | dashboard_refreshed | done
+- The event vocabulary is **extensible**: when a real coordination action has no matching verb, the
+  Archivist may add one (append it here and note the addition in `DECISIONS.md`). The list is a living
+  registry, not a closed enum.
 - `note`: free text, keep short.
 - **Written by the Archivist only** (single writer), transcribing scanner-surfaced reality and the
   Human's ratified decisions. The `actor` field names who *did* the thing, not who wrote the line.
