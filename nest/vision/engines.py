@@ -125,8 +125,10 @@ DEFAULT_ENGINE = "vision_baseline_v1"
 #  Orchestration: analyze a listing's gallery photos (cache-first) + aggregate #
 # --------------------------------------------------------------------------- #
 def _gallery_media(conn, listing_id, limit=None):
+    # readable_gallery: a local file OR a CDN source_url — _image_ref reads either. Filtering on
+    # local_path alone made freshly captured (CDN-only) photos invisible to vision entirely.
     sql = ("SELECT id, listing_id, local_path, source_url, position FROM listing_media "
-           "WHERE listing_id=? AND variant='gallery' AND local_path IS NOT NULL ORDER BY position, id")
+           "WHERE listing_id=? AND " + store.readable_gallery() + " ORDER BY position, id")
     rows = conn.execute(sql, (listing_id,)).fetchall()
     rows = [dict(r) for r in rows]
     return rows[:limit] if limit else rows
@@ -136,8 +138,8 @@ def survivor_estimate(conn, k=8):
     """Cheap pre-run estimate (no decode): listings, total gallery photos, and post-cap-K
     survivor count (byte-dedup is rare, so min(n,K) is a good approximation for the confirm)."""
     counts = [r[0] for r in conn.execute(
-        "SELECT COUNT(*) FROM listing_media WHERE variant='gallery' AND local_path IS NOT NULL "
-        "GROUP BY listing_id")]
+        "SELECT COUNT(*) FROM listing_media WHERE " + store.readable_gallery() +
+        " GROUP BY listing_id")]                     # SAME predicate as the run, or the estimate lies
     return {"listings": len(counts), "total_photos": sum(counts),
             "survivors": sum(min(n, k) for n in counts)}
 
@@ -149,8 +151,8 @@ def mine_library(repo, engine_name, model, k=8, cancel=None, progress=None, opts
     conn = repo._conn()
     try:
         listing_ids = [r[0] for r in conn.execute(
-            "SELECT DISTINCT listing_id FROM listing_media WHERE variant='gallery' "
-            "AND local_path IS NOT NULL ORDER BY listing_id")]
+            "SELECT DISTINCT listing_id FROM listing_media WHERE " + store.readable_gallery() +
+            " ORDER BY listing_id")]                 # else the mine skips CDN-only listings entirely
     finally:
         conn.close()
     done = 0

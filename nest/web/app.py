@@ -1403,20 +1403,24 @@ def vision_lab(request: Request, listing_id: int = 0, model: str = ""):
 
     conn = r._conn()
     try:
-        # listings that have local gallery photos (the picker)
+        # listings that have READABLE gallery photos (local file OR CDN url) — a CDN-only listing
+        # must appear in the picker, or a freshly captured place can't even be selected for analysis.
         pickable = [dict(row) for row in conn.execute(
             "SELECT l.id, l.address, COUNT(m.id) n FROM listings l "
-            "JOIN listing_media m ON m.listing_id=l.id AND m.variant='gallery' AND m.local_path IS NOT NULL "
-            "GROUP BY l.id ORDER BY l.id DESC LIMIT 300").fetchall()]
+            "JOIN listing_media m ON m.listing_id=l.id AND " + _vstore.readable_gallery("m") +
+            " GROUP BY l.id ORDER BY l.id DESC LIMIT 300").fetchall()]
         cov = _vstore.coverage(conn)
         listing = r.get_listing(listing_id) if listing_id else None
         photos, by_engine = [], {}
         if listing is not None:
             media = [dict(m) for m in conn.execute(
                 "SELECT id, local_path, source_url, position FROM listing_media "
-                "WHERE listing_id=? AND variant='gallery' AND local_path IS NOT NULL ORDER BY position, id",
+                "WHERE listing_id=? AND " + _vstore.readable_gallery() + " ORDER BY position, id",
                 (listing_id,)).fetchall()]
-            photos = [{"media_id": m["id"], "src": _vision_photo_src(m["local_path"]),
+            # local file first; a CDN-only photo (no local archive) renders straight from its url —
+            # otherwise src="" and we'd be leaning on a flaky empty-src onerror to recover.
+            photos = [{"media_id": m["id"],
+                       "src": _vision_photo_src(m["local_path"]) or m["source_url"],
                        "cdn": m["source_url"]} for m in media]
             for eng in engines:
                 results = {res["media_id"]: res for res in _vstore.list_listing_vision(conn, listing_id, eng, model)}

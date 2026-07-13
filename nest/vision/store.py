@@ -2,10 +2,11 @@
 visual-profile rollup into ``listings.attributes`` (namespaced by engine, so multiple
 tournament finalists coexist without clobbering each other).
 
-Cache discipline: a result is keyed by (media_id, engine, model, image content_hash),
-so each image is analyzed once per engine+model and a re-run reuses it (cost +
-determinism). Additive + append-only (I6): a re-analysis with a changed image mints a
-new row; nothing is trimmed. The listing profile in attributes is a REBUILDABLE rollup.
+Cache discipline: a result is keyed by (media_id, engine, model) — the image content_hash is a
+preferred but NOT required part of the key, because it is HOST-DEPENDENT (see get_cached).
+Each image is analyzed once per engine+model and a re-run reuses it (cost + determinism).
+Additive + append-only (I6): a re-analysis mints a new row; nothing is trimmed. The listing
+profile in attributes is a REBUILDABLE rollup.
 """
 from __future__ import annotations
 
@@ -14,13 +15,46 @@ import json
 from ..models import utcnow_iso
 
 
+def readable_gallery(alias=""):
+    """THE predicate for "a gallery photo the vision analyzer can actually read".
+
+    A row is readable with EITHER a local file OR a CDN ``source_url`` — ``engines._image_ref``
+    accepts both. Every selector / estimator / counter MUST use this one source of truth. Filtering
+    on ``local_path`` alone (the old behaviour) made freshly captured CDN-only photos invisible to
+    vision, and let the G14 marker's denominator disagree with its numerator ("Read 27 of 0").
+
+    ``alias`` prefixes the columns for a JOINed query: readable_gallery("m") -> "m.variant='gallery' AND ...".
+    """
+    p = "{}.".format(alias) if alias else ""
+    return ("{p}variant='gallery' AND ({p}local_path IS NOT NULL "
+            "OR COALESCE({p}source_url,'') <> '')".format(p=p))
+
+
 def get_cached(conn, media_id, engine, model, content_hash):
-    """The stored VisionResult for this image+engine+model, or None (cache miss)."""
+    """The stored VisionResult for this image+engine+model, or None (cache miss).
+
+    Two-step lookup. The exact (media_id, engine, model, content_hash) row wins. On a miss we retry
+    WITHOUT the content_hash and accept any ``analyzed`` row for this media+engine+model — because
+    content_hash is HOST-DEPENDENT: it is the local file's byte-hash where the image archive exists,
+    and sha256(source_url) where it does not (e.g. Railway, which holds the DB but no images). Gating
+    the cache on it made the hosted mine re-analyze — and re-bill — work already done locally.
+
+    media_id is a safe identity: a StreetEasy/zillowstatic ``source_url`` is content-addressed
+    (fp/<hash>-<size>.webp), so a different image is a different url and therefore a different media
+    row — the image under a media_id does not change. A forced re-analysis is still available via
+    ``use_cache=False``.
+    """
     row = conn.execute(
         "SELECT * FROM media_vision WHERE media_id=? AND engine=? AND model=? AND content_hash=? "
         "ORDER BY id DESC LIMIT 1",
         (media_id, engine, model, content_hash or ""),
     ).fetchone()
+    if row is None:                                  # host-independent fallback (never re-bill)
+        row = conn.execute(
+            "SELECT * FROM media_vision WHERE media_id=? AND engine=? AND model=? "
+            "AND parse_status='analyzed' ORDER BY id DESC LIMIT 1",
+            (media_id, engine, model),
+        ).fetchone()
     return row_to_result(row) if row else None
 
 
@@ -113,7 +147,7 @@ def coverage(conn):
         return conn.execute(sql).fetchone()[0]
 
     return {
-        "gallery_photos": c("SELECT COUNT(*) FROM listing_media WHERE variant='gallery' AND local_path IS NOT NULL"),
+        "gallery_photos": c("SELECT COUNT(*) FROM listing_media WHERE " + readable_gallery()),
         "analyzed_images": c("SELECT COUNT(DISTINCT media_id) FROM media_vision"),
         "vision_rows": c("SELECT COUNT(*) FROM media_vision"),
         "listings_with_vision": c("SELECT COUNT(DISTINCT listing_id) FROM media_vision"),

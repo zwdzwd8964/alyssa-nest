@@ -29,7 +29,7 @@ def sample_media(conn, n, engine_for_listing_scope="vision_atlas_v1"):
     multi-photo listings). Returns [{media_id, listing_id, local_path}]."""
     rows = conn.execute(
         "SELECT id AS media_id, listing_id, local_path, source_url FROM listing_media "
-        "WHERE variant='gallery' AND local_path IS NOT NULL ORDER BY listing_id, position, id"
+        "WHERE " + store.readable_gallery() + " ORDER BY listing_id, position, id"
     ).fetchall()
     rows = [dict(r) for r in rows]
     # even stride across the ordered set -> spread across listings, reproducible
@@ -101,7 +101,7 @@ def _target_media(conn, n):
     labeled = {lb["media_id"] for lb in VISION_LABELS}
     for r in conn.execute(
             "SELECT id AS media_id, listing_id, local_path, source_url FROM listing_media "
-            "WHERE variant='gallery' AND local_path IS NOT NULL AND id IN ({})".format(
+            "WHERE " + store.readable_gallery() + " AND id IN ({})".format(
                 ",".join("?" * len(labeled))), tuple(labeled)):
         by_id[r["media_id"]] = dict(r)
     for s in sample_media(conn, n):

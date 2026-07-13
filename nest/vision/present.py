@@ -200,9 +200,12 @@ def listing_view(conn, listing, engine=ENGINE, with_photos=True):
     if n_analyzed < 1:
         return None
     raw_only = sum(1 for r in per if r.get("parse_status") == "raw_only")
+    # The marker/provenance DENOMINATOR must use the SAME readable-photo predicate as the selector
+    # that produced the numerator. Counting only local_path here while the analyzer reads CDN-only
+    # photos too would render an impossible "Read 27 of 0 gallery photos" (an I2 over-claim).
     available = conn.execute(
-        "SELECT COUNT(*) FROM listing_media WHERE listing_id=? AND variant='gallery' "
-        "AND local_path IS NOT NULL", (listing.id,)).fetchone()[0]
+        "SELECT COUNT(*) FROM listing_media WHERE listing_id=? AND " + store.readable_gallery(),
+        (listing.id,)).fetchone()[0]
     dropped = max(0, available - len(per))             # photos the K=8 prefilter dropped pre-analysis
     n_read = min(n_analyzed, available)                # defensive clamp: numerator never exceeds gallery
 
