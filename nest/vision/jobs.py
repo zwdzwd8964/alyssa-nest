@@ -41,6 +41,19 @@ def stop():
         return False
 
 
+def new_pass(total):
+    """Re-baseline the running job's progress: done -> 0, total -> ``total``.
+
+    The live-refreshing mine re-walks the library once per pass (the Human keeps capturing while it
+    runs), so its scope is NOT knowable at start and progress is PER-PASS, not cumulative. Without
+    this, pass 2 would re-``bump`` every already-cached photo and drive the bar past 100%.
+    """
+    with _lock:
+        if _job and _job["status"] == "running":
+            _job["total"] = int(total or 0)
+            _job["done"] = 0
+
+
 def start(kind, label, total, run):
     """Run ``run(cancel, bump)`` in a daemon thread IF no job is running.
 

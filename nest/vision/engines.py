@@ -144,25 +144,50 @@ def survivor_estimate(conn, k=8):
             "survivors": sum(min(n, k) for n in counts)}
 
 
-def mine_library(repo, engine_name, model, k=8, cancel=None, progress=None, opts=None):
+def mine_library(repo, engine_name, model, k=8, cancel=None, progress=None, opts=None,
+                 new_pass=None):
     """Analyze the WHOLE gallery library listing-by-listing through the cost-controlled
     pre-filter (soft cap-K, cache-first, resumable). A cancel stops between listings; each
-    already-analyzed photo is skipped at zero cost, so a stopped run resumes cleanly."""
-    conn = repo._conn()
-    try:
-        listing_ids = [r[0] for r in conn.execute(
-            "SELECT DISTINCT listing_id FROM listing_media WHERE " + store.readable_gallery() +
-            " ORDER BY listing_id")]                 # else the mine skips CDN-only listings entirely
-    finally:
-        conn.close()
+    already-analyzed photo is skipped at zero cost, so a stopped run resumes cleanly.
+
+    LIVE-REFRESH. The Human captures new listings WHILE this runs, so the listing list is
+    re-queried at the top of EVERY pass instead of being snapshotted once. A listing captured
+    mid-run is therefore picked up by the next pass rather than silently missed.
+
+    Termination: stop when a full pass makes ZERO api calls — the library is drained AND nothing
+    new arrived while we walked it. The test MUST be "no calls this pass", never "no photo lacks an
+    analyzed row": the cap-K prefilter permanently drops the photos beyond K and those never get an
+    analyzed row, so a pending-photo test could never reach zero (an infinite loop).
+
+    ``new_pass(total)`` (optional) re-baselines the progress bar each pass, because the scope grows
+    as captures land.
+    """
     done = 0
-    for lid in listing_ids:
-        if cancel is not None and cancel.is_set():
-            break
-        analyze_listing(repo, lid, engine_name=engine_name, model=model, prefilter_k=k,
-                        prefilter_opts=opts, cancel=cancel, progress=progress)
-        done += 1
-    return done
+    while True:
+        conn = repo._conn()
+        try:
+            # RE-QUERIED each pass — this is what makes a mid-run capture visible.
+            listing_ids = [r[0] for r in conn.execute(
+                "SELECT DISTINCT listing_id FROM listing_media WHERE " + store.readable_gallery() +
+                " ORDER BY listing_id")]             # readable = local file OR CDN url
+            survivors = survivor_estimate(conn, k=k)["survivors"]
+        finally:
+            conn.close()
+
+        if new_pass is not None:
+            new_pass(survivors)                      # progress is per-pass, not cumulative
+
+        calls = 0
+        for lid in listing_ids:
+            if cancel is not None and cancel.is_set():
+                return done
+            res = analyze_listing(repo, lid, engine_name=engine_name, model=model, prefilter_k=k,
+                                  prefilter_opts=opts, cancel=cancel, progress=progress)
+            calls += (res or {}).get("calls_made", 0)
+            done += 1
+
+        if calls == 0:                               # drained + nothing new landed -> finished
+            return done
 
 
 def analyze_listing(repo, listing_id, engine_name=None, model=None, use_cache=True, limit=None,

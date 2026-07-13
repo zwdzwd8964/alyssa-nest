@@ -1556,7 +1556,10 @@ async def vision_mine(request: Request):
         conn.close()
 
     def run(cancel, bump):
-        mine_library(repo(), engine, model, k=k, cancel=cancel, progress=bump)
+        # new_pass: the mine live-refreshes its listing list each pass (the Human captures while it
+        # runs), so the progress denominator is re-baselined per pass instead of growing past 100%.
+        mine_library(repo(), engine, model, k=k, cancel=cancel, progress=bump,
+                     new_pass=jobs.new_pass)
 
     ok, _snap = jobs.start("mine", f"mine library · {engine} · {model} · K={k}", est["survivors"], run)
     return RedirectResponse("/develop/vision" + ("?busy=1" if not ok else ""), status_code=303)
