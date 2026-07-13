@@ -46,6 +46,7 @@
     .tc-band { font-size: .62rem; text-transform: uppercase; color: var(--muted); }
     .tc-addr { font-size: .8rem; font-weight: 600; margin-top: 2px; }
     .tc-meta { font-size: .68rem; color: var(--muted); }
+    .tc-seen { font-size: .68rem; color: var(--accent); margin-top: 3px; }
     .teaser-more { display: inline-block; margin-top: 8px; color: var(--accent); font-size: .85rem; }
   </style>
 </head>
@@ -73,6 +74,7 @@
             <b>{{ p.shrunk_fit|int }}</b> <span class="tc-band">{{ p.band }}</span>
             <div class="tc-addr">{{ (p.listing.address or 'A place')[:34] }}</div>
             <div class="tc-meta">{% if p.listing.rent %}{{ p.listing.rent|money }}{% endif %} &middot; {{ p.known_dims }} of 9 known</div>
+            {% if p.welcome_note %}<div class="tc-seen">&#127968; {{ p.welcome_note }}</div>{% endif %}
           </div>
         </a>
         {% endfor %}

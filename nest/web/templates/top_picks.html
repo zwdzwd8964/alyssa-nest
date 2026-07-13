@@ -19,6 +19,8 @@
  .tp-caveat{font-size:.76rem;color:var(--muted)}
  .tp-badge{font-size:.68rem;color:#8a5a2b;border:1px solid #f0d9bc;background:#fbf3e7;border-radius:8px;padding:1px 6px}
  .tp-links{display:flex;gap:12px;font-size:.82rem;margin-top:2px}
+ .tp-seen{font-size:.72rem;color:var(--muted);margin-top:1px}
+ .tp-seen-mk{color:#8a5a2b}
  .tp-empty{padding:14px;color:var(--muted)}
 </style>
 <div class="page-head">
@@ -73,6 +75,9 @@
         {% if p.caveat %}<span class="tp-caveat">{{ p.caveat }}</span>{% endif %}
         {% if p.db_unverified %} <span class="tp-badge" title="A deal-breaker (e.g. walk-up floor, bedroom window) is unconfirmed">deal-breaker unverified</span>{% endif %}
       </div>
+      {% if p.vision and (p.vision.rooms_shown or p.vision.marker) %}
+      <div class="tp-seen" title="A neutral note about our photo read — it never affects the fit score or where this ranks">&#127968; Photos:{% if p.vision.rooms_shown %} seen inside {{ p.vision.rooms_shown[:3]|join(' · ') }}{% endif %}{% if p.vision.gaps %} &middot; not clearly shown {{ p.vision.gaps[:2]|join(' · ') }}{% endif %}{% if p.vision.marker %} <span class="tp-seen-mk">&#9680; {{ p.vision.marker.compact }}</span>{% endif %}</div>
+      {% endif %}
       <div class="tp-links">
         <a href="/listings/{{ l.id }}">Open in Nest &rarr;</a>
         {% if p.url %}<a href="{{ p.url }}" target="_blank" rel="noopener">View original listing &#8599;</a>{% endif %}

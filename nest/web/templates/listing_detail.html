@@ -34,6 +34,50 @@
   </section>
   {% endif %}
 
+  {% if vision %}
+  <section class="panel vision-hero">
+    <h3>What the photos actually show</h3>
+    <p class="vh-a">{% if vision.rooms_shown %}Real interior seen: <b>{{ vision.rooms_shown|join(' · ') }}</b>.{% else %}We read interior photos but couldn&rsquo;t confidently name the rooms.{% endif %}</p>
+    <p class="vh-b">{% if vision.has_gaps %}Not clearly shown in the photos we read: {{ vision.gaps|join(' · ') }}.{% else %}All four core rooms are pictured.{% endif %}</p>
+    {% if vision.marker %}
+    <p class="vh-marker" title="A neutral note about our photo read — it never affects the fit score or where this ranks">&#9680; {{ vision.marker.full }}</p>
+    {% endif %}
+    <p class="vh-prov">{{ vision.provenance }}</p>
+  </section>
+
+  <section class="panel vision-reads">
+    <h3>What each photo shows <small>&mdash; our read, photo by photo</small></h3>
+    <div class="vr-grid">
+      {% for ph in photos %}
+        {% set v = vision.photo_vision.get(ph.media_id) %}
+        {% if v %}
+        <figure class="vr-item">
+          <img class="vr-thumb" src="{{ ph.local or ph.url }}" data-fallback="{{ ph.url }}" loading="lazy" alt="">
+          <figcaption class="vr-body">
+            {% if v.unreadable %}<span class="vr-room dim">This photo couldn&rsquo;t be read.</span>
+            {% else %}
+              {% if v.room %}<span class="vr-room{% if v.muted %} dim{% endif %}">{{ v.room }}</span>{% endif %}
+              {% if v.caption %}<span class="vr-cap">What we read here: {{ v.caption }}</span>{% endif %}
+            {% endif %}
+          </figcaption>
+        </figure>
+        {% endif %}
+      {% endfor %}
+    </div>
+    {% if vision.notes and vision.notes['items'] %}
+    <div class="vr-notes">
+      <h4>Photo notes <small>&mdash; surfaced as read, hedged by how sure the model was</small></h4>
+      <ul>
+        {% for note in vision.notes['items'] %}
+        <li class="{{ 'obs' if note.observed else 'inf' }}"><span class="vn-dot" aria-hidden="true"></span>{% if note.observed %}visible{% else %}the model reads this as, possibly{% endif %}: <b>{{ note.text }}</b> <span class="vn-ctx">({{ note.context }})</span>{% if note.cue %} <span class="vn-cue">&mdash; {{ note.cue }}</span>{% endif %}</li>
+        {% endfor %}
+      </ul>
+      {% if vision.notes['more'] %}<p class="vn-more">+ {{ vision.notes['more'] }} more note{{ 's' if vision.notes['more'] != 1 }}, deduped.</p>{% endif %}
+    </div>
+    {% endif %}
+  </section>
+  {% endif %}
+
   {% if fb == 'ok' %}
   <div class="toast">Thanks — your feedback updated the preference model and re-ranked everything.
     See <a href="/memory">Memory</a> for exactly what changed.</div>

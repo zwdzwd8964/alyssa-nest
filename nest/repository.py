@@ -174,9 +174,10 @@ class Repository:
             conn.close()
 
     def gallery_photos(self, listing_ids, per_limit=None) -> dict:
-        """{listing_id: [{'source_url','local_path'} …]} for variant='gallery', ordered
-        by position (nulls last). ``per_limit`` caps photos per listing (None = all).
-        Hydrates the list/detail/map carousels (gen9.1)."""
+        """{listing_id: [{'media_id','source_url','local_path'} …]} for variant='gallery',
+        ordered by position (nulls last). ``per_limit`` caps photos per listing (None = all).
+        Hydrates the list/detail/map carousels (gen9.1). Carries ``media_id`` (G14) so a card /
+        detail photo can join its per-image vision (``media_vision`` is keyed by media_id)."""
         ids = [int(i) for i in listing_ids if i is not None]
         if not ids:
             return {}
@@ -184,7 +185,7 @@ class Repository:
         try:
             ph = ",".join("?" for _ in ids)
             rows = conn.execute(
-                "SELECT listing_id, source_url, local_path FROM listing_media "
+                "SELECT id AS media_id, listing_id, source_url, local_path FROM listing_media "
                 "WHERE variant='gallery' AND listing_id IN (%s) "
                 "ORDER BY listing_id, position IS NULL, position, id" % ph,
                 tuple(ids),
@@ -195,7 +196,8 @@ class Repository:
         for row in rows:
             bucket = out.setdefault(row["listing_id"], [])
             if per_limit is None or len(bucket) < per_limit:
-                bucket.append({"source_url": row["source_url"], "local_path": row["local_path"]})
+                bucket.append({"media_id": row["media_id"], "source_url": row["source_url"],
+                               "local_path": row["local_path"]})
         return out
 
     def get_listing_by_url(self, url: str) -> Optional[Listing]:

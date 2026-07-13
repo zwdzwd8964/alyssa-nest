@@ -898,3 +898,40 @@ td.unk .cval, dd.unk .cval { color: var(--muted); border-bottom: 1px dotted var(
 .ppcount { position: absolute; right: 6px; bottom: 6px; z-index: 2;
   background: rgba(43, 39, 36, .72); color: #fff; font-size: .68rem; font-weight: 600;
   padding: 2px 7px; border-radius: 999px; }
+
+/* ── G14: read-side vision presentation (never a score/ranking input) ───────── */
+/* Card chip — muted, subordinate to the fit pill; a neutral "we saw these rooms". */
+.lseen { font-size: .72rem; color: var(--muted); margin-top: 2px; }
+
+/* Detail: the coverage HERO — what the photos actually show (honest absence). */
+.vision-hero .vh-a { margin: 2px 0; font-size: .96rem; color: var(--ink); }
+.vision-hero .vh-b { margin: 2px 0; font-size: .9rem; color: var(--muted); }
+.vision-hero .vh-marker { margin: 8px 0 2px; padding: 8px 10px; font-size: .86rem;
+  color: #7a5326; background: #fbf3e7; border: 1px solid #f0d9bc; border-radius: 10px; }
+.vision-hero .vh-prov { margin: 8px 0 0; font-size: .72rem; color: var(--muted); }
+
+/* Detail: per-photo reads — the media_id join, grounded photo by photo. */
+.vision-reads .vr-grid { display: grid; gap: 10px;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); }
+.vision-reads .vr-item { display: flex; gap: 9px; margin: 0; align-items: flex-start;
+  background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 7px; }
+.vision-reads .vr-thumb { width: 74px; height: 56px; object-fit: cover; border-radius: 7px;
+  flex: 0 0 74px; background: #f1e9dc; }
+.vision-reads .vr-body { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.vision-reads .vr-room { font-size: .74rem; font-weight: 700; color: var(--accent);
+  text-transform: uppercase; letter-spacing: .02em; }
+.vision-reads .vr-room.dim { color: var(--muted); font-weight: 600; font-style: italic;
+  text-transform: none; letter-spacing: 0; }
+.vision-reads .vr-cap { font-size: .78rem; color: var(--ink); line-height: 1.35; }
+.vr-notes { margin-top: 12px; }
+.vr-notes h4 { margin: 0 0 6px; font-size: .84rem; color: var(--ink); }
+.vr-notes ul { list-style: none; margin: 0; padding: 0; display: flex;
+  flex-direction: column; gap: 4px; }
+.vr-notes li { font-size: .8rem; color: var(--ink); }
+.vr-notes .vn-dot { display: inline-block; width: 8px; height: 8px; border-radius: 999px;
+  margin-right: 6px; vertical-align: middle; }
+.vr-notes li.obs .vn-dot { background: var(--terra); }
+.vr-notes li.inf .vn-dot { background: transparent; border: 1px solid var(--terra); }
+.vr-notes .vn-ctx { color: var(--muted); font-size: .74rem; }
+.vr-notes .vn-cue { color: var(--muted); }
+.vr-notes .vn-more { margin: 6px 0 0; font-size: .74rem; color: var(--muted); }

@@ -1,0 +1,449 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>G14 Tester Verdict - Nest vision-to-product</title>
+</head>
+<body>
+<style>
+  :root{
+    --paper:#eef1f5; --surface:#f8fafc; --surface-2:#ffffff;
+    --ink:#161b26; --ink-soft:#33404f; --muted:#5a6576; --faint:#8592a3;
+    --line:#d5dbe4; --line-soft:#e3e8ef;
+    --accent:#0e7c6b; --accent-ink:#0a5f52;
+    --sev-critical:#cf3a2f; --sev-high:#c56a1e; --sev-medium:#b48a1c;
+    --sev-low:#5c8a86; --sev-nit:#6b7688;
+    --pass:#2f9e6f; --pass-ink:#1f7d56;
+    --chip-bg:#e9edf3; --code-bg:#f2f5f9; --code-ink:#26313f;
+    --shadow:0 1px 2px rgba(20,30,50,.05), 0 8px 24px -14px rgba(20,30,50,.22);
+    --serif:"Iowan Old Style","Palatino Linotype",Palatino,Georgia,"Times New Roman",serif;
+    --sans:-apple-system,"Segoe UI",system-ui,Roboto,Helvetica,Arial,sans-serif;
+    --mono:ui-monospace,"SFMono-Regular","Cascadia Code",Consolas,"Liberation Mono",monospace;
+  }
+  @media (prefers-color-scheme:dark){
+    :root{
+      --paper:#0d1017; --surface:#141a24; --surface-2:#182030;
+      --ink:#e7ecf3; --ink-soft:#c3ccd8; --muted:#8b97a8; --faint:#65728400;
+      --faint:#657284; --line:#232c3a; --line-soft:#1c242f;
+      --accent:#3fc7ad; --accent-ink:#5fd8c1;
+      --sev-critical:#e2564a; --sev-high:#e08a3c; --sev-medium:#d6ad3f;
+      --sev-low:#6fb0a8; --sev-nit:#8592a3;
+      --pass:#43b989; --pass-ink:#5fce9f;
+      --chip-bg:#1d2634; --code-bg:#111721; --code-ink:#c3ccd8;
+      --shadow:0 1px 2px rgba(0,0,0,.3), 0 10px 30px -16px rgba(0,0,0,.7);
+    }
+  }
+  :root[data-theme="light"]{
+    --paper:#eef1f5; --surface:#f8fafc; --surface-2:#ffffff;
+    --ink:#161b26; --ink-soft:#33404f; --muted:#5a6576; --faint:#8592a3;
+    --line:#d5dbe4; --line-soft:#e3e8ef;
+    --accent:#0e7c6b; --accent-ink:#0a5f52;
+    --sev-critical:#cf3a2f; --sev-high:#c56a1e; --sev-medium:#b48a1c;
+    --sev-low:#5c8a86; --sev-nit:#6b7688;
+    --pass:#2f9e6f; --pass-ink:#1f7d56;
+    --chip-bg:#e9edf3; --code-bg:#f2f5f9; --code-ink:#26313f;
+    --shadow:0 1px 2px rgba(20,30,50,.05), 0 8px 24px -14px rgba(20,30,50,.22);
+  }
+  :root[data-theme="dark"]{
+    --paper:#0d1017; --surface:#141a24; --surface-2:#182030;
+    --ink:#e7ecf3; --ink-soft:#c3ccd8; --muted:#8b97a8; --faint:#657284;
+    --line:#232c3a; --line-soft:#1c242f;
+    --accent:#3fc7ad; --accent-ink:#5fd8c1;
+    --sev-critical:#e2564a; --sev-high:#e08a3c; --sev-medium:#d6ad3f;
+    --sev-low:#6fb0a8; --sev-nit:#8592a3;
+    --pass:#43b989; --pass-ink:#5fce9f;
+    --chip-bg:#1d2634; --code-bg:#111721; --code-ink:#c3ccd8;
+    --shadow:0 1px 2px rgba(0,0,0,.3), 0 10px 30px -16px rgba(0,0,0,.7);
+  }
+
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--paper);color:var(--ink);font-family:var(--sans);
+    line-height:1.6;-webkit-font-smoothing:antialiased;font-size:16px}
+  .wrap{max-width:940px;margin:0 auto;padding:32px 22px 96px}
+  a{color:var(--accent-ink);text-underline-offset:2px}
+  h1,h2,h3{text-wrap:balance;line-height:1.2}
+  code,.mono{font-family:var(--mono)}
+
+  .eyebrow{font-family:var(--mono);font-size:.72rem;letter-spacing:.16em;text-transform:uppercase;
+    color:var(--accent-ink);font-weight:600}
+  .muted{color:var(--muted)}
+  .tnum{font-variant-numeric:tabular-nums}
+
+  /* ── Masthead / verdict ─────────────────────────────── */
+  .mast{border-top:3px solid var(--accent);padding-top:20px}
+  .mast .kicker{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:baseline;
+    font-family:var(--mono);font-size:.74rem;color:var(--muted);letter-spacing:.04em}
+  .mast .kicker b{color:var(--ink-soft);font-weight:600}
+  .mast h1{font-family:var(--serif);font-weight:600;font-size:clamp(1.9rem,4.6vw,2.9rem);
+    margin:.35em 0 .1em;letter-spacing:-.01em}
+  .mast .dek{font-size:1.06rem;color:var(--ink-soft);max-width:64ch;margin:.2em 0 0}
+
+  .verdict{display:flex;flex-wrap:wrap;align-items:center;gap:14px 18px;margin:24px 0 8px;
+    padding:16px 18px;background:var(--surface);border:1px solid var(--line);border-radius:14px;
+    box-shadow:var(--shadow)}
+  .verdict .stamp{font-family:var(--mono);font-weight:700;font-size:.82rem;letter-spacing:.06em;
+    text-transform:uppercase;color:var(--pass-ink);border:1.5px solid var(--pass);
+    border-radius:8px;padding:6px 12px;white-space:nowrap}
+  .verdict .vtext{font-size:.98rem;color:var(--ink-soft);flex:1;min-width:260px}
+  .verdict .vtext b{color:var(--ink)}
+
+  /* ── Section scaffolding ────────────────────────────── */
+  section{margin-top:46px}
+  .sec-head{display:flex;align-items:baseline;gap:12px;margin-bottom:16px;
+    border-bottom:1px solid var(--line);padding-bottom:8px}
+  .sec-head .n{font-family:var(--mono);font-size:.8rem;color:var(--faint);font-weight:600}
+  .sec-head h2{font-size:1.32rem;font-weight:650;margin:0;letter-spacing:-.01em}
+
+  /* ── KPI evidence tiles ─────────────────────────────── */
+  .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}
+  .kpi{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:14px 15px}
+  .kpi .v{font-family:var(--mono);font-size:1.5rem;font-weight:700;letter-spacing:-.02em;
+    color:var(--ink);line-height:1.1}
+  .kpi .v small{font-size:.86rem;font-weight:600;color:var(--muted)}
+  .kpi .k{font-size:.82rem;color:var(--muted);margin-top:4px}
+  .kpi.good .v{color:var(--pass-ink)}
+  .kpi .ok{color:var(--pass-ink)}
+
+  .note{font-size:.9rem;color:var(--muted);margin:14px 0 0;padding-left:14px;
+    border-left:2px solid var(--line)}
+
+  /* ── Severity legend + findings ─────────────────────── */
+  .legend{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:18px}
+  .sev{display:inline-flex;align-items:center;gap:7px;font-family:var(--mono);font-size:.72rem;
+    font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--ink-soft);
+    background:var(--chip-bg);border-radius:999px;padding:4px 11px 4px 9px}
+  .dot{width:9px;height:9px;border-radius:50%;flex:0 0 9px}
+  .d-critical{background:var(--sev-critical)} .d-high{background:var(--sev-high)}
+  .d-medium{background:var(--sev-medium)} .d-low{background:var(--sev-low)} .d-nit{background:var(--sev-nit)}
+
+  .grp{font-family:var(--mono);font-size:.76rem;letter-spacing:.1em;text-transform:uppercase;
+    color:var(--muted);margin:26px 0 12px;font-weight:600}
+
+  .find{position:relative;background:var(--surface);border:1px solid var(--line);
+    border-left:4px solid var(--sv);border-radius:12px;padding:15px 17px 16px;margin-bottom:12px;
+    box-shadow:var(--shadow)}
+  .find[data-sev="critical"]{--sv:var(--sev-critical)} .find[data-sev="high"]{--sv:var(--sev-high)}
+  .find[data-sev="medium"]{--sv:var(--sev-medium)} .find[data-sev="low"]{--sv:var(--sev-low)}
+  .find[data-sev="nit"]{--sv:var(--sev-nit)}
+  .find .top{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;margin-bottom:7px}
+  .find .fid{font-family:var(--mono);font-size:.74rem;font-weight:700;color:var(--sv);
+    border:1px solid var(--sv);border-radius:6px;padding:1px 7px}
+  .find .sv-tag{font-family:var(--mono);font-size:.68rem;font-weight:700;letter-spacing:.06em;
+    text-transform:uppercase;color:#fff;background:var(--sv);border-radius:5px;padding:2px 7px}
+  .find .status{font-family:var(--mono);font-size:.68rem;letter-spacing:.03em;color:var(--muted);
+    border:1px dashed var(--line);border-radius:5px;padding:2px 7px}
+  .find .loc{font-family:var(--mono);font-size:.72rem;color:var(--faint);margin-left:auto}
+  .find h3{font-size:1.02rem;font-weight:640;margin:2px 0 6px;line-height:1.35}
+  .find p{margin:6px 0;font-size:.93rem;color:var(--ink-soft)}
+  .find .why{font-size:.86rem;color:var(--muted)}
+  .find .why b{color:var(--ink-soft);font-weight:600}
+  .repro{font-family:var(--mono);font-size:.8rem;color:var(--code-ink);background:var(--code-bg);
+    border:1px solid var(--line-soft);border-radius:8px;padding:9px 11px;margin-top:9px;
+    overflow-x:auto;white-space:pre;line-height:1.5}
+
+  /* ── Macro theses ───────────────────────────────────── */
+  .thesis{background:var(--surface);border:1px solid var(--line);border-radius:14px;
+    padding:18px 20px;margin-bottom:14px;box-shadow:var(--shadow)}
+  .thesis .lead{display:flex;gap:14px;align-items:flex-start}
+  .thesis .mark{font-family:var(--serif);font-size:2rem;font-weight:600;color:var(--accent);
+    line-height:1;flex:0 0 auto;min-width:1.4ch;text-align:center}
+  .thesis h3{font-size:1.1rem;font-weight:650;margin:.1em 0 .3em}
+  .thesis p{margin:.35em 0;font-size:.95rem;color:var(--ink-soft)}
+  .thesis .rec{margin-top:10px;font-size:.9rem;color:var(--ink);background:var(--chip-bg);
+    border-radius:9px;padding:9px 12px}
+  .thesis .rec b{font-family:var(--mono);font-size:.74rem;letter-spacing:.05em;text-transform:uppercase;
+    color:var(--accent-ink)}
+
+  /* ── Routing table ──────────────────────────────────── */
+  .tablewrap{overflow-x:auto;border:1px solid var(--line);border-radius:12px}
+  table{border-collapse:collapse;width:100%;min-width:520px;font-size:.9rem}
+  th,td{text-align:left;padding:11px 14px;border-bottom:1px solid var(--line-soft);vertical-align:top}
+  thead th{font-family:var(--mono);font-size:.72rem;letter-spacing:.06em;text-transform:uppercase;
+    color:var(--muted);background:var(--surface);font-weight:600}
+  tbody tr:last-child td{border-bottom:none}
+  td .who{font-family:var(--mono);font-size:.78rem;font-weight:700;color:var(--accent-ink)}
+
+  .foot{margin-top:52px;padding-top:18px;border-top:1px solid var(--line);
+    font-size:.82rem;color:var(--muted);line-height:1.7}
+  .foot b{color:var(--ink-soft)}
+  .pill-row{display:flex;flex-wrap:wrap;gap:7px;margin:10px 0 0}
+  .pill{font-family:var(--mono);font-size:.72rem;color:var(--ink-soft);background:var(--chip-bg);
+    border-radius:999px;padding:3px 10px}
+
+  a:focus-visible,summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:4px}
+  @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+  @media (max-width:560px){.wrap{padding:24px 15px 72px}.verdict{flex-direction:column;align-items:flex-start}
+    .find .loc{margin-left:0;flex-basis:100%}}
+</style>
+
+<div class="wrap">
+
+  <header class="mast">
+    <div class="kicker">
+      <span>NEST · SELF-EVOLVING APARTMENT FINDER</span>
+      <span>GEN <b>G14</b> — vision → product</span>
+      <span>BRANCH <b>feature/T-003-vision-to-product</b></span>
+      <span>2026-07-12</span>
+    </div>
+    <h1>去伪存真, verified.</h1>
+    <p class="dek">An independent tester's verdict on connecting the already-mined computer-vision data
+      into Nest's product surfaces — honest photo discernment that must never touch the fit score. The
+      red-line holds. The feature works. But the design's centerpiece didn't actually ship, and half the
+      wired surfaces are dead on today's corpus.</p>
+  </header>
+
+  <div class="verdict">
+    <span class="stamp">✓ Conditional Pass</span>
+    <span class="vtext"><b>Functionally sound; constitutional red-line HOLDS under independent
+      verification.</b> No crash, no ranking breach, no live fabrication of a room label — merge is not
+      blocked on correctness. Three medium items and a cluster of unpinned honesty guards should be
+      dispositioned by the Human / coder / diagnostician first.</span>
+  </div>
+
+  <!-- ── Evidence ─────────────────────────────────────── -->
+  <section>
+    <div class="sec-head"><span class="n">01</span><h2>Evidence — recorded runs, not eyeballing</h2></div>
+    <div class="kpis">
+      <div class="kpi"><div class="v tnum">207<small> / 208</small></div><div class="k">Full suite pass. The 1 fail is <span class="ok">pre-existing &amp; unrelated</span> (routing env-isolation).</div></div>
+      <div class="kpi good"><div class="v tnum">18 / 18</div><div class="k">G14 suite <code>test_g14.py</code> green.</div></div>
+      <div class="kpi good"><div class="v tnum">112</div><div class="k">Real vision listings exercised through <code>present.py</code> — <span class="ok">0 crashes, 0 over-claims</span>.</div></div>
+      <div class="kpi good"><div class="v tnum">0</div><div class="k">Vision keys in any <code>ScoreResult.metrics</code>, across all 619 scored listings. Red-line clean.</div></div>
+      <div class="kpi"><div class="v tnum">~9<small>ms</small></div><div class="k">Detail / cards / top-picks / welcome all HTTP 200. Per-photo <code>media_id</code> join complete.</div></div>
+      <div class="kpi"><div class="v tnum">$0</div><div class="k">Zero vision API calls on render. No schema change, no re-mine.</div></div>
+    </div>
+    <p class="note">Method: a fresh env-loaded instance on :8977 + the full pytest suite + a 7-lens
+      adversarial review (39 agents, 32 raw findings → 18 confirmed / 2 plausible / 12 refuted), with
+      every surviving finding independently re-verified by the tester against the shipped code and the
+      live <code>data/nest.db</code>. Autoescape is ON (no XSS from LLM free-text); served captions carry
+      proper UTF-8 ellipsis bytes, zero mojibake.</p>
+  </section>
+
+  <!-- ── Findings ─────────────────────────────────────── -->
+  <section>
+    <div class="sec-head"><span class="n">02</span><h2>Findings — symptom, repro, severity</h2></div>
+    <div class="legend">
+      <span class="sev"><span class="dot d-critical"></span>Critical</span>
+      <span class="sev"><span class="dot d-high"></span>High</span>
+      <span class="sev"><span class="dot d-medium"></span>Medium</span>
+      <span class="sev"><span class="dot d-low"></span>Low</span>
+      <span class="sev"><span class="dot d-nit"></span>Nit</span>
+    </div>
+    <p class="muted" style="font-size:.9rem;margin-top:-6px">The tester reports the <b>symptom</b>, not
+      the root cause — diagnosis is the diagnostician's lane. None is a live correctness or ranking
+      defect. Ordered by severity.</p>
+
+    <div class="grp">— Medium · disposition before / around merge —</div>
+
+    <div class="find" data-sev="medium">
+      <div class="top"><span class="fid">F1</span><span class="sv-tag">Medium</span>
+        <span class="status">confirmed · grep</span><span class="loc">present.py:38–71</span></div>
+      <h3>The design's soft-weight discernment model (§2) never shipped — and the deviation is undisclosed.</h3>
+      <p><code>room_weight</code> / <code>ROOM_ANCHORS</code> / <code>DEFAULT_TRUST</code> /
+        <code>WEIGHT_FLOOR</code> are defined and unit-tested, but called by <b>no surface</b>. Room
+        ordering is a fixed <code>INTERIOR</code> tuple; photo muting is a hardcoded <code>rt=="other"</code>;
+        <code>trust</code> is never computed (always 0.5). Acceptance-criterion&nbsp;2 passes green while
+        asserting a function the product never invokes. <b>The Human is asked to "calibrate the §2 anchors"
+        — but calibrating them changes nothing.</b> This is not in the impl-notes' deviation list (1–4).</p>
+      <p class="why"><b>Why the green suite misses it:</b> <code>test_soft_weight…</code> calls
+        <code>room_weight()</code> directly, so the math is green; no test asserts any surface is driven
+        by it, because none is.</p>
+      <div class="repro">$ grep -rn "room_weight" nest/     # → only the def; no production caller
+# invert every ROOM_ANCHORS value or set DEFAULT_TRUST=0, re-render any detail page:
+# → zero change to any surface, suite still 207 green.</div>
+    </div>
+
+    <div class="find" data-sev="medium">
+      <div class="top"><span class="fid">F2</span><span class="sv-tag">Medium</span>
+        <span class="status">confirmed · latent</span><span class="loc">present.py:221–222</span></div>
+      <h3>Mixed data sources can print a false "Not clearly shown" gap that the same page contradicts.</h3>
+      <p><code>rooms_shown</code> and <code>gaps</code> are read from the <b>stored</b>
+        <code>vision_profile</code> rollup, while <code>analyzed</code> / <code>raw_only</code> / the
+        per-photo grid are recomputed from the <b>live</b> append-only <code>media_vision</code> rows.
+        After a scoped re-analysis that rewrites the rollup with a subset, the detail hero can render
+        "Not clearly shown: bathroom" while the photo grid <em>below it</em> shows a "Bathroom" chip — an
+        I2 false-negative and a self-contradiction on one page. Latent (0 cases today).</p>
+      <p class="why"><b>Cheap fix:</b> derive <code>shown</code> / <code>gaps</code> from the live
+        <code>analyzed</code> rows the function already computes — one source of truth.</p>
+    </div>
+
+    <div class="find" data-sev="medium">
+      <div class="top"><span class="fid">F3</span><span class="sv-tag">Medium</span>
+        <span class="status">confirmed · live now</span><span class="loc">present.py:131</span></div>
+      <h3>76 live captions render a fabricated "…" — implying content that isn't hidden.</h3>
+      <p>The engine cuts captions at exactly 300 chars, so a 280–299-char caption is <b>complete</b>. But
+        <code>_tidy_caption</code>'s <code>len&lt;280</code> heuristic treats it as truncated and appends
+        an ellipsis, reframing a complete "What we read here:" caption as cut short. Measured on the live
+        DB: <b>76 of 112</b> complete-band captions gain a false truncation marker.</p>
+      <div class="repro">complete captions in 280–299 band: 112  |  get a FALSE trailing ellipsis: 76
+(422 captions are exactly len 300 = genuinely engine-cut; the heuristic is right for those, wrong for the 76)</div>
+    </div>
+
+    <div class="grp">— Low · honesty guards left unpinned (shipped code is correct; a regression ships green) —</div>
+
+    <div class="find" data-sev="low">
+      <div class="top"><span class="fid">F4</span><span class="sv-tag">Low</span>
+        <span class="status">test gap</span><span class="loc">present.py:227</span></div>
+      <h3>The marker's "we couldn't read most of this" suppression is untested.</h3>
+      <p>Delete the <code>raw_only &lt;= n_analyzed/3</code> clause and the 去伪存真 marker fires on a
+        gallery where 40% of photos were unreadable by our own pipeline — the exact I2 inversion the gate
+        prevents — while all 18 tests stay green. Every marker test runs with <code>raw_only=0</code>.</p>
+    </div>
+
+    <div class="find" data-sev="low">
+      <div class="top"><span class="fid">F5</span><span class="sv-tag">Low</span>
+        <span class="status">test gap</span><span class="loc">present.py:182</span></div>
+      <h3>The red-flag over-alarm gate is completely unguarded.</h3>
+      <p>No test reads <code>notes</code>. Delete the <code>confidence&lt;0.5</code> gate and a
+        low-confidence <em>inferred</em> flag (e.g. inferred "mold" @0.3) surfaces on the detail page as
+        "the model reads this as, possibly: mold" — over-alarm the docstring forbids — suite green. The
+        only red_flag in the suite is observed@0.8, which the gate never touches.</p>
+    </div>
+
+    <div class="find" data-sev="low">
+      <div class="top"><span class="fid">F6</span><span class="sv-tag">Low</span>
+        <span class="status">test gap</span><span class="loc">present.py:276</span></div>
+      <h3>The /welcome over-promise suppression is untested.</h3>
+      <p>Delete the raw_only clause in <code>welcome_note</code> and a listing where half the gallery was
+        unreadable still emits "You'll see inside: kitchen · living room · bedroom" onto the
+        highest-visibility delight surface — suite green.</p>
+    </div>
+
+    <div class="find" data-sev="low">
+      <div class="top"><span class="fid">F7</span><span class="sv-tag">Low</span>
+        <span class="status">test gap</span><span class="loc">present.py:131 · tests/</span></div>
+      <h3>The caption-tidy and the card chip have no rendered-HTML / escaping assertions.</h3>
+      <p><code>_tidy_caption</code> activates on <b>78.9%</b> of real captions yet is never called by a
+        test. The listings-card "Seen inside" chip and LLM-text HTML-escaping are never asserted in
+        rendered output — a broken wire or a disabled autoescape would ship green.</p>
+    </div>
+
+    <div class="grp">— Low · efficiency, latent &amp; pre-existing —</div>
+
+    <div class="find" data-sev="low">
+      <div class="top"><span class="fid">F8</span><span class="sv-tag">Low</span>
+        <span class="status">confirmed · waste</span><span class="loc">present.py:263 · app.py:413</span></div>
+      <h3>Dead per-photo computation on every render; N+1 on the pick surfaces.</h3>
+      <p><code>photo_reads</code> is built on every call and consumed by no template (<code>_tidy_caption</code>
+        runs twice per photo). /top-picks and /welcome invoke the full <code>listing_view</code> — forcing
+        <code>photo_vision</code> + <code>photo_reads</code> + <code>notes</code> + 2 queries per pick —
+        yet render only <code>rooms_shown</code> / <code>gaps</code> / <code>marker</code>.</p>
+    </div>
+
+    <div class="find" data-sev="low">
+      <div class="top"><span class="fid">F9</span><span class="sv-tag">Low</span>
+        <span class="status">confirmed · dormant</span><span class="loc">present.py:215</span></div>
+      <h3>The marker denominator counts only downloaded photos.</h3>
+      <p><code>available</code> filters <code>local_path IS NOT NULL</code>; the rendered gallery does not.
+        Dormant today (0 null-path rows), but a discovered-not-yet-downloaded or failed-download gallery
+        under-reports the denominator, letting the marker fire when the spec says suppress ("never blame
+        the broker for our own drop").</p>
+    </div>
+
+    <div class="find" data-sev="low">
+      <div class="top"><span class="fid">F10</span><span class="sv-tag">Low</span>
+        <span class="status">pre-existing · not G14</span><span class="loc">top_picks.html:54 · welcome.html:71</span></div>
+      <h3>Pre-existing injection sink in an inline <code>onerror</code> image fallback.</h3>
+      <p><code>onerror="…this.src='{{ url }}'"</code> interpolates a scraped <code>source_url</code> into a
+        JS-string context that autoescape does not protect. Input is semi-trusted scrape data. <b>Not
+        introduced by G14</b> (confirmed via <code>git diff</code>), but G14 edits both files, so it rides
+        along. Route to diagnostician if hardening is wanted (the card + detail galleries already use the
+        safe <code>data-fallback</code> pattern).</p>
+    </div>
+
+    <div class="find" data-sev="nit">
+      <div class="top"><span class="fid">Nits</span><span class="sv-tag">Nit</span>
+        <span class="loc">templates + tests</span></div>
+      <h3>Four cosmetic / hygiene items.</h3>
+      <p>Missing <code>aria-hidden</code> on the ◐ marker glyph (a screen reader announces "circle with
+        left half black" mid-sentence); an empty <code>&lt;figcaption&gt;</code> for a label-less analyzed
+        photo; the marker denominator includes <code>raw_only</code> photos (asymmetric with the
+        <code>dropped==0</code> gate); the two import-scan guard tests are near-tautological source-text
+        checks.</p>
+    </div>
+  </section>
+
+  <!-- ── Macro critique ───────────────────────────────── -->
+  <section>
+    <div class="sec-head"><span class="n">03</span><h2>Macro critique — sharp &amp; constructive</h2></div>
+
+    <div class="thesis">
+      <div class="lead"><div class="mark">A</div><div>
+        <h3>Half the wired surfaces are dead on today's corpus.</h3>
+        <p>Only <b>3 listings corpus-wide are "confident"</b>, and <b>none of them have vision</b>. Of the
+          84 welcome-eligible vision listings, zero are confident — so the /welcome positive note is
+          <b>structurally unreachable</b> (0 of 8 teaser picks carry it). Top-picks vision reaches only
+          2 of 12 picks; the marker never appears there. G14's real value lives on the <b>detail page
+          (112 listings)</b> and the <b>listing cards (95)</b>. The welcome + top-picks wiring is
+          speculative until vision coverage grows into the ranked stratum.</p>
+        <div class="rec"><b>Recommend</b> — either say plainly "this grows as coverage grows," or defer
+          the welcome / top-picks wiring until vision overlaps the confident listings. And note: the
+          calibration report's "chip 85% / welcome 75%" is % of vision listings, not % of what a user
+          actually sees (welcome real reach ≈ 0).</div>
+      </div></div>
+    </div>
+
+    <div class="thesis">
+      <div class="lead"><div class="mark">B</div><div>
+        <h3>The headline "去伪存真" marker fires on 0.9% — one listing.</h3>
+        <p>By the coder's own honest calibration, the shipped engine can't reliably separate an interior
+          room from <code>other</code>, so the marker stays silent by design rather than falsely accusing
+          studios. That's the <b>right</b> honesty call — but the "去伪存真" framing then oversells what
+          shipped. What actually landed is a <b>coverage hero + per-photo room labels</b>, not an active
+          discernment detector. The one lever that would make the marker meaningful (a better room
+          classifier / re-mine) is explicitly out of scope.</p>
+        <div class="rec"><b>Recommend</b> — name the feature for what shipped (an honest coverage read),
+          and keep "去伪存真 as a detector" as a stated future generation gated behind a better classifier.</div>
+      </div></div>
+    </div>
+
+    <div class="thesis">
+      <div class="lead"><div class="mark">C</div><div>
+        <h3>The map and the territory disagree on the feature's core.</h3>
+        <p>The soft reliability-aware weight model is the design doc's intellectual centerpiece (§2) — and
+          it is <b>dead code</b> (finding F1). The Human is being asked to Pick and calibrate anchors that
+          drive nothing. This is a governance / disclosure gap as much as a code one: a reader of the
+          design + impl-notes would reasonably believe the weights govern ordering and muting.</p>
+        <div class="rec"><b>Decide</b> — wire the weights into ordering / muting / hero-choice (make §2
+          real and reliability-aware), <b>or</b> cut them and correct the design doc + impl-notes to state
+          the shipped discernment is the coverage spine. Don't leave a calibration knob wired to nothing.</div>
+      </div></div>
+    </div>
+  </section>
+
+  <!-- ── Dispositions ─────────────────────────────────── -->
+  <section>
+    <div class="sec-head"><span class="n">04</span><h2>Recommended dispositions</h2></div>
+    <div class="tablewrap">
+      <table>
+        <thead><tr><th>Owner</th><th>Items</th><th>Why it's theirs</th></tr></thead>
+        <tbody>
+          <tr><td><span class="who">Human</span></td><td>F1 (wire-or-cut §2 + disclose); macro A / B / C naming &amp; ROI calls</td><td>Governance &amp; scope are Human-only (H2 / I7); the anchor Pick is a Human decision.</td></tr>
+          <tr><td><span class="who">Coder</span></td><td>F2 (single-source shown/gaps); F3 (fix ellipsis heuristic); F8 (trim dead work)</td><td>Product-code edits — the tester never touches product code.</td></tr>
+          <tr><td><span class="who">Diagnostician</span></td><td>F10 (pre-existing <code>onerror</code> sink), if hardening is wanted</td><td>Root-cause / diagnosis lane; the tester states the symptom only.</td></tr>
+          <tr><td><span class="who">Tester (me)</span></td><td>F4–F7 regression tests, under <code>tests/</code> on this branch</td><td>Tests-only is squarely the tester's lane — offered, not yet committed.</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="note">No merge or prod-promote occurs without explicit Human action (H3) followed by a
+      tester prod smoke-gate after the merge. <code>railway up</code> ships the working tree, so the gate
+      is: merge to <code>main</code> → tester smoke → Human promotes.</p>
+  </section>
+
+  <footer class="foot">
+    <b>Tester verdict · T-003 / G14</b> — independent verification lane, Nest orchestra (Rung R1).
+    A PASS cites recorded runs, never a look. This document reports symptoms; causes and fixes belong to
+    the diagnostician, coder, and Human. All persistent artifacts are English (I8).
+    <div class="pill-row">
+      <span class="pill">207 / 208 suite</span>
+      <span class="pill">18 / 18 G14</span>
+      <span class="pill">112 listings · 0 crash</span>
+      <span class="pill">red-line clean · 619 scored</span>
+      <span class="pill">18 confirmed findings</span>
+      <span class="pill">$0 · no re-mine</span>
+    </div>
+  </footer>
+
+</div>
+</body>
+</html>

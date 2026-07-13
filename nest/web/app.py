@@ -336,12 +336,14 @@ def _photos_for(repo_, listing, gmap=None, limit=None):
     {id: media} batch (list/map); when None we fetch this one listing (detail)."""
     if gmap is None:
         gmap = repo_.gallery_photos([listing.id], per_limit=limit)
-    photos = [{"local": services.media_web_src(m["local_path"]), "url": m["source_url"]}
+    photos = [{"local": services.media_web_src(m["local_path"]), "url": m["source_url"],
+               "media_id": m.get("media_id")}                       # G14: carry the media_id join key
               for m in (gmap.get(listing.id) or [])]
     if not photos:
         url = listing.attributes.get("image")
         if url:
-            photos = [{"local": services.media_web_src(listing.attributes.get("image_local")), "url": url}]
+            photos = [{"local": services.media_web_src(listing.attributes.get("image_local")),
+                       "url": url, "media_id": None}]     # thumbnail fallback has no media row to join
     return photos
 
 
@@ -376,13 +378,21 @@ def _teaser_picks(r, n=3):
     """The welcome/teaser subset: top picks with NO red flag (the highest-visibility surface
     stays clean — the universal honesty graft), each still carrying its coverage caveat."""
     from .. import recommend
+    from ..vision import present as _present
 
     data = recommend.top_picks(r, n=8)
     clean = [p for p in data["picks"] if not any(f.get("level") == "red" for f in p["downsides"])]
     picks = clean[:n]
     gmap = r.gallery_photos([p["listing"].id for p in picks], per_limit=1) if picks else {}
-    for p in picks:
-        p["photos"] = _photos_for(r, p["listing"], gmap=gmap, limit=1)
+    # G14: welcome is a POSITIVE-ONLY projection — only a warm "you'll see inside" string is ever
+    # attached; no marker / gap / red_flag field enters the welcome context (a warning cannot leak).
+    conn = r._conn()
+    try:
+        for p in picks:
+            p["photos"] = _photos_for(r, p["listing"], gmap=gmap, limit=1)
+            p["welcome_note"] = _present.welcome_note(conn, p["listing"])
+    finally:
+        conn.close()
     return picks
 
 
@@ -396,8 +406,16 @@ def top_picks_page(request: Request, sort: str = "smart"):
     r = repo()
     data = recommend.top_picks(r, n=12, sort=("fit" if sort == "fit" else "smart"))
     gmap = r.gallery_photos([p["listing"].id for p in data["picks"]], per_limit=CARD_PHOTOS)
-    for p in data["picks"]:
-        p["photos"] = _photos_for(r, p["listing"], gmap=gmap, limit=CARD_PHOTOS)
+    # G14: attach the read-side vision AFTER the ranking is frozen (recommend never sees it).
+    from ..vision import present as _present
+    conn = r._conn()
+    try:
+        for p in data["picks"]:
+            p["photos"] = _photos_for(r, p["listing"], gmap=gmap, limit=CARD_PHOTOS)
+            # the pick footnote renders only rooms_shown/gaps/marker -> skip the per-photo build
+            p["vision"] = _present.listing_view(conn, p["listing"], with_photos=False)
+    finally:
+        conn.close()
     return templates.TemplateResponse(request, "top_picks.html", _ctx(
         request, data=data, sort=sort))
 
@@ -467,8 +485,10 @@ def home(request: Request, status: str = "shortlist",
     # gen9.1: hydrate up to CARD_PHOTOS gallery photos per visible card (one batched
     # query), local-first with a CDN fallback — only the paginated slice, never all 619.
     _gmap = r.gallery_photos([row["listing"].id for row in page_rows], per_limit=CARD_PHOTOS)
+    from ..vision import present as _present            # G14: pure per-card chip (no DB, reads attrs)
     for row in page_rows:
         row["photos"] = _photos_for(r, row["listing"], gmap=_gmap, limit=CARD_PHOTOS)
+        row["vision"] = _present.card_view(row["listing"])
     qp = [(k, v) for k, v in request.query_params.multi_items() if k != "page"]
     pager = {"page": page, "pages": pages, "total": total, "per_page": PER_PAGE,
              "qs": urlencode(qp), "params": qp, "window": _page_window(page, pages)}
@@ -730,9 +750,16 @@ def listing_detail(request: Request, listing_id: int, fb: str = ""):
     if listing is None:
         return RedirectResponse("/", status_code=303)
     score = r.latest_score(listing_id)
+    from ..vision import present as _present
+    conn = r._conn()
+    try:
+        vision = _present.listing_view(conn, listing)   # G14: read-side vision; None when absent
+    finally:
+        conn.close()
     return templates.TemplateResponse(request, "listing_detail.html", _ctx(
         request, listing=listing, score=score,
         photos=_photos_for(r, listing),            # gen9.1: full gallery (local-first)
+        vision=vision,                             # G14: coverage hero + per-photo reads + marker
         groups=_breakdown_by_tier(score),
         feedback_history=r.list_feedback(listing_id),
         reject_reason=r.latest_reject_reason(listing_id),
