@@ -34,11 +34,10 @@
   .mermaid{display:flex;justify-content:center;}
   .legend{font-size:12px;color:var(--muted);margin:10px 0 0;line-height:1.9;}
   .chip{display:inline-block;padding:1px 8px;border-radius:6px;margin-right:6px;font-size:11px;}
-  .chip.trunk{background:#3a2f00;border:1px solid var(--gold);color:#ffe9a8;}
-  .chip.surv{background:#10241a;border:1px solid var(--green);color:#c8f5dd;}
-  .chip.fossil{background:#2a1416;border:1px solid var(--red);color:#ffc9cb;}
-  .chip.void{background:#20242c;border:1px solid #5a6472;color:#9aa4b2;}
-  .chip.pending{background:#2a1f3a;border:1px solid var(--purple);color:#e9ddff;}
+  .chip.body{background:#10241a;border:1px solid var(--green);color:#c8f5dd;}
+  .chip.brain{background:#2a1f3a;border:1px solid var(--purple);color:#e9ddff;}
+  .chip.point{background:#20242c;border:1px solid #5a6472;color:#9aa4b2;}
+  .chip.tip{background:#3a2f00;border:1px solid var(--gold);color:#ffe9a8;}
   .chip.imm{background:#2a1212;border:1px solid #5b2424;color:#ffb4b4;}
   .chip.mut{background:#0d2233;border:1px solid var(--accent);color:#cfe6ff;}
   .chip.evo{background:#2a1f3a;border:1px solid var(--purple);color:#e9ddff;}
@@ -53,16 +52,14 @@
   code{background:#11151c;border:1px solid var(--border);border-radius:4px;padding:1px 5px;font-size:12px;}
   a{color:var(--accent);}
   .st{padding:1px 7px;border-radius:6px;font-size:11px;white-space:nowrap;}
-  .st.trunk{background:#3a2f00;border:1px solid var(--gold);color:#ffe9a8;}
-  .st.surv{background:#10241a;border:1px solid var(--green);color:#c8f5dd;}
-  .st.fossil{background:#2a1416;border:1px solid var(--red);color:#ffc9cb;}
-  .st.void{background:#20242c;border:1px solid #5a6472;color:#9aa4b2;}
-  .st.pending{background:#2a1f3a;border:1px solid var(--purple);color:#e9ddff;}
+  .st.win{background:#3a2f00;border:1px solid var(--gold);color:#ffe9a8;}
+  .st.merged{background:#10241a;border:1px solid var(--green);color:#c8f5dd;}
+  .st.dormant{background:#20242c;border:1px solid #5a6472;color:#9aa4b2;}
   .ver{border-left:3px solid var(--gold);padding:4px 0 4px 14px;margin:0 0 16px;}
   .ver.base{border-color:#3b4252;}
   .ver.tip{border-color:var(--gold);}
-  .ver.pending{border-color:var(--purple);border-left-style:dashed;}
-  .ver.point{border-color:var(--teal);}
+  .ver.brain{border-color:var(--purple);}
+  .ver.point{border-color:#5a6472;border-left-style:dashed;}
   .ver h3{margin:0 0 4px;font-size:15px;}
   .ver .meta{color:var(--muted);font-size:12px;margin-bottom:6px;}
   .ver ul{margin:6px 0;padding-left:20px;font-size:13px;line-height:1.65;}
@@ -71,6 +68,7 @@
   .note{font-size:12px;color:#ffe9a8;background:#241c08;border:1px solid #4a3d12;
     border-radius:8px;padding:8px 12px;margin-top:10px;line-height:1.6;}
   .note.priv{color:#c8f5dd;background:#0e2019;border-color:#1e4536;}
+  .note.data{color:#ffd6ea;background:#241019;border-color:#4a1f36;}
   /* pan / zoom viewport (large diagrams) */
   .pz-viewport{position:relative;width:100%;height:70vh;min-height:420px;overflow:hidden;
     background:#0e1117;border:1px solid var(--border);border-radius:10px;cursor:grab;touch-action:none;}
@@ -94,7 +92,7 @@
 <body>
 <header>
   <h1>🪺 Nest — Evolution &amp; Architecture</h1>
-  <span class="sub">a self-evolving apartment finder for Alyssa · North Star <b>v1.4</b> · lineage tip <b>G6</b> (built &amp; green — awaiting merge)</span>
+  <span class="sub">a self-evolving apartment finder for Alyssa · North Star <b>v1.4</b> · lineage tip <b>G13</b> (committed <code>8faad6a</code> · deployed)</span>
   <div class="tabs" id="tabs">
     <button data-tab="tree" class="active">Evolution tree</button>
     <button data-tab="genome">Genome &amp; governance</button>
@@ -110,145 +108,107 @@
   <!-- Overview bar -->
   <div class="panel">
     <div class="stat">
-      <span><b>7</b> generations (G0–G6)</span>
-      <span><b>4</b> Pick tournaments</span>
-      <span><b>~28</b> tournament designs</span>
-      <span><b>~16</b> evolutionary fossils</span>
-      <span><b>98</b> tests green</span>
-      <span><b>319</b> real listings verified</span>
-      <span><b>LIVE</b> on Railway (map + commute)</span>
+      <span><b>14</b> generations (G0–G13) + 3 point gens</span>
+      <span><b>11</b> tournaments</span>
+      <span><b>~81</b> designs scored</span>
+      <span><b>190</b> tests green</span>
+      <span><b>619</b> listings · <b>828</b> vision analyses</span>
+      <span><b>LIVE</b> on Railway (<code>8faad6a</code>)</span>
     </div>
-    <div class="spine">Trunk spine · G0 hatch → G1 substrate → G2 hybrid-capture → G3 capture-toolkit → G4 sidetable-dedup → G5 Nest-Atlas map → <b>G6 Layer-Bands + Suggestion channel</b> (awaiting merge)</div>
+    <div class="spine">Trunk · <b>Body</b> (G0–G7: substrate · data intake · dedup · map+commute · nav · polish) → <b>Brain foundation</b> (G8–G13: LLM scoring · data foundation · vision · honest calibration · Top Picks) — tip <b>G13</b></div>
     <p class="desc" style="margin-top:12px">
-      This is the <b>archivist's map</b> of Nest: its evolutionary lineage, its constitution, its architecture, and its data flows —
-      one page, generated from the repository state (<code>NORTH_STAR.md</code>, <code>EVOLUTION_LOG.md</code>, the <code>evolution/</code>
-      tournament dossiers, and the code). Nest is not a finished app; it is a <b>software life-form</b> that evolves through variation,
-      selection, retention, culling, and revival — the human sets direction &amp; boundaries, the AI explores inside them.
+      The <b>archivist's map</b> of Nest, generated from the repository (<code>NORTH_STAR.md</code>, <code>EVOLUTION_LOG.md</code>, the
+      <code>evolution/</code> dossiers, <code>git log</code>, and the code). Nest is a <b>software life-form</b> that evolves through
+      variation, selection, retention, culling, and revival — the human sets direction &amp; boundaries, the AI explores inside them.
+      The through-line of the last six generations is <b>honesty under sparse data</b>: a correct brain built before it has fuel (G8),
+      then the data (G9), the vision (G10/G12), and two calibrations that refuse to flatter (G11, G13).
     </p>
-    <p class="desc" style="margin:0 0 4px">💡 The tree &amp; architecture diagrams are interactive: <b>scroll</b> = zoom at cursor · <b>drag</b> = pan · <b>double-click</b> = zoom in · <b>⬚</b> marquee-zoom · <b>⤢</b> fit to window.</p>
-    <p class="note priv">🔒 <b>Privacy under North Star v1.4 (I3 → transparency floor).</b> Nest <i>may</i> now call third-party services — Google Maps for tiles &amp; commute routing (G5), and maker email (G6). But <b>every outbound call is logged to <code>decision_log</code></b> and carries only what it needs (a <i>location</i>, or <i>her suggestion text</i>) — never her preference model, income, or listing feedback. Those still live only in a local SQLite file. This dashboard is a dev doc; it draws diagrams with Mermaid from a CDN.</p>
+    <p class="desc" style="margin:0 0 4px">💡 The tree &amp; architecture diagrams are interactive: <b>scroll</b> = zoom · <b>drag</b> = pan · <b>double-click</b> = zoom in · <b>⬚</b> marquee · <b>⤢</b> fit.</p>
+    <p class="note priv">🔒 <b>Privacy under North Star v1.4 (I3 = transparency floor).</b> Nest calls third-party services — Google Maps
+      (tiles + commute, G5), OpenAI (LLM scoring G8, vision G10), maker email (G6) — but <b>every outbound call is logged to
+      <code>decision_log</code></b> (<code>outbound_geo</code> · <code>outbound_llm</code> · <code>outbound_vision</code> ·
+      <code>outbound_email</code>) and carries only what it needs (a location, a listing's text, a photo, or her suggestion) — never her
+      preference model, income, or feedback. Those stay in a local SQLite file.</p>
   </div>
 
   <!-- ============================ TREE ============================ -->
   <section id="tree" class="active">
-    <h2>View 1 · Evolution tree — lineage, tournaments, fossils</h2>
-    <p class="desc">Each generation branches candidate variants that compete under the North Star §4 fitness with an adversarial
-      self-review; the winner is merged to <code>main</code>, the best runner-up ideas are grafted, and the losers become
-      <b>fossils</b> (recorded, never deleted — I6). Thick gold = trunk; gold dashed = the tip built but not yet merged (I7);
-      green dashed = a graft into the trunk; red dashed = declined / culled.</p>
+    <h2>View 1 · Evolution tree — the trunk spine (14 generations)</h2>
+    <p class="desc">At 14 generations, the archive is shown as a <b>trunk spine</b> — one node per surviving generation (plus 3 point
+      gens) — with the full competitive field of each tournament in the <b>Tournament ledger</b> below. Every generation is merged on
+      <code>main</code> (git is the backing store, I6). The spine crosses from the <b>Body</b> era (green) to the <b>Brain-foundation</b>
+      era (purple) at G8.</p>
     <p class="legend">
-      <span class="chip trunk">trunk (merged mainline)</span>
-      <span class="chip pending">tip · built, awaiting merge</span>
-      <span class="chip surv">survivor · ideas grafted</span>
-      <span class="chip void">reserved fallback</span>
-      <span class="chip fossil">fossil (culled / declined)</span>
+      <span class="chip body">Body era (G0–G7)</span>
+      <span class="chip brain">Brain-foundation era (G8–G12)</span>
+      <span class="chip point">point generation</span>
+      <span class="chip tip">tip (G13 · deployed)</span>
     </p>
     <div class="panel"><pre class="mermaid">
 flowchart TD
-    G0["<b>G0 · Hatch</b><br/>Nest v0 — the root<br/>FastAPI+SQLite+HTMX · 31 tests"]
-    G1["<b>G1 · Substrate</b><br/>git init + EVOLUTION_LOG<br/>fossils &amp; lineage become real"]
-    G2H["<b>G2 · hybrid-capture</b><br/>discover-then-verify<br/>7.3 · WINNER → trunk"]
-    G2P["<b>G2 · public-first</b><br/>6.8 · grafted (enrichment)"]
-    G2S["<b>G2 · search-first</b><br/>6.9 · reserved fallback"]
-    G2A["<b>G2 · aggregator</b><br/>6.7 · fossil"]
-    G2I["<b>G2 · api-first</b><br/>6.4 · fossil (API can't reach FARE fees)"]
-    G2M["<b>G2 · minimal</b><br/>6.2 · fossil"]
-    G3C["<b>G3 · capture toolkit</b><br/>lawful StreetEasy se_parser<br/>reaches DETAIL fees · trunk"]
-    G3E["<b>G3 · evasion scrapers</b><br/>DECLINED at hard line · fossil (git-ignored)"]
-    G4BC["<b>G4 · Tracks B/C</b><br/>tri-state filters + Listings restyle · trunk"]
-    G4S["<b>G4 · sidetable-address</b><br/>dedup fold · 8.64 · WINNER → trunk"]
-    G4R["<b>G4 · rescan-review</b><br/>8.5 · grafted"]
-    G4C["<b>G4 · columns-address</b><br/>8.0 · grafted"]
-    G4G["<b>G4 · geo-primary</b><br/>7.29 · fossil (folds neighbours)"]
-    G4I["<b>G4 · ingest-first</b><br/>8.14→cut · fossil (URL id ≠ unit)"]
-    G4H["<b>G4 · hybrid-rich</b><br/>7.5→cut · fossil"]
-    G5H["<b>G5 · honesty-forward</b><br/>&quot;Nest Atlas&quot; map + commute<br/>8.79 · WINNER → trunk"]
-    G5CF["<b>G5 · commute-first</b><br/>8.36 · grafted"]
-    G5ED["<b>G5 · editorial-elegant</b><br/>8.29 · grafted"]
-    G5AS["<b>G5 · advanced-showcase</b><br/>8.29 · fossil (isochrone deferred here)"]
-    G5MR["<b>G5 · minimal-robust</b><br/>8.21 · fossil (2 ideas grafted)"]
-    G5AD["<b>G5 · analytical-dense</b><br/>7.79 · fossil (revive at larger corpus)"]
-    G51["<b>G5.1 · map key wiring</b><br/>Google key → real tiles + zoom (map LIVE)<br/>Map ID + interaction hardening in progress"]
-    G6BS["<b>G6 · Bold Studio</b><br/>&quot;Layer Bands&quot; nav + Suggestion channel<br/>8.5 · WINNER ◀ tip · awaiting merge"]
-    G6PP["<b>G6 · Paper &amp; Pins</b><br/>8.5 · grafted (reply seam)"]
-    G6SH["<b>G6 · Salon Hang</b><br/>8.4 · kept top-4"]
-    G6EDI["<b>G6 · Editorial</b><br/>8.2 · grafted (calmer register)"]
-    G6SW["<b>G6 · Still Water</b><br/>culled · fossil (verbatim-echo grafted)"]
-    G6SF["<b>G6 · Shelf &amp; Feather</b><br/>culled · fossil (distinct badges grafted)"]
-    G6CR["<b>G6 · Command Rail</b><br/>culled · fossil (honesty refute + live-count graft)"]
-    G6SC["<b>G6 · Schematic</b><br/>culled · fossil (fake &quot;QUEUED&quot; refute)"]
-    G0 ==> G1
-    G1 ==> G2H
-    G1 --> G2P
-    G1 --> G2S
-    G1 --> G2A
-    G1 --> G2I
-    G1 --> G2M
-    G2P -.->|"graft"| G2H
-    G2H ==> G3C
-    G2H -.->|"declined"| G3E
-    G3C ==> G4BC
-    G4BC ==> G4S
-    G4BC --> G4R
-    G4BC --> G4C
-    G4BC --> G4G
-    G4BC --> G4I
-    G4BC --> G4H
-    G4R -.->|"graft"| G4S
-    G4C -.->|"graft"| G4S
-    G4S ==> G5H
-    G4S --> G5CF
-    G4S --> G5ED
-    G4S --> G5AS
-    G4S --> G5MR
-    G4S --> G5AD
-    G5CF -.->|"graft"| G5H
-    G5ED -.->|"graft"| G5H
-    G5H ==> G51
-    G51 ==> G6BS
-    G51 --> G6PP
-    G51 --> G6SH
-    G51 --> G6EDI
-    G51 --> G6SW
-    G51 --> G6SF
-    G51 --> G6CR
-    G51 --> G6SC
-    G6PP -.->|"graft"| G6BS
-    G6EDI -.->|"graft"| G6BS
-    G6SW -.->|"graft"| G6BS
-    G6CR -.->|"graft"| G6BS
-    G6SF -.->|"graft"| G6BS
-    class G0,G1,G2H,G3C,G4BC,G4S,G5H,G51 trunk
-    class G6BS pending
-    class G2P,G4R,G4C,G5CF,G5ED,G6PP,G6SH,G6EDI surv
-    class G2S reserved
-    class G2A,G2I,G2M,G3E,G4G,G4I,G4H,G5AS,G5MR,G5AD,G6SW,G6SF,G6CR,G6SC fossil
-    linkStyle 0,1,8,10,11,19,27 stroke:#f5b301,stroke-width:3px;
-    linkStyle 28 stroke:#f5b301,stroke-width:3px,stroke-dasharray:6 4;
-    linkStyle 7,17,18,25,26,36,37,38,39,40 stroke:#34d399,stroke-width:1.8px;
-    linkStyle 9 stroke:#ff4d4f,stroke-width:1.8px;
-    classDef trunk fill:#3a2f00,stroke:#f5b301,stroke-width:2.5px,color:#ffe9a8;
-    classDef pending fill:#2a1f3a,stroke:#f5b301,stroke-width:2px,color:#ffe9a8,stroke-dasharray:5 3;
-    classDef surv fill:#10241a,stroke:#34d399,stroke-width:1.5px,color:#c8f5dd;
-    classDef reserved fill:#20242c,stroke:#5a6472,color:#9aa4b2,stroke-dasharray:4 3;
-    classDef fossil fill:#2a1416,stroke:#ff4d4f,color:#ffc9cb,stroke-dasharray:4 3;
+    G0["<b>G0 · Hatch</b><br/>Nest v0 — the root · 31 tests"]
+    G1["<b>G1 · Substrate</b><br/>git + EVOLUTION_LOG · fossils real"]
+    G2["<b>G2 · Data source</b><br/>hybrid-capture (6→win 7.3)<br/>+ tri-state honesty foundation"]
+    G3["<b>G3 · Capture toolkit</b><br/>lawful StreetEasy se_parser<br/>reaches DETAIL fees"]
+    G4["<b>G4 · Dedup + filters</b><br/>sidetable-address (6→win 8.64)"]
+    G5["<b>G5 · Map + commute</b><br/>&quot;Nest Atlas&quot; (6→win 8.79)<br/>North Star v1.4 · honesty = pin shape"]
+    G6["<b>G6 · Nav + feedback</b><br/>&quot;Layer Bands&quot; (8→win 8.5)<br/>Alyssa→maker Suggestion channel"]
+    G61["<b>G6.1 · point</b><br/>transit mode · price-pill markers<br/>cross-device capture → hub sync"]
+    G7["<b>G7 · Views &amp; polish</b><br/>&quot;One Breath&quot; Calm Zen (10→win 8.6)<br/>pagination · mixed feedback form · compare"]
+    G8["<b>G8 · LLM scoring engine</b><br/>lean_minimal_v1 (10→win 83) · DORMANT<br/>⚠ THE DATA FINDING: brain has no fuel yet"]
+    G9["<b>G9 · Data foundation</b><br/>hybrid unit-centric schema +<br/>grounded RSC/ld+json parser (5→win 89)"]
+    G91["<b>G9.1 · point</b><br/>photo download (~2221) + carousels"]
+    G10["<b>G10 · Vision engine</b><br/>3 finalists + Vision Lab (8→3)<br/>NOT wired to score (boundary held)"]
+    G101["<b>G10.1 · point</b><br/>non-blocking background vision jobs"]
+    G11["<b>G11 · Welcome + fit calibration</b><br/>mask unknown dims (5→win 87)<br/>+ comic welcome splash"]
+    G12["<b>G12 · Vision at scale + cost monitor</b><br/>two-tier model routing (10→keep 4)<br/>mined 115 listings · ~$5.54"]
+    G13["<b>G13 · Top Picks + recalibration</b><br/>Confidence-Weighted (7→keep 3)<br/>kill the fake 100s ◀ tip · deployed"]
+    G0 --> G1 --> G2 --> G3 --> G4 --> G5 --> G6 --> G61 --> G7 --> G8 --> G9 --> G91 --> G10 --> G101 --> G11 --> G12 --> G13
+    class G0,G1 root
+    class G2,G3,G4,G5,G6,G7 body
+    class G61,G91,G101 point
+    class G8,G9,G10,G11,G12 brain
+    class G13 tip
+    linkStyle default stroke:#f5b301,stroke-width:2px;
+    classDef root fill:#1b2330,stroke:#3b4252,color:#c0c6d0,stroke-width:1.4px;
+    classDef body fill:#10241a,stroke:#34d399,color:#c8f5dd,stroke-width:1.6px;
+    classDef point fill:#20242c,stroke:#5a6472,color:#9aa4b2,stroke-dasharray:4 3;
+    classDef brain fill:#2a1f3a,stroke:#a78bfa,color:#e9ddff,stroke-width:1.6px;
+    classDef tip fill:#3a2f00,stroke:#f5b301,color:#ffe9a8,stroke-width:2.6px;
     </pre></div>
-    <p class="legend"><b>Four tournaments so far.</b> <b>G2</b> scored six data-source architectures; all six converged on the honest
-      ceiling (lawful discovery + human-assisted capture for the decisive fee fields). <b>G4</b>'s dedup track scored six fold designs
-      (refuters killed three on real data). <b>G5</b> scored six full-map design languages — the winner makes honesty the <i>primary
-      visual variable</i> (marker shape = trust state). <b>G6</b> scored eight design languages for the nav + feedback surface (kept
-      top-4); two culled designs carried valid high-severity honesty refutes (a fabricated delivery cause, a fake "QUEUED" state) that
-      directly shaped the winning honesty-by-construction copy. G6 is built and 98-green but <b>not yet merged</b> — the director's
-      approval is required (I7).</p>
+
+    <div class="panel">
+      <h3 class="sub-h">Tournament ledger — the full competitive field of each generation</h3>
+      <p class="desc" style="margin:0 0 10px">Each generation spawns bold children that compete under §4 with an adversarial refuter;
+        the winner merges, the best runner-up ideas are grafted, the losers are fossils (recorded, never deleted — I6). Point gens
+        (G6.1 · G9.1 · G10.1) were human-specified complements, no tournament.</p>
+      <table>
+        <tr><th>Gen</th><th>Field → kept</th><th>Winner (score)</th><th>Notable fossils / why they lost</th></tr>
+        <tr><td>G2</td><td>6 → 1 + graft</td><td>hybrid-capture (7.3)</td><td>minimal / api-first (API can't reach FARE fees) / aggregator; search-first reserved as fallback</td></tr>
+        <tr><td>G4</td><td>6 → top-3</td><td>sidetable-address (8.64)</td><td>geo-primary (folds neighbours) / ingest-first (URL id ≠ unit) / hybrid-rich — killed on real data</td></tr>
+        <tr><td>G5</td><td>6 → top-3</td><td>honesty-forward "Nest Atlas" (8.79)</td><td>advanced-showcase (log-on-success I3 bug; isochrone deferred) / minimal-robust / analytical-dense</td></tr>
+        <tr><td>G6</td><td>8 → top-4</td><td>Bold Studio "Layer Bands" (8.5)</td><td>Still Water / Shelf&amp;Feather / Command Rail / Schematic — last two carried honesty refutes (fake "QUEUED") that shaped the winning copy</td></tr>
+        <tr><td>G7</td><td>10 → top-5</td><td>Calm Zen "One Breath" (8.6)</td><td>Zine Collage / Bold Studio / Cupertino — honesty refutes (torn-paper mask eroding tokens; unknown-as-"no")</td></tr>
+        <tr><td>G8</td><td>10 → top-5</td><td>lean_minimal_v1 (83) · dormant</td><td>control_aware / feature_fusion / aspect_card — scaled points by an ungrounded LLM confidence (I5/I2 breach); the humble minimal design won</td></tr>
+        <tr><td>G9</td><td>5 → 1 + grafts</td><td>Block-Specialist parser (89)</td><td>RSC-Prime 87 / Tribunal 80 / Entity-Spine 79 / Defensive Hunter 74 — best ideas grafted; revivable after a StreetEasy redesign</td></tr>
+        <tr><td>G10</td><td>8 → 3 finalists</td><td>Refuter / Ledger-Cited / Atlas (director tests)</td><td>Caption-as-Anchor (circular self-verify) / schema-first (rewards articulate hallucination)</td></tr>
+        <tr><td>G11</td><td>5 → 1 + grafts</td><td>Coverage-meter (87)</td><td>Confidence-forward (79) — made the warm band the headline, demoted the honest number</td></tr>
+        <tr><td>G12</td><td>10 → keep 4</td><td>Two-tier model routing (86)</td><td>the 6 aggressive photo-drop designs — on genuinely-distinct rooms, dropping = losing coverage; the cost lever is the MODEL not the photo count</td></tr>
+        <tr><td>G13</td><td>7 → keep 3</td><td>Confidence-Weighted (86)</td><td>4 culled; all 7 shared a teaser that stripped the mandatory downside (I2 breach) — fixed in the winner</td></tr>
+      </table>
+      <p class="legend"><b>The recurring pattern:</b> the adversarial refuter repeatedly kills the design that <i>looks</i> smartest but
+        launders a dishonesty — an ungrounded confidence multiplied into a score (G8), a fabricated delivery state (G6), an
+        unknown rendered as "no" (G7), a fake precision (G11/G13). The humble, honest design keeps winning.</p>
+    </div>
   </section>
 
   <!-- ============================ GENOME ============================ -->
   <section id="genome">
     <h2>View 2 · Genome &amp; governance — the concept map</h2>
-    <p class="desc">Nest's constitution (<code>NORTH_STAR.md</code>, now <b>v1.4</b>) splits into an <b>immutable genome</b> (changed
-      only by explicit human amendment) and a <b>mutable phenotype</b> (where Nest grows). The immutable layer is a <b>gate</b>, not a
-      trade-off: a change that violates any principle is unfit by definition. Two amendments so far — I4 retired (v1.2), and I3 minimized
-      to a transparency floor (v1.4).</p>
+    <p class="desc">Nest's constitution (<code>NORTH_STAR.md</code> <b>v1.4</b>) splits into an <b>immutable genome</b> and a
+      <b>mutable phenotype</b>. Two amendments so far — I4 retired (v1.2), I3 minimized to a transparency floor (v1.4). No further
+      genome amendment through G13; the brain arc (G8+) added LLM/vision inside the v1.4 floor (M1/M3/M8), each with a logged
+      choke-point.</p>
     <p class="legend">
       <span class="chip imm">immutable — the gate</span>
       <span class="chip mut">mutable — where it grows</span>
@@ -258,109 +218,69 @@ flowchart TD
 flowchart TB
     subgraph IMM ["🧬 Immutable genome (§2) — the gate: violate one → unfit, period"]
       direction LR
-      I1["I1 · Mission fidelity<br/>only Alyssa's interests"]
+      I1["I1 · Mission fidelity"]
       I2["I2 · Honesty<br/>never invent; surface every red flag"]
       I3["I3 · Privacy → transparency floor (v1.4)<br/>3rd-party OK if every outbound call is LOGGED"]
-      I5["I5 · Explainability<br/>every score traceable"]
-      I6["I6 · Append-only memory<br/>fossils never destroyed"]
-      I7["I7 · Human sovereignty<br/>human steers; AI explores"]
+      I5["I5 · Explainability<br/>every score traceable; LLM never emits the number"]
+      I6["I6 · Append-only memory"]
+      I7["I7 · Human sovereignty"]
       I8["I8 · English-only artifacts"]
-      I4["I4 · Rule-abiding access<br/>RETIRED v1.2 → moved to M3"]
+      I4["I4 · Rule-abiding access<br/>RETIRED v1.2 → M3"]
     end
-    subgraph MUT ["🌱 Mutable phenotype (§3) — free to evolve, never breaking §2"]
+    subgraph MUT ["🌱 Mutable phenotype (§3)"]
       direction LR
-      M1["M1 · Scoring strategy"]
-      M2["M2 · Preference learning"]
-      M3["M3 · Listing sources + routing"]
+      M1["M1 · Scoring<br/>weighted_rule_v0 (default) + lean_minimal_v1 (dormant)"]
+      M2["M2 · Preference learning (still deferred — brain-last)"]
+      M3["M3 · Sources + routing + LLM + vision"]
       M4["M4 · Domain rules (NYC + commute)"]
       M5["M5 · Presentation / UX"]
       M6["M6 · Feature scope"]
-      M7["M7 · Schema &amp; lineage"]
-      M8["M8 · Tech stack"]
+      M7["M7 · Schema &amp; lineage (18 tables)"]
+      M8["M8 · Tech stack (OpenAI · Pillow · Google)"]
     end
-    FLOOR["⛔ Hard floor above the constitution (the assistant holds regardless):<br/>no CAPTCHA / anti-bot evasion · no credential abuse · no abusive-scale crawling"]
-    IMM --> GATE{"Constitutional gate<br/>§4 dimension 0 · pass / fail"}
+    IMM --> GATE{"Constitutional gate<br/>§4 dim 0 · pass / fail"}
     MUT --> GATE
-    FLOOR --> GATE
-    GATE -->|pass| FIT["§4 fitness — 9 more dimensions,<br/>per-round weights + adversarial self-review"]
+    GATE -->|pass| FIT["§4 fitness + adversarial refuter<br/>+ the eval-harness humility test (G8+)"]
     GATE -->|fail| CULL["culled &amp; fossilized with the reason"]
     class I1,I2,I3,I5,I6,I7,I8 imm
     class I4 retired
     class M1,M2,M3,M4,M5,M6,M7,M8 mut
     class GATE gate
-    class FLOOR floor
     classDef imm fill:#2a1212,stroke:#5b2424,color:#ffb4b4,stroke-width:1.4px;
     classDef retired fill:#1b1420,stroke:#5a4472,color:#c7b6dd,stroke-dasharray:4 3;
     classDef mut fill:#0d2233,stroke:#3b82f6,color:#cfe6ff,stroke-width:1.4px;
     classDef gate fill:#3a2f00,stroke:#f5b301,color:#ffe9a8,stroke-width:2px;
-    classDef floor fill:#20242c,stroke:#8a94a6,color:#d7dde6,stroke-dasharray:5 3;
     </pre></div>
 
     <div class="two">
       <div class="panel">
-        <h3 class="sub-h">The evolution loop (§9)</h3>
+        <h3 class="sub-h">The evolution loop (§9) · §5 v1.3 compete-vs-accumulate</h3>
         <pre class="mermaid">
 flowchart TD
-    seed["seed / prototype"] --> hatch["hatch organism (Nest v0)"]
-    hatch --> ns["North Star — direction + boundaries"]
-    ns --> mode{"round mode: Open | Pick"}
-    mode --> children["many bold children,<br/>diverse mutation directions"]
-    children --> score["score every child (§4)<br/>+ adversarial self-review"]
-    score --> select["keep the fittest; cull the rest"]
-    select -->|winner| merge["merge to main<br/>(graft best runner-ups)"]
-    select -->|losers| foss[("fossil record<br/>kept, revivable")]
-    merge --> log["record in EVOLUTION_LOG (§7)"]
-    foss --> log
+    ns["North Star — direction + boundaries"] --> mode{"mode: Open | Pick"}
+    mode --> kind{"children: substitutes or complements?"}
+    kind -->|"substitutes (compete)"| tour["parallel tournament → ONE survivor"]
+    kind -->|"complements (accumulate)"| spine["sequential spine + parallel leaves → all kept"]
+    tour --> score["§4 score + adversarial refuter"]
+    spine --> score
+    score --> gate["eval-harness humility gate (G8+):<br/>keep only what provably helps"]
+    gate --> select["merge winner · graft runner-ups · fossilize losers"]
+    select --> log["EVOLUTION_LOG (§7) + git"]
     log --> mode
     classDef d fill:#1f1633,stroke:#a78bfa,color:#e9ddff;
-    class seed,hatch,ns,children,score,select,merge,log d
+    class ns,mode,kind,tour,spine,score,gate,select,log d
         </pre>
       </div>
       <div class="panel">
-        <h3 class="sub-h">§5 v1.3 — compete or accumulate?</h3>
-        <pre class="mermaid">
-flowchart TD
-    Q{"this round's children"}
-    Q -->|"substitutes<br/>competing designs for ONE problem"| PAR["parallel tournament<br/>→ ONE survivor, rest fossil"]
-    Q -->|"complements<br/>additive features"| SEQ["sequential spine + parallel leaves<br/>→ all kept, they accumulate"]
-    PAR --> IND["independent of Open vs Pick<br/>(that's how much the human steers)"]
-    SEQ --> IND
-    classDef d fill:#0e2a2a,stroke:#2dd4bf,color:#bff5ee;
-    class Q,PAR,SEQ,IND d
-        </pre>
-        <p class="legend">v1.3 named when children <i>accumulate</i> rather than <i>compete</i>, so complementary work (map + commute in
-          G5; nav + feedback in G6) isn't run as a costly N-way merge with no selection dividend. In practice both G5 and G6 were run as
-          a tournament of <b>design languages</b> over an already-fixed complementary scope.</p>
-      </div>
-    </div>
-    <div class="panel">
-      <h3 class="sub-h">Fitness dimensions (§4) · two modes · two-level fossils</h3>
-      <div class="two">
-        <div>
-          <table>
-            <tr><th>#</th><th>Dimension (dim 0 is the gate)</th></tr>
-            <tr><td class="sc">0</td><td><b>Constitutional fidelity (gate)</b> — fail = unfit regardless</td></tr>
-            <tr><td class="sc">1</td><td>Serves her real interest (a better decision)</td></tr>
-            <tr><td class="sc">2</td><td>Preference-model accuracy (replayed over feedback + fossils)</td></tr>
-            <tr><td class="sc">3</td><td>Honesty &amp; explainability</td></tr>
-            <tr><td class="sc">4</td><td>Effort &amp; calm (UX) — without hiding trade-offs</td></tr>
-            <tr><td class="sc">5</td><td>Robustness (no regressions; tests pass)</td></tr>
-            <tr><td class="sc">6</td><td>Simplicity &amp; maintainability</td></tr>
-            <tr><td class="sc">7</td><td>Extensibility / evolvability</td></tr>
-            <tr><td class="sc">8</td><td>Innovation (never above the gate)</td></tr>
-            <tr><td class="sc">9</td><td>Risk control (reversible, bounded blast radius)</td></tr>
-          </table>
-        </div>
-        <div>
-          <p class="desc" style="margin:0 0 8px"><b>Open</b> (natural selection) — the human sets the environment; the AI generates
-            many children and explores. <b>Pick</b> (artificial selection) — the AI produces diversity; the human chooses the survivor,
-            grafting the best runner-up ideas. Compete-vs-accumulate (§5 v1.3) is <i>independent</i> of Open-vs-Pick.</p>
-          <p class="legend"><b>Mutation palette (§5):</b> conservative refinement · bold restructure · UX-first ·
-            preference-learning-first · domain-intelligence-first · new-source / intake-first · simplification · risk-control.</p>
-          <p class="legend"><b>Two-level fossils (§6):</b> <i>product fossils</i> — rejected listings, kept, one-click reconsider;
-            <i>evolutionary fossils</i> — culled variants with score + reason. <b>Revival</b>: a fossil returns as a new branch,
-            re-scored under current §4, only when the environment changed, only the human ratifies.</p>
-        </div>
+        <h3 class="sub-h">The brain-last strategy (why G8 shipped dormant)</h3>
+        <p class="desc" style="margin:0 0 8px">Nest deliberately built the <b>body first</b> (data intake, presenting, map, commute,
+          feedback) and the <b>preference-learning brain last</b>. G8 built the LLM-augmented scoring engine, then a real backfill
+          surfaced <b>the honest finding</b>: 302/319 listings had no description text → only 3 grounded features, and 1 like / 0
+          rejects → the eval had zero comparison pairs. <b>The brain was architecturally correct but had almost no fuel.</b></p>
+        <p class="legend">So it ships <b>dormant</b> (default engine stays <code>weighted_rule_v0</code>), gated by an <b>eval
+          harness</b> that honestly reports "insufficient data". G9 then fixed the supply side (descriptions 18→105, deposit 3→56);
+          G10/G12 mined the photos; G11/G13 made the visible score honest. The brain waits for its fuel — and the eval harness is the
+          gate that will only wake it when the data proves lift.</p>
       </div>
     </div>
   </section>
@@ -368,455 +288,402 @@ flowchart TD
   <!-- ============================ ARCH ============================ -->
   <section id="arch">
     <h2>View 3 · Module architecture — the program block diagram</h2>
-    <p class="desc">Isolated layers with clean seams, so each piece can be mutated on its own. Above the data-layer boundary everything
-      speaks dataclasses; below it is SQLite. Nodes are coloured by the generation that introduced them. Under v1.4, outbound service
-      calls are allowed — and each flows through a logged choke-point.</p>
+    <p class="desc">Isolated layers with clean seams. Above the data-layer boundary everything speaks dataclasses; below it is SQLite.
+      Nodes are coloured by era. The G8–G13 brain/vision/data modules are additive — they feed the score but the LLM never emits it (I5),
+      and vision is still <b>not wired to ranking</b> (the held boundary).</p>
     <p class="legend">
-      <span class="chip" style="background:#1b2330;border:1px solid #3b4252;color:#c0c6d0">G0 core</span>
-      <span class="chip" style="background:#0d2233;border:1px solid #3b82f6;color:#cfe6ff">G2 discovery</span>
-      <span class="chip" style="background:#2a1f3a;border:1px solid #a78bfa;color:#e9ddff">G3 capture</span>
-      <span class="chip" style="background:#3a2f00;border:1px solid #f5b301;color:#ffe9a8">G4 dedup</span>
-      <span class="chip" style="background:#0e2a2a;border:1px solid #2dd4bf;color:#bff5ee">G5 map / commute</span>
-      <span class="chip" style="background:#2e1a24;border:1px solid #f472b6;color:#ffd6ea">G6 nav / feedback</span>
+      <span class="chip" style="background:#1b2330;border:1px solid #3b4252;color:#c0c6d0">G0–G7 body</span>
+      <span class="chip" style="background:#2a1f3a;border:1px solid #a78bfa;color:#e9ddff">G8/G9 brain &amp; data</span>
+      <span class="chip" style="background:#0e2a2a;border:1px solid #2dd4bf;color:#bff5ee">G10/G12 vision &amp; cost</span>
+      <span class="chip" style="background:#3a2f00;border:1px solid #f5b301;color:#ffe9a8">G13 recommend</span>
     </p>
     <div class="panel"><pre class="mermaid">
 flowchart TD
-    subgraph ext ["External services · v1.4 transparency floor — every outbound call logged to decision_log"]
+    subgraph ext ["External services · v1.4 transparency floor — every outbound call logged"]
       BROWSER["Alyssa's browser"]
       SE["StreetEasy page<br/>(she loads it herself)"]
-      GMAPS["Google Maps Platform 🆕G5<br/>tiles · routing · geocoding"]
-      SMTP["SMTP 🆕G6<br/>maker email (dormant until keyed)"]
-      RC["RentCast API (optional)"]
-      BR["Brave API (optional)"]
+      GMAPS["Google Maps 🆕G5<br/>tiles · routing"]
+      OPENAI["OpenAI 🆕G8/G10<br/>gpt-5-mini (text) · gpt-5 (vision)"]
+      SMTP["SMTP 🆕G6 (dormant)"]
     end
     subgraph web ["Presentation · web/"]
-      APP["app.py<br/>FastAPI routes + two-tier nav 🆕G6"]
-      TPL["templates + static<br/>Jinja2 · HTMX vendored · map.html"]
+      APP["app.py<br/>routes + two-tier nav<br/>Develop: Data·Eval·Vision·Costs"]
     end
-    SVC["services.py<br/>score · rank · dedup · capture · discover<br/>+ commute_for_rows · map_rows 🆕G5"]
+    SVC["services.py + data_foundation 🆕G9<br/>score · rank · dedup · capture · commute<br/>enrich_llm · vision · recommend"]
     subgraph domain ["Domain"]
       NYC["nyc_rules.py"]
       DEDUP["dedup.py 🆕G4"]
-      SUBWAY["subway_graph.py 🆕G5<br/>offline commute fallback (pure)"]
+      SUBWAY["subway_graph.py 🆕G5"]
+      NORM["normalize.py 🆕G9<br/>canonical address · content_hash"]
     end
-    subgraph scoring ["Scoring · pluggable"]
-      WRS["weighted_rule_scorer"]
+    subgraph scoring ["Scoring · pluggable + eval-gated"]
+      WRS["weighted_rule_v0 (default)<br/>+ shrink_fit 🆕G13 · mask 🆕G11"]
+      LEAN["lean_minimal_v1 🆕G8 (dormant)"]
+      EVAL["evaluation.py 🆕G8<br/>replay over her fossils"]
     end
     subgraph sources ["Sources · adapters"]
-      MANUAL["manual"]
-      PASTE["paste"]
-      CAP["capture"]
-      SEP["se_parser + streeteasy 🆕G3"]
-      RCD["rentcast 🆕G2"]
-      BRD["brave 🆕G2"]
-      ROUTING["routing.py 🆕G5<br/>Google/Null RoutingProvider<br/>logs outbound_geo at send"]
+      SEP["se_parser 🆕G3"]
+      SEDET["se_detail.py 🆕G9<br/>grounded RSC/ld+json parser"]
+      ROUTING["routing.py 🆕G5 (outbound_geo)"]
+      LLM["llm.py 🆕G8 (outbound_llm)<br/>no scoring method"]
     end
-    ENR["enrichment/ 🆕G2"]
+    subgraph vision ["Vision · nest/vision/ 🆕G10"]
+      VPROV["provider.py (outbound_vision)"]
+      VFIN["finalists: Refuter · Ledger · Atlas"]
+      VPRE["prefilter.py 🆕G12<br/>dHash dedup + soft cap-K"]
+    end
+    LLMF["enrichment/llm_features.py 🆕G8<br/>grounded features (quote gate)"]
+    RECO["recommend.py 🆕G13<br/>top_picks: shrink · stratum · boost · diversify"]
+    COSTS["costs.py 🆕G12<br/>api_usage ledger · PRICING (estimate)"]
     FB["feedback.py"]
-    SUGG["suggestions.py 🆕G6<br/>MakerMailer + submit_suggestion<br/>isolated from feedback &amp; scoring"]
+    SUGG["suggestions.py 🆕G6"]
     REPO["repository.py"]
-    DB["db.py · 9 tables"]
-    SQLITE[("SQLite · nest.db")]
+    DB["db.py · 18 tables"]
+    SQLITE[("SQLite nest.db + data/media/ 🆕G9.1")]
     BROWSER --> APP
-    APP --> TPL
     APP --> SVC
-    APP --> sources
-    APP -->|"/suggestions · /develop/inbox"| SUGG
-    SE -->|"/capture (human-loaded)"| APP
-    SVC --> scoring
+    APP --> RECO
+    APP --> vision
+    APP --> scoring
+    SE -->|"/capture"| APP
     SVC --> domain
-    SVC --> ENR
+    SVC --> LLMF
     SVC --> FB
+    SVC --> SUGG
+    SVC --> COSTS
     SVC --> REPO
-    SVC -->|"commute (online)"| ROUTING
-    SVC -->|"fallback (offline)"| SUBWAY
     scoring --> NYC
-    SVC --> DEDUP
-    CAP --> SEP
+    WRS --> LEAN
+    EVAL --> LEAN
+    CAP_LINK["capture / detail"] --> SEDET
+    SEDET --> SVC
+    LLMF --> LLM
+    LEAN --> LLMF
+    LLM --> OPENAI
+    VPROV --> OPENAI
+    VPRE --> VPROV
+    ROUTING --> GMAPS
+    SUGG -.->|dormant| SMTP
+    RECO --> WRS
     FB --> REPO
-    SUGG --> REPO
-    SUGG -.->|"dormant until keyed"| SMTP
-    ROUTING -->|"logged"| GMAPS
-    TPL -.->|"tiles"| GMAPS
-    RCD --> RC
-    BRD --> BR
-    sources --> SVC
     REPO --> DB
     DB --> SQLITE
-    class BROWSER,APP,TPL,SVC,NYC,WRS,MANUAL,PASTE,FB,REPO,DB,SQLITE g0
-    class RC,BR,RCD,BRD,ENR g2
-    class SE,CAP,SEP g3
-    class DEDUP g4
-    class GMAPS,SUBWAY,ROUTING g5
-    class SMTP,SUGG g6
-    classDef g0 fill:#1b2330,stroke:#3b4252,color:#c0c6d0,stroke-width:1.4px;
-    classDef g2 fill:#0d2233,stroke:#3b82f6,color:#cfe6ff,stroke-width:1.4px;
-    classDef g3 fill:#2a1f3a,stroke:#a78bfa,color:#e9ddff,stroke-width:1.4px;
-    classDef g4 fill:#3a2f00,stroke:#f5b301,color:#ffe9a8,stroke-width:1.4px;
-    classDef g5 fill:#0e2a2a,stroke:#2dd4bf,color:#bff5ee,stroke-width:1.4px;
-    classDef g6 fill:#2e1a24,stroke:#f472b6,color:#ffd6ea,stroke-width:1.4px;
+    class BROWSER,APP,SVC,NYC,DEDUP,SUBWAY,SEP,ROUTING,WRS,FB,SUGG,REPO,DB,SQLITE,SMTP,GMAPS,CAP_LINK body
+    class OPENAI,LLM,LLMF,LEAN,EVAL,NORM,SEDET brain
+    class VPROV,VFIN,VPRE,COSTS vis
+    class RECO reco
+    classDef body fill:#1b2330,stroke:#3b4252,color:#c0c6d0,stroke-width:1.3px;
+    classDef brain fill:#2a1f3a,stroke:#a78bfa,color:#e9ddff,stroke-width:1.3px;
+    classDef vis fill:#0e2a2a,stroke:#2dd4bf,color:#bff5ee,stroke-width:1.3px;
+    classDef reco fill:#3a2f00,stroke:#f5b301,color:#ffe9a8,stroke-width:1.5px;
     </pre></div>
-    <p class="legend"><b>New seams since G4.</b> <code>domain/subway_graph.py</code> (pure offline commute estimator) and
-      <code>sources/routing.py</code> (a <code>RoutingProvider</code> adapter — Google + Null — with ONE logged choke-point that writes
-      <code>outbound_geo</code> at send time, and I1 whitelist request builders that accept only coordinates/addresses). <code>suggestions.py</code>
-      is a deliberately isolated top-level module — it imports neither <code>feedback</code> nor scoring, so an Alyssa→maker note can never
-      touch the preference model. The server routing key is never echoed into a template or JSON; only the browser tile key reaches the client.</p>
+    <p class="legend"><b>The brain seams (all logged, all gated).</b> <code>llm.py</code> and <code>vision/provider.py</code> mirror the
+      <code>routing.py</code> choke-point — one send-time log entry, an I1 whitelist (only text / a photo), and <b>no method that can emit
+      a score</b>. <code>llm_features.py</code> drops any feature whose <code>source_quote</code> isn't in the text (fail-closed);
+      <code>lean_minimal_v1</code> uses confidence as a binary <i>gate</i>, never a multiplier. <code>evaluation.py</code> is the humility
+      gate. Vision writes to <code>media_vision</code> + a namespaced profile and — tested — <b>never changes a score</b>.</p>
   </section>
 
   <!-- ============================ FLOW ============================ -->
   <section id="flow">
     <h2>View 4 · Data flows — the heart loop and its tributaries</h2>
-    <p class="desc">How data actually moves. The heart loop is the core; capture, discovery, dedup, scoring, commute/map, and the
-      Suggestion channel are the tributaries. Honesty (I2) is visible at every step; under v1.4 the only things that leave the machine are
-      a <i>location</i> (for maps/commute) and <i>her suggestion text</i> (to the maker) — both logged, never her preference model or income.</p>
+    <p class="desc">The heart loop is the core; capture, dedup, commute/map, and the brain/vision/recommendation pipelines are the
+      tributaries. Honesty (I2) and explainability (I5) are visible at every step.</p>
 
     <div class="panel">
       <h3 class="sub-h">A · The heart loop</h3>
       <pre class="mermaid">
 flowchart LR
-    P["Set preferences<br/>/preferences"] --> I["Add / paste / capture<br/>a listing"]
-    I --> S["Score &amp; rank<br/>WeightedRuleScorer + nyc_rules"]
-    S --> C["Compare / inspect<br/>explained breakdown + flags"]
-    C --> F["Feedback<br/>like / save / undecided / reject + reason"]
-    F --> T["feedback.py<br/>bounded weight nudges"]
-    T --> R["rescore_all<br/>re-rank everything"]
-    R --> S
-    F --> M[("decision_log<br/>append-only memory")]
-    F -.reject.-> FO[("product fossil<br/>ranked last, still shown, revivable")]
+    P["Set preferences"] --> I["Add / paste / capture a listing"]
+    I --> S["Score &amp; rank<br/>weighted_rule_v0 + nyc_rules"]
+    S --> C["Compare / inspect · explained breakdown + flags"]
+    C --> F["Feedback (like/save/undecided/reject + reason)"]
+    F --> T["feedback.py · bounded nudges"] --> R["rescore_all"] --> S
+    F --> M[("decision_log")]
+    F -.reject.-> FO[("product fossil · still shown, revivable")]
     classDef d fill:#10241a,stroke:#34d399,color:#c8f5dd;
     class P,I,S,C,F,T,R d
       </pre>
-      <p class="legend">A "like"/"reject" nudges the preference model <i>and</i> re-ranks. A rejected listing is never dropped; it sinks
-        and is marked (I2/I6). This loop is entirely local — nothing here leaves the machine.</p>
     </div>
 
     <div class="two">
       <div class="panel">
-        <h3 class="sub-h">B · Lawful StreetEasy capture (G3)</h3>
-        <pre class="mermaid">
-sequenceDiagram
-    participant U as Alyssa's browser
-    participant SE as StreetEasy page
-    participant C as /capture (FastAPI)
-    participant P as se_parser
-    participant R as repository
-    U->>SE: opens the page herself (no code fetch)
-    U->>C: bookmarklet / extension / Save-As<br/>POST {url,title,kind,html}
-    C->>P: parse_and_map(html, url, kind)
-    alt SEARCH page
-      P-->>C: many stubs (fees = None → "unverified")
-      C->>R: add_listing × N (unverified)
-    else DETAIL page
-      P-->>C: one listing with FARE fee/deposit/stabilized
-      C->>R: get_listing_by_url → fill-unknowns-only
-      R-->>C: matching stub now VERIFIED
-    end
-    C-->>U: {added, enriched, total}
-        </pre>
-      </div>
-      <div class="panel">
-        <h3 class="sub-h">D · Lawful discovery (G2)</h3>
-        <pre class="mermaid">
-sequenceDiagram
-    participant U as Alyssa
-    participant S as /search
-    participant D as discover_and_stage
-    participant RC as RentCast (structured)
-    participant BR as Brave (leads)
-    participant R as repository
-    U->>S: explicit search<br/>(generic criteria only)
-    S->>D: providers + criteria
-    D->>RC: discover(criteria) [if key]
-    RC-->>D: structured stubs (fees unset)
-    D->>R: enrich + add_listing (UNVERIFIED) + score
-    D->>BR: discover(criteria) [if key]
-    BR-->>D: web leads (URLs only)
-    D-->>U: staged stubs + open-&amp;-capture leads
-        </pre>
-      </div>
-    </div>
-
-    <div class="two">
-      <div class="panel">
-        <h3 class="sub-h">C · Deduplication fold (G4)</h3>
+        <h3 class="sub-h">H · Grounded LLM scoring (G8) — the brain, dormant</h3>
         <pre class="mermaid">
 flowchart TD
-    A["active-scope listings"] --> CL["dedup.cluster<br/>union-find"]
-    CL --> SIG["dup_confidence<br/>building · unit_token · geo co-gate"]
-    SIG --> G{"confidence?"}
-    G -->|"HIGH &amp; no conflict"| FOLD["auto-fold → one primary card<br/>badged · reversible"]
-    G -->|"MEDIUM / LOW"| FLAG["flag only on /duplicates"]
-    G -->|"unit unknown"| FLAG
-    DL[("decision_log<br/>event=dedup")] -->|"dismiss/merge/split/confirm"| CL
-    FOLD --> V["duplicate_links<br/>rebuildable view"]
-    classDef d fill:#3a2f00,stroke:#f5b301,color:#ffe9a8;
-    class A,CL,SIG,FOLD,FLAG,V d
+    TX["listing description text"] --> LLM["llm.py → OpenAI gpt-5-mini<br/>logged: outbound_llm"]
+    LLM --> FEAT["grounded features<br/>{value, confidence, source_quote}"]
+    FEAT --> GATE{"source_quote in the text?"}
+    GATE -->|no| DROP["drop (fail-closed)"]
+    GATE -->|yes| ENG["lean_minimal_v1<br/>confidence = GATE only, never × points"]
+    ENG --> SC["transparent function decides the total<br/>(the LLM never emits the number — I5)"]
+    SC --> EVAL["eval harness: lift vs the blind baseline?"]
+    classDef d fill:#2a1f3a,stroke:#a78bfa,color:#e9ddff;
+    class TX,LLM,FEAT,ENG,SC,EVAL d
         </pre>
-        <p class="legend">A units-unknown pair can never reach HIGH, so the adversarial case (same building, same rent, no unit number)
-          <b>flags — never silently folds</b>. <code>decision_log</code> is the append-only authority.</p>
+        <p class="note data">⚠ <b>The data finding (G8).</b> On the real DB the eval reads "insufficient data" (302/319 had no text; 1
+          like / 0 rejects). The engine degrades byte-identical to the baseline and ships <b>dormant</b> — correct, but unfuelled.</p>
       </div>
       <div class="panel">
-        <h3 class="sub-h">E · Scoring internals</h3>
+        <h3 class="sub-h">J · Data foundation (G9) — fix the supply side</h3>
         <pre class="mermaid">
-flowchart LR
-    L["Listing"] --> E["WeightedRuleScorer"]
-    PR["active preferences<br/>must · nice · deal_breaker"] --> E
-    CFG["settings<br/>budget · income · commute"] --> E
-    E --> NYC["nyc_rules<br/>FARE fee · caps · income · true cost · stabilized"]
-    NYC --> E
-    E --> SC["Score<br/>total + breakdown + flags + metrics · blocked?"]
-    SC --> DB[("scores + decision_log")]
-    classDef d fill:#1b2330,stroke:#3b4252,color:#c0c6d0;
-    class L,E,PR,CFG,NYC,SC d
+flowchart TD
+    CAP["DETAIL capture (human-loaded)"] --> DET["se_detail.py<br/>RSC flight + ld+json @graph"]
+    DET --> CONF{"conflict between sources?"}
+    CONF -->|yes| FLAG["FLAG, never silently resolve"]
+    CONF -->|no| SNAP["listing_snapshots<br/>dedup by content_hash"]
+    SNAP --> HYB["hybrid tables: buildings · units ·<br/>property_history · transit · media"]
+    HYB --> COV["/develop/coverage — did it help? (a number)"]
+    classDef d fill:#2a1f3a,stroke:#a78bfa,color:#e9ddff;
+    class CAP,DET,SNAP,HYB,COV d
         </pre>
-        <p class="legend">Every point is traceable (I5); unknowns are never fabricated into credit (I2); a deal-breaker
-          <b>blocks</b> — ranks last but stays visible.</p>
+        <p class="legend"><b>is_no_fee stays NULL</b> on a broker-less schedule (absence is not proof — the crack G9 fixed:
+          463 False→NULL). Descriptions 18→105, deposit 3→56; the brain's fuel already existed on disk, silently dropped by the old parser.</p>
       </div>
     </div>
 
     <div class="two">
       <div class="panel">
-        <h3 class="sub-h">F · Commute + map (G5) — honesty as the primary variable</h3>
+        <h3 class="sub-h">I · Vision pipeline (G10/G12) — legible photos, not scores</h3>
         <pre class="mermaid">
 flowchart TD
-    ROWS["map_rows / commute_for_rows<br/>(same ranked+filtered rows as the list)"] --> CA{"commute_cache<br/>fresh for this anchor?"}
-    CA -->|"hit"| LBL
-    CA -->|"miss · online ON"| GO["Google routing<br/>logged: outbound_geo (at send)"]
-    CA -->|"miss · offline / no key"| SUB["subway_graph estimate<br/>'estimated' / 'rough'"]
-    GO --> LBL["every number labelled<br/>source + freshness (I5)"]
-    SUB --> LBL
-    LBL --> PIN["honesty-shaped pin<br/>shape = trust state; cluster inherits WORST"]
-    ROWS -.->|"no coords"| TRAY["'N not on map' tray<br/>(never a fake pin)"]
+    PH["local photo archive (data/media/)"] --> PRE["prefilter.py 🆕G12<br/>dHash byte-dedup + soft cap-K (deferred, logged)"]
+    PRE --> VIS["vision provider → OpenAI gpt-5(-mini)<br/>logged: outbound_vision · cost → api_usage"]
+    VIS --> FEA["caption + features<br/>observed (green) / inferred (amber) / red-flag"]
+    FEA --> STORE[("media_vision cache<br/>+ vision_profile rollup")]
+    STORE --> LAB["Vision Lab (/develop/vision)"]
+    STORE -.->|"BOUNDARY HELD"| NOSC["NOT wired to any score / ranking"]
     classDef d fill:#0e2a2a,stroke:#2dd4bf,color:#bff5ee;
-    class ROWS,GO,SUB,LBL,PIN,TRAY d
+    class PH,PRE,VIS,FEA,STORE,LAB d
         </pre>
-        <p class="legend">The Google map lights up with the browser tile key; a pure-client SVG pin-board is the honest no-key fallback.
-          Anchor by geocode (logged) or pin-drop (zero network). The on-map <b>audit strip</b> reads the <code>outbound_geo</code> log —
-          the signature honesty surface. The server routing key never leaves the server.</p>
+        <p class="legend">The verified reframe (G12): StreetEasy photos are genuinely <b>distinct rooms</b>, so dropping = losing
+          coverage → the cost lever is the <b>model</b> (gpt-5-mini), not the photo count. Every image analyzed once (content-hash cache);
+          spend labelled ESTIMATE on <code>/develop/costs</code>.</p>
       </div>
       <div class="panel">
-        <h3 class="sub-h">G · Alyssa→maker Suggestion channel (G6)</h3>
+        <h3 class="sub-h">K · Top Picks recommendation (G13)</h3>
         <pre class="mermaid">
-sequenceDiagram
-    participant A as Alyssa
-    participant S as suggestions.submit_suggestion
-    participant R as repository (inbox)
-    participant M as MakerMailer (dormant)
-    participant D as decision_log
-    A->>S: ✎ Tell the maker (free text)
-    S->>R: ① STORE FIRST — her words are safe
-    S->>D: ② log 'suggestion' (I6)
-    alt SMTP configured
-      S->>M: ③ best-effort email the maker
-      M-->>S: sent / failed
-    else dormant (no SMTP)
-      S->>S: skip send
-    end
-    S->>D: log 'outbound_email' (sent/dormant/failed) — never swallowed
-    S-->>A: honest confirmation (asserts only STORAGE, never delivery)
+flowchart TD
+    L["recommendable listings"] --> GATE{"eligible?<br/>never blocked/rejected/unmet-must/over-budget"}
+    GATE -->|no| OUT["excluded"]
+    GATE -->|yes| SHR["shrink_fit — weak Bayesian toward a 60 prior<br/>literal 100 unreachable; thin+ok ~80, thin-miss ~30"]
+    SHR --> STR["confidence = a HARD stratum<br/>(a thin 1-of-9 never crosses a confident 6-of-9)"]
+    STR --> BST["bounded transparent boost (≤5)<br/>liked/saved + freshness · shown as 'fit 80 + 4'"]
+    BST --> DIV["diversify near-ties (hood·price·beds)"]
+    DIV --> PICK["Top Picks · why-reasons + always-shown downsides + both links"]
+    classDef d fill:#3a2f00,stroke:#f5b301,color:#ffe9a8;
+    class L,SHR,STR,BST,DIV,PICK d
         </pre>
-        <p class="legend">Isolated from <code>feedback_events</code> / scoring / the preference model (I1). Inbox is the source of truth;
-          email is <b>dormant</b> until SMTP secrets are set. The confirmation is honest-by-construction — it never claims delivery, so a
-          dormant or failed send can't turn into an I2 fabrication.</p>
+        <p class="legend">Killing the fake 100s (was 478 listings at ≥100 → now 0) exposes that today's top-N is a thin ~80 band —
+          the surface <b>says so</b> ("more detail sharpens these") and diversifies to stay browsable. The boost is a transparent rule,
+          NOT the M2 learning brain.</p>
       </div>
     </div>
   </section>
 
   <!-- ============================ ROUTES ============================ -->
   <section id="routes">
-    <h2>View 5 · API routes — the surface</h2>
-    <p class="desc">Every route in <code>web/app.py</code> is a thin adapter over <code>repository</code> / <code>services</code> /
-      <code>feedback</code> / <code>suggestions</code>. G6 reorganized navigation into a two-tier "Layer Bands" shell
-      (Places · Add · Develop · Preferences) — the routes below are unchanged in contract, regrouped in the nav. Locally the app binds
-      <code>127.0.0.1</code>; the Railway deploy is single-tenant with no auth (by the director's choice).</p>
+    <h2>View 5 · API routes — grouped by the two-tier "Layer Bands" nav (G6)</h2>
+    <p class="desc">Every route in <code>web/app.py</code> is a thin adapter over <code>services</code> / <code>repository</code> /
+      <code>recommend</code> / <code>suggestions</code>. The Develop group grew into the brain's control room (Data · Eval · Vision · Costs).</p>
     <div class="panel">
       <table>
-        <tr><th>Method · path</th><th>Handler</th><th>What it does</th><th>Gen</th></tr>
-        <tr><td>GET <code>/</code></td><td>home</td><td>Ranked listings (List lens); status scope, filters, sort, facets; high-confidence duplicates folded into one card</td><td>G0 · filters G2 · fold G4</td></tr>
-        <tr><td>GET <code>/map</code> · GET <code>/api/map-data</code></td><td>map_page · api_map_data</td><td><b>Map lens</b>: honesty-shaped pins, labelled commute, on-map audit strip; same filter params as the list; "N not on map" tray</td><td>🆕 G5</td></tr>
-        <tr><td>POST <code>/map/anchor</code> · POST <code>/map/toggle</code></td><td>map_anchor · map_toggle</td><td>Set the commute anchor (geocode → logged, or pin-drop → zero network); toggle the online map on/off</td><td>🆕 G5</td></tr>
-        <tr><td>GET <code>/listings/{id}</code></td><td>listing_detail</td><td>Explained score by tier, flags, derived NYC metrics, feedback history</td><td>G0</td></tr>
-        <tr><td>POST <code>/listings/{id}/feedback</code></td><td>submit_feedback</td><td>like/save/undecided/reject + reason → re-tune + re-rank</td><td>G0</td></tr>
-        <tr><td>POST <code>/listings/{id}/reconsider</code></td><td>reconsider</td><td>Revive a rejected product-fossil → active + rescore (I6/I7)</td><td>G0</td></tr>
-        <tr><td>GET <code>/capture</code></td><td>capture_landing</td><td><b>Add hub</b> (G6): bookmarklet · extension · Save-As · add by hand</td><td>🆕 G6 (page)</td></tr>
-        <tr><td>POST <code>/capture</code> · OPTIONS <code>/capture</code></td><td>capture · capture_preflight</td><td>Receive a human-loaded StreetEasy page → <code>se_parser</code>; CORS + Private-Network preflight</td><td>G3</td></tr>
-        <tr><td>GET <code>/intake</code> · POST <code>/intake/paste</code> · POST <code>/intake</code></td><td>intake · intake_paste · intake_create</td><td>Manual entry + paste-parse (unknowns blank)</td><td>G0</td></tr>
-        <tr><td>GET <code>/import</code></td><td>import_saved_page</td><td>Save-As (Ctrl+S) page import channel</td><td>G3</td></tr>
-        <tr><td>GET <code>/search</code> · POST <code>/search</code> · POST <code>/search/keys</code></td><td>search · run_search · search_keys</td><td>Lawful discovery (RentCast stubs / Brave leads); local API-key entry</td><td>G2</td></tr>
-        <tr><td>GET <code>/duplicates</code> · POST <code>/duplicates/{dismiss,merge,split,confirm}</code></td><td>duplicates · dup_*</td><td>Dedup review; each action appends to <code>decision_log</code></td><td>G4</td></tr>
-        <tr><td>GET <code>/suggestions/new</code> · POST <code>/suggestions</code></td><td>suggestion_new · suggestion_create</td><td><b>Tell the maker</b> (G6): HTMX modal / no-JS fallback; store → confirmation with a verbatim echo of her words</td><td>🆕 G6</td></tr>
-        <tr><td>GET <code>/develop/inbox</code> · POST <code>/develop/inbox/{id}/status</code></td><td>inbox · inbox_status</td><td>Maker inbox: quote-cards, honest live/dormant email indicator, no visible Reply; new → read → archived</td><td>🆕 G6</td></tr>
-        <tr><td>GET <code>/preferences</code> · POST <code>/preferences</code></td><td>preferences · update_preferences</td><td>Edit weights / settings (incl. commute anchor, keys, maker_email) → <code>rescore_all</code></td><td>G0 · +G5/G6 fields</td></tr>
-        <tr><td>GET <code>/compare</code></td><td>compare</td><td>Side-by-side listings (arms at ≥2 selected)</td><td>G0</td></tr>
-        <tr><td>GET <code>/fossils</code> · GET <code>/memory</code></td><td>fossils · memory</td><td>Product fossils (rejected listings + reason) · append-only <code>decision_log</code> viewer</td><td>G0 · I6</td></tr>
-        <tr><td>POST <code>/dev/load-samples</code></td><td>dev_load_samples</td><td>Load 3 sample listings (dev only)</td><td>G0</td></tr>
+        <tr><th>Group</th><th>Route(s)</th><th>What it does</th><th>Gen</th></tr>
+        <tr><td><b>Places</b></td><td><code>/</code> · <code>/top-picks</code> · <code>/map</code> · <code>/api/map-data</code> · <code>/compare</code> · <code>/duplicates</code></td><td>List lens (paged, folded) · <b>Top Picks</b> surface · Map lens (honesty-shaped pins + commute) · compare · dedup review</td><td>G0 · G13 · G5 · G4</td></tr>
+        <tr><td>Places (map)</td><td><code>/map/anchor</code> · <code>/map/toggle</code> · <code>/map/mode</code></td><td>Set commute anchor (geocode logged / pin-drop) · online toggle · transit/driving/walking mode</td><td>G5 · G6.1</td></tr>
+        <tr><td><b>Add</b></td><td><code>/capture</code> (hub + POST) · <code>/capture/endpoint</code> · <code>/export</code> · <code>/intake</code> · <code>/import</code> · <code>/search</code></td><td>Capture hub + ingest · configurable endpoint + cross-device <code>/export</code> feed · manual/paste · Save-As · lawful discovery</td><td>G3 · G6.1 · G0 · G2</td></tr>
+        <tr><td><b>Develop</b> · Data</td><td><code>/develop/coverage</code> · <code>/develop/backfill</code> · <code>/develop/enrich</code> · <code>/develop/sync</code></td><td>Store-wide coverage report · re-parse the archive · LLM feature backfill · cross-device pull-sync</td><td>G9 · G8 · G6.1</td></tr>
+        <tr><td>Develop · Eval</td><td><code>/develop/eval</code> · <code>POST /develop/engine</code></td><td>Replay every engine over her fossils (two strata + honest verdict) · the director's reversible engine Pick</td><td>G8</td></tr>
+        <tr><td>Develop · Vision</td><td><code>/develop/vision</code> (+ <code>/analyze</code> · <code>/eval</code> · <code>/mine</code> · <code>/status</code> · <code>/stop</code>)</td><td>Vision Lab (photo × engine matrix) · on-demand cached analysis · whole-library mine (spend-confirm) · background-job control</td><td>G10 · G10.1 · G12</td></tr>
+        <tr><td>Develop · Costs</td><td><code>/develop/costs</code> · <code>/develop/costs/reprice</code></td><td>Estimated spend by provider/step/day · re-price from stored tokens (never rewrites history)</td><td>G12</td></tr>
+        <tr><td>Develop · Inbox</td><td><code>/develop/inbox</code> (+ <code>/status</code> · <code>/ship</code> · <code>/ack</code>)</td><td>Maker inbox · "you asked → done" shipped loop</td><td>G6 · G7</td></tr>
+        <tr><td>Develop</td><td><code>/fossils</code> · <code>/memory</code></td><td>Product fossils (rejected listings) · append-only decision_log viewer</td><td>G0 · I6</td></tr>
+        <tr><td><b>Feedback</b></td><td><code>/suggestions/new</code> · <code>POST /suggestions</code></td><td>"Tell the maker" — mixed form (rating + tags + text); honest-by-construction confirmation</td><td>G6 · G7</td></tr>
+        <tr><td><b>Other</b></td><td><code>/welcome</code> · <code>/media/{name}</code> · <code>/listings/{id}</code> (+ feedback/reconsider) · <code>/preferences</code></td><td>Comic welcome splash · local photo serving · listing detail + feedback + revive · settings/keys</td><td>G11 · G9.1 · G0</td></tr>
       </table>
     </div>
   </section>
 
   <!-- ============================ SCHEMA ============================ -->
   <section id="schema">
-    <h2>View 6 · Data model &amp; schema — with honesty built in</h2>
-    <p class="desc">SQLite with headroom: flexible JSON columns and an append-only log, so evolution rarely needs a destructive
-      migration. Nine tables now. The decisive NYC fields are <b>tri-state</b> — <code>None</code>/<code>NULL</code> = <i>unknown</i>,
-      which never collapses into a favourable value.</p>
+    <h2>View 6 · Data model &amp; schema — 18 tables, honesty built in</h2>
+    <p class="desc">The flat <code>listings</code> table was <b>kept and evolved additively</b> (G9) with a unit-centric hybrid schema
+      around it, so evolution rarely needs a destructive migration. Decisive NYC fields stay <b>tri-state</b> (NULL = unknown, never a
+      favourable value).</p>
     <div class="panel">
       <table>
-        <tr><th>Table</th><th>Holds</th><th>Notes</th></tr>
-        <tr><td><code>listings</code></td><td>NYC-aware columns + flexible <code>attributes</code> JSON bag + status</td><td>Tri-state fees (NULL = unknown). lat/lng live in <code>attributes</code> (map + dedup geo co-gate read them there — column promotion still deferred).</td></tr>
-        <tr><td><code>preferences</code></td><td>must / nice / deal_breaker, weight, data-driven <code>params</code></td><td>Editable from the UI; the scorer interprets <code>params</code>.</td></tr>
-        <tr><td><code>feedback_events</code></td><td>like / save / undecided / reject + reason (about LISTINGS)</td><td>Teaches the preference model. Deliberately separate from <code>suggestions</code>.</td></tr>
-        <tr><td><code>scores</code></td><td>total, blocked, <code>breakdown</code>/<code>flags</code>/<code>metrics</code> JSON</td><td>Fully explainable — one line per preference.</td></tr>
-        <tr><td><code>decision_log</code></td><td>Append-only memory: intake · score · feedback · preference_edit · dedup · <b>outbound_geo</b> 🆕G5 · <b>outbound_email</b> · <b>suggestion</b> 🆕G6</td><td><b>The authority (I6).</b> Also the v1.4 transparency ledger — every outbound service call lands here.</td></tr>
-        <tr><td><code>settings</code></td><td>Budget, income, commute anchor + departure, <code>map_online_enabled</code>, API keys, <code>maker_email</code></td><td>JSON values; secrets stored locally, never committed, never logged.</td></tr>
-        <tr><td><code>duplicate_links</code> 🆕G4</td><td>Display-layer fold groups</td><td>Rebuildable materialized view; authority stays <code>decision_log</code>.</td></tr>
-        <tr><td><code>commute_cache</code> 🆕G5</td><td>Cached commute per (listing, anchor_key, mode): minutes, <code>source</code> (google / subway_graph / rough), <code>summary</code></td><td>Append-only (I6). A changed anchor mints a new <code>anchor_key</code>, so stale rows are simply never read — a latency nicety, not a privacy/cost mandate.</td></tr>
-        <tr><td><code>suggestions</code> 🆕G6</td><td>Alyssa→maker messages about the app: <code>body</code>, <code>kind</code>, <code>payload</code>, <code>context</code>, status (new/read/archived), reserved <code>reply</code>/<code>replied_at</code></td><td><b>Form-agnostic</b> (kind + payload absorb any future form with no migration). Append-only — archive is a status, never a delete. <b>Never an input to scoring.</b></td></tr>
+        <tr><th>Group</th><th>Tables</th><th>Notes</th></tr>
+        <tr><td><b>Core</b> (G0)</td><td><code>listings</code> · <code>preferences</code> · <code>feedback_events</code> · <code>scores</code> · <code>decision_log</code> · <code>settings</code></td><td><code>decision_log</code> is the append-only authority (I6) + the v1.4 transparency ledger: <code>outbound_geo</code>/<code>_llm</code>/<code>_vision</code>/<code>_email</code>.</td></tr>
+        <tr><td>Dedup (G4)</td><td><code>duplicate_links</code></td><td>Rebuildable fold view; authority stays <code>decision_log</code>.</td></tr>
+        <tr><td>Map (G5)</td><td><code>commute_cache</code></td><td>Per (listing, anchor_key, mode). A changed anchor mints a new key → stale rows never read.</td></tr>
+        <tr><td>Feedback (G6)</td><td><code>suggestions</code></td><td>Alyssa→maker, form-agnostic (kind + payload); never an input to scoring.</td></tr>
+        <tr><td><b>Hybrid schema</b> (G9)</td><td><code>buildings</code> · <code>units</code> · <code>listing_snapshots</code> · <code>listing_media</code> · <code>property_history</code> · <code>transit_proximity</code></td><td>Unit-centric entities + immutable snapshots (<code>raw_json</code>, dedup by <code>content_hash</code>). 481/482 rows linked to 465 units in 409 buildings; additive + idempotent + reversible.</td></tr>
+        <tr><td><b>Vision</b> (G10)</td><td><code>media_vision</code></td><td>Per-image caption + features, cached by image content-hash (analyzed once per engine+model). Rolls up to <code>attributes.vision_profile</code> — <b>not</b> a scoring input.</td></tr>
+        <tr><td><b>Cost</b> (G12)</td><td><code>api_usage</code> · <code>media_phash</code></td><td>Append-only spend ledger (labelled ESTIMATE, re-priceable without rewriting history) + a persisted dHash so an image is decoded once ever.</td></tr>
       </table>
-      <p class="note">💡 <b>The tri-state honesty foundation (G2's #1 fix, still load-bearing).</b> A discovery stub or captured search card
-        leaves fee / deposit / stabilized as <code>None</code> → shown as <b>"unverified — capture to confirm"</b>; the scorer treats
-        <code>None</code> as unknown (a blank fee can never earn a "no-fee" credit); a positive filter never lets an unknown silently pass.
-        A detail capture fills unknowns <b>only</b>, never clobbering a known value.</p>
-      <p class="note priv">🔒 <b>Privacy is now a transparency floor (I3, v1.4).</b> Her listings, preferences, and feedback still live only in
-        the local <code>data/nest.db</code> (Railway keeps it on a persistent volume via <code>NEST_DATA_DIR</code>). Maps/commute and maker
-        email <i>do</i> reach out — but each call is recorded in <code>decision_log</code> and sends only a location or her suggestion,
-        never her preference model, income, or listing feedback. I1 (mission fidelity) and I2 (honesty) now hold the guarantees the old
-        locality rule used to.</p>
+      <p class="note">💡 <b>Tri-state honesty (load-bearing since G2).</b> Unknown fees stay <code>None</code> → shown "unverified", never
+        earn a "no-fee" credit, never pass a positive filter. G11 then <b>masked unknown dimensions from the fit denominator</b> (stop
+        penalizing by what we don't know); G13 replaced raw masking with <b>weak Bayesian shrinkage</b> so a thin "1 satisfied / 1 known"
+        no longer reads a fake 100 — a literal 100 is now structurally unreachable.</p>
+      <p class="note priv">🔒 Her listings, preferences, and feedback live only in the local <code>data/nest.db</code> (Railway keeps it on
+        a volume via <code>NEST_DATA_DIR</code>; prod ≈ 619 listings / 828 vision analyses / 4444 scores). Maps, LLM, vision, and maker
+        email reach out — each logged, each sending only what it needs.</p>
     </div>
   </section>
 
   <!-- ============================ LEDGER ============================ -->
   <section id="ledger">
     <h2>View 7 · Generation ledger — the lineage record</h2>
-    <p class="desc">The §7 standardized entries, newest first. Full dossiers live in <code>EVOLUTION_LOG.md</code> and the
-      <code>evolution/</code> tournament files. Keeping this record is I6 applied to Nest itself: entries are appended, never rewritten;
-      git history is the tamper-evident backing store.</p>
+    <p class="desc">The §7 entries, newest first (full dossiers in <code>EVOLUTION_LOG.md</code> + <code>evolution/</code>). All
+      generations are merged on <code>main</code>; git history is the tamper-evident backing store (I6).</p>
 
-    <div class="ver pending"><h3>G6 — Navigation restructure · Alyssa→maker Suggestion channel <span class="st pending">built · 98 green · awaiting merge (I7)</span></h3>
-      <div class="meta">Track A nav = Pick (Variant B two-tier); Track B = Open + an 8-lens design tournament (kept top-4) · winner <b>Bold Studio "Layer Bands" + 5 grafts</b> · parent G5</div>
+    <div class="ver tip"><h3>G13 — Top Picks recommendation surface + honest score recalibration <span class="st win">tip · <code>8faad6a</code> · deployed</span></h3>
+      <div class="meta">7-child tournament (keep 3) · winner <b>Confidence-Weighted (86)</b> · 190 tests · parent G12</div>
       <ul>
-        <li><b>Track A — two-tier "Layer Bands" nav.</b> 8 flat links → 4 groups (<b>Places · Add · Develop · Preferences</b>) + a
-          persistent <code>✎ Tell the maker</code>. Places tier-2 = a fused <b>List↔Map lens toggle</b> (carries the filter query-string +
-          a live in-view count) + a <b>Compare</b> action that arms at ≥2 selected. Add = Capture · Search · Import. Develop =
-          Duplicates · Fossils · Memory · <b>Inbox</b> (new-count badge). The frozen honesty palette is untouched; the 4 new group swatches
-          are disjoint + WCAG-checked, never inherited by honesty tokens.</li>
-        <li><b>Track B — the Suggestion channel.</b> A new <code>Suggestion</code> model + <code>suggestions</code> table + a dedicated
-          <code>nest/suggestions.py</code> that imports neither <code>feedback</code> nor scoring (I1). <code>submit_suggestion</code>
-          <b>stores FIRST</b> → logs it (I6) → <b>best-effort</b> emails the maker via <code>MakerMailer</code> (stdlib SMTP, zero new
-          dependency, ships <b>dormant</b>). Every attempt (sent / dormant / failed) is logged, never swallowed. The confirmation copy is
-          <b>honest-by-construction</b> — it asserts only the always-true storage fact, never delivery. Inbox = source of truth; reply seam
-          is schema-only.</li>
-        <li><b>Fossils:</b> nav variants A &amp; C; culled tournament designs Still Water / Shelf &amp; Feather / Command Rail / Schematic —
-          the last two carried valid high-severity honesty refutes (fabricating a delivery cause / a fake "QUEUED" state) that directly
-          shaped the winning honesty-by-construction copy.</li>
+        <li><b>Track B — kill the fake 100s.</b> G11's raw masking over-corrected (77% of listings read fit=100). Replaced with <b>weak
+          Bayesian shrinkage</b> toward a ~60 prior: thin+satisfied → ~80, thin-miss → ~30, well-documented 9/9 → 96, and a <b>literal 100
+          is structurally unreachable</b> (verified: 0 listings ≥100, was 478). Rescored 619 listings.</li>
+        <li><b>Track A — Top Picks.</b> <code>recommend.py::top_picks</code> = a hard eligibility gate → confidence as a <b>hard stratum
+          the boost can never cross</b> (trust-first) → honest shrunk fit → a <b>bounded transparent boost</b> (≤5, liked/saved + freshness,
+          shown as "fit 80 + 4") → diversify near-ties. Every pick shows grounded why-reasons + <b>always-shown downsides</b> + a coverage
+          caveat + both links. A <code>/top-picks</code> page + a <code>/welcome</code> teaser. The boost is a transparent rule, not the M2 brain.</li>
+        <li><b>The vision-not-scored boundary held</b> (pure shrinkage; wiring vision→coverage is a later gen, gated by the eval harness).</li>
       </ul>
     </div>
 
-    <div class="ver point"><h3>G5.1 — Map fixes: real base map, zoom, richer interaction <span class="st void">point release · in progress</span></h3>
-      <div class="meta">Open · human-specified fix/polish · governed by North Star v1.4 · spec: <code>evolution/G5.1-map-fixes.md</code></div>
+    <div class="ver brain"><h3>G12 — Cost-controlled vision at scale + an API spend monitor</h3>
+      <div class="meta">10-child tournament (keep 4) · winner <b>Two-tier model routing (86)</b> · 181 tests · Pillow (M8) · parent G11</div>
       <ul>
-        <li><b>Root cause (diagnosed from the running code):</b> the live map was stuck in the tileless SVG fallback because the Google
-          <i>browser</i> key was unset — every G5 candidate gated real tiles behind that key, so there is no fossil that renders terrain
-          key-free. Director's decision: fix by <b>provisioning the Google key</b>, not by swapping in a free base map.</li>
-        <li><b>Shipped (ops):</b> Google browser + server keys wired (env + in-app paste) → real Google tiles, native zoom/pan; commute
-          verified live on Railway. <b>In progress:</b> a real vector Map ID + Nest-palette style, marker clustering (cluster badge inherits
-          the worst state), richer Advanced Markers / click-to-fly / route polyline / Street View peek — every new outbound call logged
-          (v1.4). The SVG board is kept as the honest no-key degrade.</li>
+        <li><b>The verified reframe:</b> StreetEasy photos are genuinely distinct rooms (a 28-photo listing had zero near-dupes) → any
+          aggressive drop loses coverage, so <b>the cost lever is the MODEL (gpt-5-mini), not the photo count</b>. <code>vision/prefilter.py</code>
+          = byte-identical dedup (default) + a soft cap-K=8 farthest-point sample (every drop DEFERRED + logged + recoverable) + a coverage
+          guard (never below one photo). Profile records "analyzed K of N".</li>
+        <li><b>Spend monitor:</b> <code>costs.py</code> + an append-only <code>api_usage</code> ledger at 3 choke-points (a billed-but-failed
+          call still recorded) + a one-place PRICING table (labelled ESTIMATE, re-priceable without rewriting history) + a
+          <code>/develop/costs</code> dashboard. <b>Mine run done: 115 photo-listings, 629 grounded captions, ~$5.54 estimated.</b></li>
       </ul>
     </div>
 
-    <div class="ver tip"><h3>G5 — Map view · Commute estimation ("Nest Atlas")</h3>
-      <div class="meta">Open + a 6-design Pick tournament (kept top-3) · winner <b>honesty-forward 8.79 + all grafts</b> · Google Maps · 85 tests · built on North Star v1.4 · parent G4</div>
+    <div class="ver brain"><h3>G11 — Welcome splash + honest fit-score calibration</h3>
+      <div class="meta">5-child tournament · winner <b>Coverage-meter (87)</b> · 170 tests · parent G10.1</div>
       <ul>
-        <li><b>Constitutional context:</b> the first generation on <b>North Star v1.4</b> (I3 → transparency floor, ratified 2026-07-03) —
-          online geocoding / routing / commercial tiles / new deps / metered cost all approved; the surviving obligation is that every
-          outbound location call is <b>logged to <code>decision_log</code></b> (auditable, I6).</li>
-        <li><b>The winner makes honesty the PRIMARY visual variable:</b> marker <b>shape</b> = trust state, a cluster inherits its
-          <b>worst</b> contained state, and an on-map audit strip exposes the log. <b>Offline-first graceful degrade:</b>
-          <code>subway_graph.py</code> estimates (labelled 'estimated'/'rough' with an I5 derivation string, never a bare number); Google
-          routing when online. <code>routing.py</code> = one logged choke-point (logs AT SEND, so a call is recorded even if it then
-          fails); I1 whitelist request builders accept only coords/address; the server key is never logged or echoed.</li>
-        <li><b>Real data:</b> 319 listings → 187 pins + 131 honestly not-mapped (no coords), no fabricated commute. <b>Fossils:</b>
-          advanced-showcase (its log-on-success bug + a viewport-log fix grafted; isochrone deferred here), analytical-dense (revive at a
-          larger corpus), minimal-robust (two ideas grafted).</li>
+        <li><b>Track B — mask unknowns:</b> <code>possible += weight</code> ran unconditionally, so UNKNOWN dimensions inflated the
+          denominator and dragged fit down by what we DON'T know. Fix: <code>fit = 100·earned/known_possible</code> + a 3-tier confidence
+          (muted &lt;1 known / thin / confident ≥5) + a 9-segment coverage meter + an honest "N of 9 — capture more to sharpen" caption;
+          blocked overrides everything. <b>The honest twist:</b> fixing the math exposed that ~99% of listings know only ~1 of 9 factors —
+          the real lever for nicer scores is more captured data, not the presentation.</li>
+        <li><b>Track A — welcome:</b> a no-auth comic carousel that auto-discovers <code>static/welcome/</code>, first-visit redirect via localStorage.</li>
       </ul>
     </div>
 
-    <div class="ver tip"><h3>G4 — Filter refinement · Deduplication · Visual polish</h3>
-      <div class="meta">Open + a Pick tournament for the dedup track · winner <b>sidetable-address 8.64</b> + 7 grafts · 70 tests · parent G3</div>
+    <div class="ver point"><h3>G10.1 — Non-blocking background vision jobs <span class="st merged">merged (1196042)</span></h3>
+      <div class="meta">Open · <code>vision/jobs.py</code> single-flight daemon-thread runner · parent G10</div>
+      <ul><li>analyze/eval enqueue + redirect in ~0.007s so the single-worker site never freezes; <code>/stop</code> + <code>/status</code>,
+        cancel-between-photos, spend-confirm, per-engine dropdown. (Committed together with G9.1 + G10 in <code>1196042</code>.)</li></ul>
+    </div>
+
+    <div class="ver brain"><h3>G10 — Vision engine: read / understand / evaluate listing photos</h3>
+      <div class="meta">8-design tournament → <b>3 finalists</b> the director tests hands-on · 160 tests · GPT-5 vision · parent G9(.1)</div>
       <ul>
-        <li><b>Dedup (tournament).</b> <code>domain/dedup.py</code> (pure): Queens-hyphen guard, <code>unit_token</code> (None never a
-          matching blank), <code>dup_confidence</code> (units-unknown-never-HIGH; any known-field conflict blocks a fold; geo co-gate),
-          union-find <code>cluster</code>. HIGH auto-folds (badged, reversible); MEDIUM/LOW flag only. <b>Real data: 319 → 1 genuine fold,
-          88 flag-only, zero listings vanished.</b></li>
-        <li><b>Filters (Track B)</b> — <code>verified_only</code>, <code>rent_stabilized_only</code>, <code>max_deposit</code>, all
-          tri-state-safe. <b>Restyle (Track C)</b> — warm image-card grid + filter sidebar; honesty markers kept loud. Fossils:
-          geo-primary, ingest-first, hybrid-rich.</li>
+        <li>A self-contained <code>nest/vision/</code> module turning the local photo archive into grounded caption + features
+          (<code>{value, basis: observed|inferred, confidence, cue}</code>) + a labelled non-ranking appeal. 3 orthogonal grounding
+          philosophies shipped selectable: <b>Refuter</b> (pixel re-look, default demote) · <b>Ledger-Cited</b> (evidence registry) ·
+          <b>Atlas</b> (whole-listing council). A <code>/develop/vision</code> Vision Lab (photo × engine matrix).</li>
+        <li><b>The hard boundary held + tested:</b> vision changes NO score or ranking; the appeal is I5-quarantined. The fuel was already
+          on disk (the photos captured in G9.1); G10 makes them legible, grounded, auditable.</li>
       </ul>
     </div>
 
-    <div class="ver"><h3>G3 — StreetEasy capture toolkit (lawful, human-assisted)</h3>
-      <div class="meta">Open · <code>se_parser</code> (BeautifulSoup) + extension + bookmarklet + Save-As import · +bs4/lxml (M8) · 54 tests · parent G2</div>
+    <div class="ver point"><h3>G9.1 — Local photo download + detail-page carousels <span class="st merged">merged (1196042)</span></h3>
+      <div class="meta">Open · ~2221 photos downloaded to <code>data/media/</code>, 1721 <code>listing_media</code> rows with <code>local_path</code> · parent G9</div>
+      <ul><li>Downloaded the personal-use photo archive (never redistributed) + photo carousels on the detail page — the fuel G10's vision engine then reads.</li></ul>
+    </div>
+
+    <div class="ver brain"><h3>G9 — Data foundation: unit-centric schema + grounded RSC/ld+json parser</h3>
+      <div class="meta">Open spine + a 5-design parser tournament · winner <b>Block-Specialist (89)</b> + grafts · 150 tests · $0 · parent G8</div>
       <ul>
-        <li>Ported the <b>lawful half</b> of the <code>data_test/</code> toolkit: search cards → many stubs; detail
-          <code>__NEXT_DATA__</code>/ld+json → the FARE fee/deposit/stabilized fields. A detail capture <b>enriches</b> the matching stub
-          (fill-unknowns-only) and turns it verified. The evasion half stays a git-ignored fossil — the no-CAPTCHA line holds; the lawful
-          path is strictly better (a human reaches the detail fees the evasion path couldn't).</li>
+        <li>G8 proved the brain was <b>starved</b> (decisive fields on 3/482, descriptions on 18). G9 fixes the supply side: a hybrid schema
+          (6 entity/versioning tables around the kept flat table) + <code>normalize.py</code> (canonical address + volatile-stripped
+          <code>content_hash</code>) + <code>se_detail.py</code> (RSC flight for financials, ld+json <code>@graph</code> for address/geo/
+          description; conflicts FLAGGED not resolved) + immutable snapshots.</li>
+        <li><b>Grounded, $0 (offline re-parse of the on-disk archive):</b> descriptions <b>18→105</b>, deposit <b>3→56</b>, + 158
+          property-history / 199 transit / 708 media rows recovered. <b>is_no_fee held honest</b> — 463 False→NULL (absence is not proof);
+          the description prose ("No brokers fee") is the grounded signal the brain reads instead. 0 fabrications across the corpus.</li>
       </ul>
     </div>
 
-    <div class="ver"><h3>G2 — SEARCH / data-source capability (Pick tournament, 6 designs)</h3>
-      <div class="meta">Pick · 31-agent bracket · winner <b>hybrid-capture 7.3</b> + public-first grafted · 48 tests · parent G1</div>
+    <div class="ver brain"><h3>G8 — LLM scoring engine (brain, phase 1) — and the honest data finding</h3>
+      <div class="meta">10-design M1 tournament · winner <b>lean_minimal_v1 (83)</b> + 4 grafts · ships <b>DORMANT</b> · 138 tests · gpt-5-mini · parent G7</div>
       <ul>
-        <li>All six designs converged on the honest ceiling: a lawful, evasion-free discovery layer (blank-but-tagged stubs) + human
-          capture for the decisive fees + offline enrichment. Shipped the <b>tri-state honesty foundation</b>, a <code>DiscoverySource</code>
-          ABC (RentCast + Brave), <code>/search</code> with cost tiers + per-use consent, and the in-rank "unverified" badge. Fossils:
-          minimal, api-first, aggregator; search-first reserved.</li>
+        <li>The principle: <b>the LLM extracts grounded features + drafts prose; a transparent function decides the total</b> (I5 — the LLM
+          never emits the score). <code>llm.py</code> mirrors the routing choke-point (logged <code>outbound_llm</code>, no scoring method);
+          <code>llm_features.py</code> drops any feature whose quote isn't in the text; the engine uses confidence as a binary <b>gate</b>,
+          never a multiplier. An <b>eval harness</b> replays engines over her fossils. The refuters killed every design that scaled points
+          by an ungrounded confidence.</li>
+        <li><b>⚠ THE DATA FINDING (the real result):</b> a real backfill showed <b>302/319 listings have no description text</b> → only 3
+          grounded features, and <b>1 like / 0 rejects</b> → the eval has 0 comparison pairs. The brain is architecturally correct but has
+          almost no fuel — it degrades to the baseline on ~99% of listings. <b>A DATA problem, surfaced plainly.</b> Ship the correct
+          foundation dormant; the unlock is the data (→ G9).</li>
       </ul>
     </div>
 
-    <div class="ver base"><h3>G1 — Substrate: git version control + evolution log</h3>
-      <div class="meta">Open · <code>git init</code> on <code>main</code> + <code>EVOLUTION_LOG.md</code> · parent G0</div>
+    <div class="ver"><h3>G7 — Views &amp; visual polish</h3>
+      <div class="meta">10-design tournament (keep top-5) · winner <b>Calm Zen "One Breath" (8.6)</b> + 7 grafts · 122 tests · NO AI (explicit) · parent G6/G6.1</div>
       <ul>
-        <li>Installed what multi-child evolution + the fossil record depend on. <code>.gitignore</code> excludes <code>/data/</code>.
-          The director then chose <b>Pick</b> for the first real round.</li>
+        <li>Numbered pagination (18/page); a filter restyle + the empty-input 422 fix; a mobile-Safari responsive pass; the <b>mixed
+          feedback form</b> (rating + tags + text — G6's deferred form resolved) + a "you asked → done" shipped loop; a full compare
+          enhancement (server-side best-in-row over KNOWN cells only, spelled reasons, live commute). The refuters caught three real
+          latent defects (blocked-last sliding onto page 1 under re-sort; an unknown stabilization rendered "no"; a rating-only send rejected).</li>
       </ul>
     </div>
 
-    <div class="ver base"><h3>G0 — Hatching (the root)</h3>
-      <div class="meta">Hatched from <code>system_prompt.md</code> · Nest v0 · FastAPI + SQLite + Jinja2/HTMX (vendored) · 31 tests · North Star v1.0 → v1.1</div>
+    <div class="ver point"><h3>G6.1 — Transit commute · price-pill markers · cross-device capture &amp; sync <span class="st merged">merged (ef0c3ed)</span></h3>
+      <div class="meta">Open · 3-track point gen (all kept) · 109 tests · parent G6 · absorbed the G5.1 map-key/hardening fixes</div>
       <ul>
-        <li>The mainline root: the full heart loop runs end to end. Gate PASS — all immutable principles upheld. Per-dimension numbers
-          were <b>not</b> invented at hatching (I2).</li>
+        <li>T1: transit as the selectable default commute mode (a fallback is never dressed up as the requested mode). T2: StreetEasy-style
+          price-pill markers, <b>size = fit</b> (honesty never shrinks below legible), a real <code>map_id</code> setting + <code>fitBounds</code>.
+          T3: cross-device capture → a Railway <b>hub</b> + a local pull-sync (<code>/export</code> cursor feed, idempotent <code>/develop/sync</code>,
+          shape + rate-limit guards on the open endpoint). One-way, I6-safe.</li>
+      </ul>
+    </div>
+
+    <div class="ver"><h3>G6 — Two-tier "Layer Bands" nav + Alyssa→maker Suggestion channel <span class="st merged">merged (735718f)</span></h3>
+      <div class="meta">Track A = Pick (two-tier nav); Track B = 8-lens tournament (keep top-4) · winner <b>Bold Studio (8.5)</b> · parent G5</div>
+      <ul>
+        <li>8 flat links → 4 groups (Places · Add · Develop · Preferences) + a persistent "✎ Tell the maker". The Suggestion channel is
+          <b>isolated from scoring/preferences</b> (I1): store-FIRST → log (I6) → best-effort dormant email; the confirmation is
+          honest-by-construction (asserts only storage, never delivery).</li>
+      </ul>
+    </div>
+
+    <div class="ver"><h3>G5 — Map view · Commute estimation ("Nest Atlas")</h3>
+      <div class="meta">6-design tournament (keep top-3) · winner <b>honesty-forward (8.79)</b> · first gen on North Star v1.4 · 85 tests · parent G4</div>
+      <ul>
+        <li>The first generation on <b>v1.4</b> (I3 → transparency floor). Honesty is the <b>primary visual variable</b> (marker shape = trust
+          state; a cluster inherits its worst state; an on-map audit strip exposes the <code>outbound_geo</code> log). Offline-first degrade
+          via <code>subway_graph.py</code>; <code>routing.py</code> is a logged choke-point. The map-key provisioning + hardening later landed via ops + G6.1.</li>
+      </ul>
+    </div>
+
+    <div class="ver"><h3>G4 — Filter refinement · Deduplication · Visual polish</h3>
+      <div class="meta">Open + a dedup tournament · winner <b>sidetable-address (8.64)</b> + 7 grafts · 70 tests · parent G3</div>
+      <ul><li>Confidence-gated fold (units-unknown-never-HIGH; HIGH auto-folds, MED/LOW flag); tri-state-safe filters; Listings restyle. Real data: 319 → 1 genuine fold, 88 flags, zero vanished.</li></ul>
+    </div>
+
+    <div class="ver base"><h3>G3 · G2 · G1 · G0 — the body's roots</h3>
+      <div class="meta">G3 capture toolkit (54 tests) · G2 data-source tournament (6→hybrid-capture 7.3, 48 tests) · G1 git substrate · G0 hatch (Nest v0, 31 tests)</div>
+      <ul>
+        <li><b>G3:</b> lawful StreetEasy <code>se_parser</code> (evasion declined at the hard line — the lawful path reaches the detail fees the evasion path couldn't). <b>G2:</b> the tri-state honesty foundation + a discovery seam (RentCast/Brave), "unverified" badge. <b>G1:</b> git + EVOLUTION_LOG made fossils + lineage real. <b>G0:</b> the heart loop end to end; North Star ratified.</li>
       </ul>
     </div>
 
     <div class="panel" style="margin-top:24px">
-      <h3 class="sub-h">Fossil record — kept, never deleted (I6)</h3>
-      <table>
-        <tr><th>Fossil</th><th>Gen</th><th>Why it lost</th><th>Status</th></tr>
-        <tr><td>minimal · api-first · aggregator</td><td>G2</td><td>Thinnest / a structured API can't reach the FARE fee fields / mesh complexity without decisive data</td><td class="sc"><span class="st fossil">fossil · 6.2–6.7</span></td></tr>
-        <tr><td>search-first (Brave funnel)</td><td>G2</td><td>Sound but thin; kept as the documented lean fallback</td><td class="sc"><span class="st void">reserved · 6.9</span></td></tr>
-        <tr><td>evasion scrapers (patchright / PerimeterX)</td><td>G3</td><td><b>Declined at the hard no-evasion line</b> — a boundary above the constitution, not a fitness loss</td><td class="sc"><span class="st fossil">fossil · git-ignored</span></td></tr>
-        <tr><td>geo-primary · ingest-first · hybrid-rich</td><td>G4</td><td>Geo alone folds neighbours / a StreetEasy URL segment is a rental id not a unit / over-engineered vs. the clean side-table</td><td class="sc"><span class="st fossil">fossil · 7.3–8.1→cut</span></td></tr>
-        <tr><td>advanced-showcase</td><td>G5</td><td>Full wow surface; carried a log-on-success-only I3 bug (the fix + isochrone were grafted / deferred here)</td><td class="sc"><span class="st fossil">fossil · 8.29</span></td></tr>
-        <tr><td>minimal-robust · analytical-dense</td><td>G5</td><td>Ships-first floor (two ideas grafted) / power board — revive at a larger corpus</td><td class="sc"><span class="st fossil">fossil · 8.21 / 7.79</span></td></tr>
-        <tr><td>nav Variants A &amp; C</td><td>G6</td><td>Lost to Bold Studio "Layer Bands"; grafts taken</td><td class="sc"><span class="st fossil">fossil</span></td></tr>
-        <tr><td>Still Water · Shelf &amp; Feather · Command Rail · Schematic</td><td>G6</td><td>Culled bottom-4; Command Rail + Schematic carried valid high-severity honesty refutes that shaped the winning copy</td><td class="sc"><span class="st fossil">fossil · grafts taken</span></td></tr>
-      </table>
-      <p class="legend">A fossil can be <b>revived</b> when the environment that made it unfit changes: it returns as a new branch,
-        re-scored under current §4, ratified only by the human. Product fossils (rejected <i>listings</i>) live the same way.</p>
-    </div>
-
-    <div class="panel">
-      <h3 class="sub-h">Standing backlog — candidate directions for G7+</h3>
+      <h3 class="sub-h">Standing backlog — candidate directions for G14+</h3>
       <p class="legend">
-        • <b>Decide the feedback FORM</b> — rating / choice / long-form (the <code>kind</code> + <code>payload</code> seam is ready); a two-way reply upgrade (schema seam exists).<br>
-        • <b>Surface this evolution dashboard</b> under Develop (<code>docs/dashboard.html</code> + lineage).<br>
-        • <b>Commute-based scoring preference</b> (M1/M2) — "commute ≤ X min" reusing the new numbers.<br>
-        • <b>Finish G5.1</b> — marker clustering + the inline map toggle + a real Map ID / palette style.<br>
-        • <b>Enrichment depth</b> — per-BBL DHCR join, HPD "show-the-bad", PLUTO priors; capture robustness vs. lazy-loaded cost panels.<br>
-        • <b>The brain-last plan</b> — the preference-learning brain (M2) as the eventual unifying generation, with the feedback schema enriched EARLY.</p>
+        • <b>Wire vision + transit into fit COVERAGE</b> — carefully, via the G8 eval-harness humility test — so the honest fit gains real breadth and the top-N genuinely sharpens.<br>
+        • <b>Preference elicitation (M2)</b> — the preference-learning brain that finally consumes the text + vision data and plugs into the G13 recommendation seam (gated by the eval harness throughout).<br>
+        • <b>Gather reactions</b> — like/reject a set so the eval harness has comparison pairs (the brain can then be measured, and woken if it lifts).<br>
+        • <b>Enrichment depth</b> — per-BBL DHCR join, HPD "show-the-bad", NYC Open-Data; surface this evolution dashboard under Develop.</p>
     </div>
   </section>
 </main>
@@ -826,12 +693,11 @@ sequenceDiagram
   mermaid.initialize({ startOnLoad:false, theme:'dark', maxTextSize:90000,
     themeVariables:{ fontFamily:'Segoe UI, Roboto, sans-serif' } });
 
-  // Interactive pan / zoom for the large graph diagrams (tree, architecture, genome, heart loop).
+  // Interactive pan / zoom for the large standalone diagrams (tree, architecture).
   function initPanZoom(root){
     if(!root) return;
     root.querySelectorAll('.mermaid svg').forEach(function(svg){
       if(svg.dataset.pz) return; svg.dataset.pz='1';
-      // Only wrap the big standalone diagrams; leave the small side-by-side ones inline.
       var big = svg.closest('section') && svg.closest('.two') === null;
       if(!big) return;
       var vb = svg.viewBox && svg.viewBox.baseVal ? svg.viewBox.baseVal : null;
