@@ -1,6 +1,0 @@
-{"ts":"2026-07-08T00:00:00Z","actor":"human","event":"human_approved","task":"none","refs":["memory/orchestra-migration-plan.md"],"note":"adopted the C-dormant coordination migration plan (L1-L6)"}
-{"ts":"2026-07-08T00:00:01Z","actor":"human","event":"rung_change","task":"none","refs":["PROTOCOL.md","NEST-BINDING.md"],"note":"activation set to R1 (ledger); R2/R3 dormant"}
-{"ts":"2026-07-08T00:00:02Z","actor":"manager","event":"task_created","task":"T-001","refs":["EVOLUTION_LOG.md"],"note":"G13 close-out + dashboard/EVOLUTION_LOG reconcile"}
-{"ts":"2026-07-08T00:00:03Z","actor":"manager","event":"task_created","task":"T-002","refs":["docs/dashboard.html"],"note":"refresh dashboard G7-G13"}
-{"ts":"2026-07-08T00:00:04Z","actor":"manager","event":"task_created","task":"T-003","refs":["NORTH_STAR.md"],"note":"next generation G14 (direction TBD by Human)"}
-{"ts":"2026-07-08T00:10:00Z","actor":"archivist","event":"dashboard_refreshed","task":"T-002","refs":["docs/dashboard.html","EVOLUTION_LOG.md"],"note":"refreshed docs/dashboard.html G6->G13: trunk-spine tree + tournament ledger (14 gens, 11 tournaments, 18 tables); all mermaid diagrams validated. Also advances the T-001 dashboard-reconcile portion. Board status update is the Manager pen."}

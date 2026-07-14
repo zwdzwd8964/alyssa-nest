@@ -16,12 +16,10 @@ scratch_smoke/
 # local review aids only; the English *.md is canonical + tracked, the *.zh.md stays out of the repo (I8).
 *.zh.md
 
-# Orchestra coordination-kit's Chinese-language onboarding aids (human-facing install/ignition help) —
-# kept local only, excluded from the English-only tracked repo (I8). The English governance under
-# .orchestra/ (CHARTER, PROTOCOL, roles/) is canonical + tracked. ASCII patterns so this file stays English.
+# Chinese-language human-facing aids — kept local only, excluded from the English-only tracked
+# repo (I8). ASCII patterns so this file stays English.
 *.zh-CN.md
 /briefing/
-/.orchestra/README-MIGRATION.md
 
 # Python
 __pycache__/
@@ -48,5 +46,3 @@ venv/
 # originals stay local, mirroring the "raw human input stays local" rule above.
 /pics/
 
-# Coordination scanner private state (read-only proposer's own cache — not a governance file).
-/.orchestra/bin/.scan_cache.json

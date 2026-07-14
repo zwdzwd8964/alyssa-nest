@@ -1,8 +1,39 @@
 # G14 — Connect existing vision data into the product surfaces (honest photo discernment)
 
+> ## ⚠ ERRATUM (2026-07-14, post-ship — corrected here, not rewritten, per I6)
+>
+> **§2's centrepiece was CUT before ship. This document still describes it as if it shipped.**
+>
+> §2 specifies a **SOFT reliability-aware relevance-weight model**
+> (`weight = NEUTRAL + trust·(anchor − NEUTRAL)`) with anchors "the Human calibrates on the corpus"
+> (see also the §10 line calling the weight anchors the Human's Pick). **It does not exist in the
+> running product.** With the Human's explicit approval ("cut + disclose"), it was cut on
+> `feature/T-003-vision-to-product` before G14 shipped.
+>
+> **Why it was cut (evidence):**
+> - Production runs a **single engine** (`vision_ledger_v1`) whose `room_type` carries **no per-photo
+>   confidence** → `trust` had no input, degenerated to a constant (0.5) → the "weight" became a
+>   **static category lookup**.
+> - **No surface consumed it.** Room ordering is the fixed `INTERIOR` tuple; `other`-muting is an
+>   explicit rule; hero selection stayed broker order. `grep room_weight nest/` → only the definition.
+> - The independent tester's verdict put it plainly: *"The Human is asked to 'calibrate the §2 anchors'
+>   — **calibrating them changes nothing**."* (see `evolution/G14-tester-verdict.md`, finding 1)
+>
+> **What actually shipped for §2's intent (去伪存真 / interior discernment):** the coverage **hero**
+> ("Real interior seen" / "Not clearly shown") + per-photo **room labels + grounded captions** + the
+> suppressible coverage **marker**. Discernment is expressed as **honest coverage**, not an active
+> weight model. The marker fires on ~0.9% of the corpus, by honest design.
+>
+> **The gate to reintroduce weights:** a **confidenced / multi-engine** vision setup, so `trust` has a
+> real signal behind it. Until then, do not calibrate the anchors — there is nothing on the other end.
+>
+> *Source: the coder's change request, filed 2026-07-13 because the coder was forbidden to edit this
+> document himself. That change request has been folded into this banner and its file removed with the
+> rest of the coordination bylaw (preserved on branch `orchestra-dormant`).*
+
 **Architect design doc (ADR + EVOLUTION_LOG §7 discipline).** Written by the architect lane against
 **code reality, not memory** — every mechanic below is corrected for what the shipped code actually
-produces (§1). The coder implements from this; the tester/Human gate the merge (per `.orchestra/NEST-BINDING.md`).
+produces (§1). The coder implements from this; the tester and the Human gate the landing.
 
 - **Generation ID:** G14
 - **Parent version:** G13 (Top Picks + honest score recalibration) → lineage `…→G11→G12→G13`.

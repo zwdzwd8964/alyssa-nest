@@ -296,13 +296,18 @@ models for high-frequency support work.
 - *Lighter model:* lightweight logging, routine tidying, simple brainstorming, non-critical docs,
   everyday Q&A, low-risk formatting.
 
-**Formalization of this operating model (mutable, §11 Open-mode).** This §8 model has a formal,
-optional implementation — the coordination bylaw at `.orchestra/CHARTER.md` (specialist roles, an
-append-only ledger, and an R0→R3 activation ladder), enacted *under* this section and **subordinate to
-the immutable layer: void wherever it conflicts with any principle I1–I8**. It is dormant-by-default
-and currently at Rung R1 (a live task board + event log). Adopting or refining it is an Open-mode
-process refinement (§11), never a genome amendment. See `.orchestra/CHARTER.md` and
-`.orchestra/NEST-BINDING.md`.
+**On formalizing this model (a recorded experiment, 2026-07-08 → 2026-07-14).** A formal coordination
+bylaw was once enacted under this section — the `.orchestra/` kit: eight specialist roles, hard
+constraints, a task board, an append-only event ledger, nine inboxes, an R0→R3 activation ladder, and a
+scanner. **It was removed after six days.** The finding, recorded here so it is not rediscovered: the
+half that *constrains an agent* paid for itself immediately (a tester forbidden to touch product code
+caught a shipped generation whose centrepiece was dead code); the half that *bookkeeps who is doing
+what* never once fired — the board was written exactly once, by its own installer, and the event log
+held six lines, five of them synthetic. **A coordination ledger is a cache of the operator's attention,
+and with a single human principal that attention is not scarce, distributed, or absent — it is fully
+present.** The apparatus is preserved, revivable, on branch `orchestra-dormant` (§6: fossils are kept
+with the reason they died). Revisit only if a **second human principal** ever joins. The four niches
+above, plus the handoff protocols, remain the operating model.
 
 ---
 

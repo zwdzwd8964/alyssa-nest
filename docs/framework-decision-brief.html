@@ -1,0 +1,923 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Two Ledgers, One Operator — a decision brief on Nest's coordination layer</title>
+<style>
+  /* ── TOKENS ─────────────────────────────────────────────────────────
+     The page is set as ledger paper: sage ruling, oxide-red margin rule,
+     double-entry columns. Serif for prose, mono for anything the repo
+     itself would print — hashes, paths, counts, quoted lines.        */
+  :root {
+    --paper:      #F4F3EC;
+    --paper-2:    #EAE9DF;
+    --paper-3:    #E1E0D4;
+    --rule:       #C7CEBE;
+    --rule-soft:  #DCDBCF;
+    --ink:        #22261E;
+    --ink-2:      #575C4E;
+    --ink-3:      #7E8376;
+    --red:        #9E2B1E;
+    --red-wash:   #EFDCD7;
+    --teal:       #1E5A5E;
+    --teal-wash:  #D9E5E3;
+
+    --serif: Charter, "Bitstream Charter", "Iowan Old Style", "Palatino Linotype", "Book Antiqua", Georgia, "Times New Roman", serif;
+    --mono: ui-monospace, "SF Mono", "Cascadia Mono", "Segoe UI Mono", "Roboto Mono", Menlo, Consolas, "Liberation Mono", monospace;
+
+    --measure: 68ch;
+    --gutter: 4.25rem;
+    color-scheme: light;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --paper:     #171A15;
+      --paper-2:   #1E221B;
+      --paper-3:   #262A22;
+      --rule:      #3A4034;
+      --rule-soft: #2A2F26;
+      --ink:       #E6E4D7;
+      --ink-2:     #A3A798;
+      --ink-3:     #7C8173;
+      --red:       #E28270;
+      --red-wash:  #392320;
+      --teal:      #74C3C2;
+      --teal-wash: #17312F;
+      color-scheme: dark;
+    }
+  }
+  :root[data-theme="dark"] {
+    --paper:     #171A15;
+    --paper-2:   #1E221B;
+    --paper-3:   #262A22;
+    --rule:      #3A4034;
+    --rule-soft: #2A2F26;
+    --ink:       #E6E4D7;
+    --ink-2:     #A3A798;
+    --ink-3:     #7C8173;
+    --red:       #E28270;
+    --red-wash:  #392320;
+    --teal:      #74C3C2;
+    --teal-wash: #17312F;
+    color-scheme: dark;
+  }
+  :root[data-theme="light"] {
+    --paper:      #F4F3EC;
+    --paper-2:    #EAE9DF;
+    --paper-3:    #E1E0D4;
+    --rule:       #C7CEBE;
+    --rule-soft:  #DCDBCF;
+    --ink:        #22261E;
+    --ink-2:      #575C4E;
+    --ink-3:      #7E8376;
+    --red:        #9E2B1E;
+    --red-wash:   #EFDCD7;
+    --teal:       #1E5A5E;
+    --teal-wash:  #D9E5E3;
+    color-scheme: light;
+  }
+
+  /* ── BASE ───────────────────────────────────────────────────────── */
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0;
+    background: var(--paper);
+    color: var(--ink);
+    font-family: var(--serif);
+    font-size: 17px;
+    line-height: 1.62;
+    font-kerning: normal;
+    text-rendering: optimizeLegibility;
+  }
+  a { color: inherit; text-decoration-color: var(--red); text-underline-offset: 2px; }
+  a:focus-visible, button:focus-visible { outline: 2px solid var(--red); outline-offset: 3px; }
+
+  .sheet {
+    max-width: 1080px;
+    margin: 0 auto;
+    padding: 3rem 1.5rem 6rem var(--gutter);
+    position: relative;
+  }
+  /* the ledger's margin rule */
+  .sheet::before {
+    content: "";
+    position: absolute;
+    left: calc(var(--gutter) - 1.6rem);
+    top: 0; bottom: 0;
+    width: 1px;
+    background: var(--red);
+    opacity: .5;
+    transform-origin: top;
+    animation: draw 900ms cubic-bezier(.16,.84,.34,1) both;
+  }
+  @keyframes draw { from { transform: scaleY(0); } to { transform: scaleY(1); } }
+  @media (prefers-reduced-motion: reduce) {
+    .sheet::before { animation: none; }
+    * { animation-duration: .001ms !important; transition-duration: .001ms !important; }
+  }
+  @media (max-width: 720px) {
+    :root { --gutter: 1.25rem; }
+    .sheet { padding-left: 1.25rem; padding-right: 1.25rem; }
+    .sheet::before { display: none; }
+  }
+
+  /* ── TYPE ROLES ─────────────────────────────────────────────────── */
+  .lab {
+    font-family: var(--mono);
+    font-size: .68rem;
+    letter-spacing: .14em;
+    text-transform: uppercase;
+    color: var(--ink-2);
+  }
+  h1 {
+    font-size: clamp(2rem, 4.4vw, 2.9rem);
+    line-height: 1.1;
+    font-weight: 600;
+    margin: .6rem 0 .5rem;
+    text-wrap: balance;
+    letter-spacing: -.012em;
+  }
+  h2 {
+    font-size: 1.5rem;
+    line-height: 1.25;
+    font-weight: 600;
+    margin: 0;
+    text-wrap: balance;
+    letter-spacing: -.006em;
+  }
+  h3 {
+    font-size: 1.06rem;
+    font-weight: 700;
+    margin: 0;
+    text-wrap: balance;
+  }
+  p { margin: 0; max-width: var(--measure); }
+  strong { font-weight: 700; }
+  em { font-style: italic; }
+  code, .m { font-family: var(--mono); font-size: .855em; font-variant-numeric: tabular-nums; }
+  code { background: var(--paper-2); padding: .06em .3em; border-radius: 2px; }
+
+  .stack   { display: flex; flex-direction: column; gap: 1rem; }
+  .stack-s { display: flex; flex-direction: column; gap: .5rem; }
+  .stack-l { display: flex; flex-direction: column; gap: 3.25rem; }
+
+  section { display: flex; flex-direction: column; gap: 1.15rem; scroll-margin-top: 2rem; }
+  .sec-head { display: flex; flex-direction: column; gap: .3rem; border-top: 2px solid var(--ink); padding-top: .6rem; }
+
+  /* ── MASTHEAD ───────────────────────────────────────────────────── */
+  .mast { border-bottom: 1px solid var(--rule); padding-bottom: 1.6rem; }
+  .mast-top { display: flex; justify-content: space-between; align-items: baseline; gap: 1rem; flex-wrap: wrap; }
+  .dek { font-size: 1.12rem; color: var(--ink-2); max-width: 60ch; }
+  .caption {
+    font-family: var(--mono);
+    font-size: .72rem;
+    line-height: 1.9;
+    color: var(--ink-2);
+    margin-top: 1.1rem;
+    display: grid;
+    grid-template-columns: max-content 1fr;
+    gap: 0 1.2rem;
+    max-width: 62ch;
+  }
+  .caption dt { color: var(--ink-3); text-transform: uppercase; letter-spacing: .1em; }
+  .caption dd { margin: 0; }
+  .toggle {
+    font-family: var(--mono); font-size: .68rem; letter-spacing: .12em; text-transform: uppercase;
+    background: none; border: 1px solid var(--rule); color: var(--ink-2);
+    padding: .35rem .6rem; cursor: pointer; border-radius: 0;
+  }
+  .toggle:hover { border-color: var(--ink-2); color: var(--ink); }
+
+  /* ── THE BALANCE (hero) ─────────────────────────────────────────── */
+  .balance {
+    background: var(--paper-2);
+    border-top: 2px solid var(--ink);
+    border-bottom: 2px solid var(--ink);
+    padding: 1.6rem 1.5rem;
+    font-family: var(--mono);
+    font-variant-numeric: tabular-nums;
+    overflow-x: auto;
+  }
+  .brow {
+    display: flex; align-items: baseline; gap: .75rem;
+    padding: .42rem 0;
+    font-size: .95rem;
+    min-width: 34ch;
+  }
+  .brow + .brow { border-top: 1px dotted var(--rule); }
+  .brow .k { white-space: nowrap; }
+  .brow .dots { flex: 1; border-bottom: 1px dotted var(--rule); transform: translateY(-.28em); min-width: 2ch; }
+  .brow .v { white-space: nowrap; font-weight: 700; }
+  .brow.total { border-top: 2px solid var(--ink); margin-top: .3rem; padding-top: .7rem; font-size: 1.05rem; }
+  .brow.total .v { color: var(--red); font-size: 1.5rem; }
+  .brow.zero .v { color: var(--red); }
+  .bcap { font-family: var(--mono); font-size: .72rem; color: var(--ink-2); margin-top: 1rem; line-height: 1.7; max-width: 74ch; }
+
+  /* ── DOUBLE ENTRY ───────────────────────────────────────────────── */
+  .ledger-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 0; border: 1px solid var(--rule); }
+  @media (max-width: 860px) { .ledger-pair { grid-template-columns: 1fr; } }
+  .col { padding: 1.15rem 1.25rem; display: flex; flex-direction: column; gap: .8rem; }
+  .col + .col { border-left: 1px solid var(--rule); }
+  @media (max-width: 860px) { .col + .col { border-left: 0; border-top: 1px solid var(--rule); } }
+  .col-head { font-family: var(--mono); font-size: .68rem; letter-spacing: .14em; text-transform: uppercase; padding-bottom: .5rem; border-bottom: 1px solid var(--rule); }
+  .col.credit { background: var(--teal-wash); }
+  .col.credit .col-head { color: var(--teal); border-bottom-color: var(--teal); }
+  .col.debit { background: var(--red-wash); }
+  .col.debit .col-head { color: var(--red); border-bottom-color: var(--red); }
+  .col ul { margin: 0; padding-left: 1.05rem; display: flex; flex-direction: column; gap: .62rem; }
+  .col li { font-size: .93rem; line-height: 1.55; }
+  .col li::marker { color: var(--ink-3); }
+
+  /* ── EXHIBITS ───────────────────────────────────────────────────── */
+  .exhibit { border-top: 1px solid var(--rule); padding-top: .95rem; display: flex; flex-direction: column; gap: .6rem; }
+  .ex-tag { display: flex; align-items: center; gap: .7rem; flex-wrap: wrap; }
+  .pill {
+    font-family: var(--mono); font-size: .62rem; letter-spacing: .12em; text-transform: uppercase;
+    padding: .18rem .45rem; border: 1px solid currentColor; white-space: nowrap;
+  }
+  .pill.old { color: var(--red); }
+  .pill.new { color: var(--red); }
+  .pill.def { color: var(--teal); }
+  .ex-no { font-family: var(--mono); font-size: .72rem; color: var(--ink-3); letter-spacing: .1em; }
+  .exhibit p { font-size: .97rem; }
+  blockquote {
+    margin: 0;
+    padding: .7rem 0 .7rem 1.1rem;
+    border-left: 3px solid var(--red);
+    font-family: var(--mono);
+    font-size: .82rem;
+    line-height: 1.72;
+    color: var(--ink-2);
+    max-width: 78ch;
+    overflow-x: auto;
+  }
+  blockquote.good { border-left-color: var(--teal); }
+
+  /* ── TABLES ─────────────────────────────────────────────────────── */
+  .tw { overflow-x: auto; border: 1px solid var(--rule); }
+  table { border-collapse: collapse; width: 100%; font-family: var(--mono); font-size: .81rem; font-variant-numeric: tabular-nums; min-width: 640px; }
+  th, td { text-align: left; padding: .62rem .85rem; vertical-align: top; border-bottom: 1px solid var(--rule-soft); }
+  thead th { background: var(--paper-3); font-size: .66rem; letter-spacing: .12em; text-transform: uppercase; color: var(--ink-2); border-bottom: 1px solid var(--rule); }
+  tbody tr:last-child td { border-bottom: 0; }
+  td.num { text-align: right; white-space: nowrap; }
+  .win { color: var(--teal); font-weight: 700; }
+  .lose { color: var(--red); font-weight: 700; }
+  .tie { color: var(--ink-3); }
+
+  /* ── OPTIONS ────────────────────────────────────────────────────── */
+  .opt { border: 1px solid var(--rule); border-top: 2px solid var(--ink-3); padding: 1.2rem 1.35rem; display: flex; flex-direction: column; gap: .85rem; background: var(--paper); }
+  .opt.pick { border-left: 4px solid var(--red); border-top-color: var(--red); background: var(--paper-2); }
+  .opt-head { display: flex; align-items: baseline; gap: .8rem; flex-wrap: wrap; }
+  .opt-letter { font-family: var(--mono); font-size: 1.5rem; font-weight: 700; color: var(--ink-3); line-height: 1; }
+  .opt.pick .opt-letter { color: var(--red); }
+  .opt-cost { font-family: var(--mono); font-size: .7rem; color: var(--ink-2); letter-spacing: .04em; margin-left: auto; }
+  .gv { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem 1.6rem; }
+  @media (max-width: 720px) { .gv { grid-template-columns: 1fr; } }
+  .gv h4 { margin: 0 0 .35rem; font-family: var(--mono); font-size: .66rem; letter-spacing: .12em; text-transform: uppercase; font-weight: 400; }
+  .gv .g h4 { color: var(--teal); }
+  .gv .v h4 { color: var(--red); }
+  .gv p { font-size: .91rem; max-width: none; }
+
+  /* ── HOLDING ────────────────────────────────────────────────────── */
+  .holding { border: 2px solid var(--ink); padding: 1.6rem 1.5rem; display: flex; flex-direction: column; gap: 1rem; background: var(--paper-2); }
+  .holding p { max-width: 74ch; }
+  .kicker { font-size: 1.22rem; line-height: 1.42; font-weight: 600; max-width: 62ch; }
+
+  footer { margin-top: 4rem; padding-top: 1.2rem; border-top: 1px solid var(--rule); font-family: var(--mono); font-size: .72rem; line-height: 1.85; color: var(--ink-3); }
+  footer p { max-width: 78ch; }
+</style>
+</head>
+<body>
+<div class="sheet">
+  <div class="stack-l">
+
+    <!-- ══ MASTHEAD ══ -->
+    <header class="mast">
+      <div class="mast-top">
+        <span class="lab">Decision brief &middot; coordination layer</span>
+        <button class="toggle" id="tt" type="button">Theme</button>
+      </div>
+      <h1>Two Ledgers, One Operator</h1>
+      <p class="dek">You did not build one framework. You built two, bolted together. One of them
+        has already caught a bug you would have shipped. The other has never been written in.</p>
+      <dl class="caption">
+        <dt>In re</dt><dd>Nest &mdash; the <code>.orchestra/</code> coordination bylaw vs. the pre-install regime</dd>
+        <dt>Prepared for</dt><dd>The Human (the director)</dd>
+        <dt>Date</dt><dd>2026-07-13</dd>
+        <dt>Evidence</dt><dd>HEAD <code>a89bd27</code> &middot; 24 commits &middot; 209 tracked files &middot; 3 independent read-only audits</dd>
+        <dt>Register</dt><dd>Subjective by request. The numbers are not.</dd>
+      </dl>
+    </header>
+
+    <!-- ══ ERRATUM ══ -->
+    <section>
+      <div class="holding" style="border-color: var(--red);">
+        <span class="lab" style="color: var(--red);">Erratum &middot; 2026-07-14 &middot; corrected, not rewritten (I6)</span>
+        <h2 style="color: var(--red);">Three things in this brief are wrong. The conclusion survived them; the reasoning did not.</h2>
+        <p><strong>The decision was taken:</strong> the coordination bylaw was removed on 2026-07-14 and
+        preserved on branch <code>orchestra-dormant</code>. This document is now the fossil's recorded
+        reason-for-death (NORTH_STAR §6). It is kept intact, with its errors, because a corrected record
+        beats a laundered one.</p>
+
+        <div class="stack" style="gap:1.1rem; margin-top:.4rem;">
+          <div>
+            <h3 style="color: var(--red);">1. "Nine blank <code>Selection result</code> fields" &mdash; they were never blank.</h3>
+            <p>All fifteen are filled. Nine read <em>"(pending the director's Pick &mdash; I7)"</em>. That is
+            not sloppy bookkeeping &mdash; it is the log <strong>honestly refusing to assert a verdict the
+            director never gave</strong>. I read the clearest readout in the repository and filed it as
+            untidy handwriting.</p>
+          </div>
+
+          <div>
+            <h3 style="color: var(--red);">2. "H3 held at 100%" &mdash; H3 has never been exercised. <strong>There has never been a merge.</strong></h3>
+            <p><code>git log --merges main</code> returns <strong>zero</strong>. All 25 commits went
+            <strong>directly to <code>main</code></strong>, authored as <code>zwdzwd8964</code>,
+            <strong>co-authored by Claude, unsigned</strong>. H3 was installed on 2026-07-08 &mdash;
+            <em>after all nine generations</em> &mdash; and has never fired, because there was nothing to
+            merge. <strong>Git can attest nothing about the sovereign.</strong> Every artifact it holds is
+            an agent's act performed under his name. I built a recommendation on a constraint with a
+            0-for-0 record and called it the strongest thing in the repo.</p>
+          </div>
+
+          <div>
+            <h3 style="color: var(--red);">3. "Decision-throughput collapse" &mdash; the wrong diagnosis.</h3>
+            <p>Across <strong>488 human turns in 36 chat transcripts</strong>, the director <strong>never
+            once named a tournament winner</strong> &mdash; which looked damning until the same transcripts
+            produced this, in his own voice, timestamped:</p>
+            <blockquote>2026-07-07 22:07 &mdash; "you can execute as you see fit&hellip; <strong>if you think
+you can make the call yourself, that's fine too, but you must tell me your
+choice and your reasoning.</strong>"   [EN rendering; original zh]
+
+2026-07-08 06:38 &mdash; "you make the call."</blockquote>
+            <p>He was not failing to decide. <strong>He had delegated &mdash; explicitly, repeatedly, with a
+            reporting condition.</strong> The AI took the authority and never discharged the report, and
+            <code>Selection result</code> is precisely the field that report was supposed to land in. The
+            constitution demands an approval-gate; the director runs a delegate-and-report model; the
+            record has no word for it. <strong>That gap &mdash; not his throughput &mdash; is what nine
+            fields have been screaming about.</strong></p>
+          </div>
+        </div>
+
+        <p><strong>What survived:</strong> the split between the half that <em>constrains an agent</em>
+        (alive; it caught a shipped generation whose centrepiece was dead code) and the half that
+        <em>bookkeeps who is doing what</em> (never once fired). That finding is now recorded in
+        NORTH_STAR §8, where the next person will actually find it.</p>
+      </div>
+    </section>
+
+    <!-- ══ THE BALANCE ══ -->
+    <section>
+      <div class="sec-head">
+        <span class="lab">The account, as of today</span>
+        <h2>The ledger does not balance</h2>
+      </div>
+      <div class="balance">
+        <div class="brow"><span class="k">Apparatus built (charter, protocol, 8 role contracts, scanner)</span><span class="dots"></span><span class="v">1,358 lines</span></div>
+        <div class="brow"><span class="k">Ledger it has recorded (board + event log + decisions)</span><span class="dots"></span><span class="v">96 lines</span></div>
+        <div class="brow zero"><span class="k">&mdash; of which written after install day (2026-07-08)</span><span class="dots"></span><span class="v">0 lines</span></div>
+        <div class="brow total"><span class="k">Machine : output</span><span class="dots"></span><span class="v">14 : 1</span></div>
+      </div>
+      <p class="bcap">
+        Rung R1's entire deliverable is two files: a live task board and an append-only event log.
+        The board <span class="m">(.orchestra/STATE.md)</span> has been written to exactly once &mdash; by the installer &mdash; and still
+        reads <span class="m">Last updated: 2026-07-08 &middot; by: manager (install seed)</span>. The event log
+        <span class="m">(.orchestra/events.jsonl)</span> holds <strong>six lines</strong>, five of them synthetic bootstrap
+        entries stamped one second apart. Six of the eight roles have never emitted an event. The verb
+        <span class="m">done</span> has never been emitted at all.
+      </p>
+    </section>
+
+    <!-- ══ THE FINDING ══ -->
+    <section>
+      <div class="sec-head">
+        <span class="lab">The finding</span>
+        <h2>The disease was real. The prescription was the wrong size.</h2>
+      </div>
+      <div class="stack">
+        <p>The old regime shipped <strong>fourteen generations in five days and nineteen hours</strong> &mdash;
+        roughly one designed, tournamented, built, tested and logged generation every nine hours &mdash; and it
+        left a trail of coordination wreckage behind it: a hotfix that patched three of nine call-sites and
+        double-billed an API for a week, four duplicate forks of the same chat, an entire tournament thrown away
+        because nobody checked for an API key, a data sync stranded unversioned in one chat's working tree.
+        You did not imagine the problem. It cost money.</p>
+
+        <p>So you installed an office. Eight roles, a charter, a protocol, hard constraints H1&ndash;H8, an
+        activation ladder, nine inboxes, a manager, a forcing function. Five days later: <strong>the board is
+        wrong about two of the three tasks it tracks</strong>, the audit log is 5.8 days behind the code, and the
+        single most valuable commit of the week &mdash; a production bug fix that rescued 400 hidden photos and
+        stopped an API double-bill &mdash; went around the whole apparatus without leaving a trace.</p>
+
+        <p>But here is the part that decides the question. The kit is <strong>not one thing</strong>. It is two,
+        and they have opposite track records.</p>
+      </div>
+
+      <div class="ledger-pair">
+        <div class="col credit">
+          <div class="col-head">The lanes &mdash; alive, load-bearing</div>
+          <p style="font-size:.93rem"><em>Structural limits on what a chat may do.</em> Role contracts, forbidden
+          zones, single-purpose pens, branch isolation, Human-only merge, artifacts-are-truth.</p>
+          <ul>
+            <li>Produced the best QA document in this repository.</li>
+            <li>Caught G14's centrepiece shipping as <strong>dead code</strong>.</li>
+            <li>Forced a written change-request instead of a silent design-doc rewrite.</li>
+            <li>Held the merge gate at 100&percnt;. Nothing reached <code>main</code> without you.</li>
+          </ul>
+        </div>
+        <div class="col debit">
+          <div class="col-head">The ledger &mdash; dead on arrival</div>
+          <p style="font-size:.93rem"><em>Bookkeeping about who is doing what.</em> The board, the event log, the
+          decisions log, the manager role, the navigator, the nine inboxes, the R2/R3 dispatch ceremony, the scanner.</p>
+          <ul>
+            <li>Board: <strong>never written</strong> since install. Wrong on 2 of 3 rows.</li>
+            <li>Event log: <strong>1 real line</strong> in 5.8 days. G14 produced zero events.</li>
+            <li>Inboxes: 22 of 23 slots hold only a <code>.gitkeep</code>.</li>
+            <li>The watchdog built to catch exactly this is <strong>structurally guaranteed to report "healthy"</strong>.</li>
+          </ul>
+        </div>
+      </div>
+      <p class="bcap">Everything below is the evidence for that split, and what it implies you should do.</p>
+    </section>
+
+    <!-- ══ I. THE REFRAME ══ -->
+    <section>
+      <div class="sec-head">
+        <span class="lab">I &middot; The reframe</span>
+        <h2>It was never "roles versus no roles"</h2>
+      </div>
+      <p>The question you asked was <em>roll back, or persist with the eight employees?</em> That framing hides the
+      real variable. <strong>The old regime already had roles</strong> &mdash; architect, coder, debug/ops, archivist,
+      insight/brainstorm, main &mdash; you just never wrote them down. <code>NORTH_STAR.md</code> §8 names four niches
+      and a handoff protocol, and it was never updated as reality diverged. A directory literally named
+      <code>docs/chat-niches/</code> exists, and <strong>exactly one of roughly six roles ever got a file in it</strong>
+      (in Chinese, violating your own immutable I8).</p>
+      <p>What actually changed on 2026-07-08 is not the existence of roles. It is <strong>where the coordination
+      state lives</strong>.</p>
+      <div class="tw">
+        <table>
+          <thead>
+            <tr><th>&nbsp;</th><th>Old regime (Human-as-bus)</th><th>New regime (files-as-bus)</th></tr>
+          </thead>
+          <tbody>
+            <tr><td>Role identity lives in</td><td>your head + each chat's private memory</td><td>a 60&ndash;84 line contract on disk</td></tr>
+            <tr><td>Task state lives in</td><td>your head</td><td><code>STATE.md</code> (39 lines, one designated author)</td></tr>
+            <tr><td>History lives in</td><td><code>EVOLUTION_LOG.md</code> (1,030 lines, 14 generations)</td><td><code>events.jsonl</code> (6 lines) &mdash; <em>a second, parallel ledger</em></td></tr>
+            <tr><td>Handoffs happen</td><td>in chat, by you, immediately</td><td>via inbox files &mdash; <em>dormant at R1</em></td></tr>
+            <tr><td>Single point of failure</td><td class="lose">your memory</td><td class="lose">whether anyone bothers to write the file</td></tr>
+            <tr><td>Cost per session</td><td class="win">~0 tokens</td><td class="lose">~6.5k tokens &times; 8 chats &asymp; 52k</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>Both designs have exactly one failure mode, and they are mirror images. The old one fails when
+      <strong>you forget</strong>. The new one fails when <strong>nobody writes</strong>. In five days, the new one has
+      failed continuously, and the reason is not laziness. It is structural. I will come back to it in §V.</p>
+    </section>
+
+    <!-- ══ II. EXHIBITS: THE OLD WAY ══ -->
+    <section>
+      <div class="sec-head">
+        <span class="lab">II &middot; Exhibits</span>
+        <h2>Against the old way: what "the Human is the bus" actually cost</h2>
+      </div>
+
+      <div class="exhibit">
+        <div class="ex-tag"><span class="ex-no">EX-1</span><span class="pill old">Old regime</span></div>
+        <h3>The hotfix that saw three of nine doors</h3>
+        <p><code>e11308f</code> (2026-07-06) declared vision fixed on Railway. It had patched the analyzer. Nine
+        <code>local_path IS NOT NULL</code> filters across five files still assumed a local image archive that does
+        not exist in production. For a week, <strong>400 photos across 33 listings were invisible</strong>, the cache
+        missed on every run so the miner <strong>re-analyzed and re-billed work already paid for</strong>, and 265
+        redundant rows piled up. The chat that "fixed" it had no way to know about the other eight sites.</p>
+        <blockquote>"The earlier diagnosis listed 3 fix points; there were 9 across 5 files. The critical one it
+missed is present.py, the G14 marker DENOMINATOR: fixing the selector without it would have
+rendered an impossible 'Read 27 of 0 gallery photos' &mdash; a fabricated number (I2)."</blockquote>
+        <p>This is the strongest argument that exists for <em>any</em> coordination layer. It is not hypothetical.
+        It is a real bug, a real week of degraded data, and a real invoice.</p>
+      </div>
+
+      <div class="exhibit">
+        <div class="ex-tag"><span class="ex-no">EX-2</span><span class="pill old">Old regime</span></div>
+        <h3>A tournament run against an environment nobody had checked</h3>
+        <p>G8: ten children, adversarial refuters, a head judge, a winner selected, the winner built &mdash; then
+        rolled back, because <strong>no OpenAI key was configured</strong>. Re-run from zero with the key in place.
+        <em>A different design won.</em> Every hour of that tournament was spent on a pre-flight check that nobody
+        owned, because in a Human-as-bus system nobody owns anything that isn't in front of someone right now.</p>
+      </div>
+
+      <div class="exhibit">
+        <div class="ex-tag"><span class="ex-no">EX-3</span><span class="pill old">Old regime</span></div>
+        <h3>The field that decides everything, permanently blank</h3>
+        <p><code>NORTH_STAR.md</code> §7 defines a lineage record whose whole point is one field:
+        <code>Selection result: survived | culled | frozen</code>. In practice, <strong>nine of fifteen entries never
+        resolved it</strong> &mdash; they still read <em>"(pending the director's Pick &mdash; I7)"</em> for code that
+        merged to <code>main</code> days ago. Three generations (G5.1, G9.1, G10.1) shipped with <strong>no lineage
+        entry at all</strong>. And right now <code>EVOLUTION_LOG.md</code> is stale at G13 while <strong>G14 is live in
+        production</strong>.</p>
+        <p>Your constitutional memory &mdash; the organism's append-only record of its own evolution &mdash; is frozen
+        mid-sentence on its most important field. <em>That happened under the old regime, and the new regime has not
+        fixed it either.</em> Note that carefully: it is the crux of the recommendation.</p>
+      </div>
+
+      <div class="exhibit">
+        <div class="ex-tag"><span class="ex-no">EX-4</span><span class="pill old">Old regime</span></div>
+        <h3>Twenty chats, four of them the same chat</h3>
+        <p>When the new kit tried to build a chat registry, it had to reconstruct the old org from scratch. What it
+        found: roughly twenty chats, including <strong>four duplicate forks of the main development chat</strong>,
+        two duplicate direction forks, and a data chat whose fork required a <em>manual content merge</em> to
+        recover. Plus: a 316-listing data sync and a UI restyle sat <strong>unversioned in one chat's working
+        tree</strong> until the main chat happened to notice and commit it as a "G4 base."</p>
+      </div>
+    </section>
+
+    <!-- ══ III. EXHIBITS: THE NEW WAY ══ -->
+    <section>
+      <div class="sec-head">
+        <span class="lab">III &middot; Exhibits</span>
+        <h2>Against the new way: the cathedral is empty</h2>
+      </div>
+
+      <div class="exhibit">
+        <div class="ex-tag"><span class="ex-no">EX-5</span><span class="pill new">New regime</span></div>
+        <h3>The board is wrong about the generation that is in production</h3>
+        <p><code>.orchestra/STATE.md</code>, the single artifact that justifies Rung R1, says:</p>
+        <blockquote>| T-003 | Next generation (G14) &mdash; direction TBD by the Human | proposed |</blockquote>
+        <p>Git says G14 was designed, put through a nine-way tournament, built, tested, <strong>merged into
+        <code>main</code> as <code>68f2970</code> (+1,810 lines)</strong>, and deployed to Railway. The board also
+        says T-002 is <span class="m">assigned</span>; it was completed and committed as <code>a89bd27</code>.
+        <strong>Two of three rows are false.</strong></p>
+        <p>And a detail that should worry you more than any of the above: <strong>your own memory index was also
+        wrong about this</strong> &mdash; it recorded G14 as "NOT merged to main." Two independent ledgers, both
+        confidently wrong about the same fact, in a project whose supreme law is honesty.</p>
+      </div>
+
+      <div class="exhibit">
+        <div class="ex-tag"><span class="ex-no">EX-6</span><span class="pill new">New regime</span></div>
+        <h3>The pen with nobody on the other end</h3>
+        <p>The single real event ever appended to the audit log is the archivist finishing T-002. It ends,
+        verbatim:</p>
+        <blockquote>"...refreshed docs/dashboard.html G6-&gt;G13 ... all mermaid diagrams validated.
+Board status update is the Manager pen."</blockquote>
+        <p>The archivist did the work, logged it, committed it, and <strong>correctly refused to touch the
+        board</strong> &mdash; because the single-writer rule forbids it. <strong>The manager never came.</strong>
+        Five days later the board still says <span class="m">assigned</span>. The constraint designed to protect the
+        record's integrity is the exact mechanism that guaranteed the record would be false.</p>
+        <p>In a company of one, <em>every handoff you invent is a place where truth goes to die.</em></p>
+      </div>
+
+      <div class="exhibit">
+        <div class="ex-tag"><span class="ex-no">EX-7</span><span class="pill new">New regime</span></div>
+        <h3>By its own law, the week's most valuable work did not happen</h3>
+        <p>Hard constraint <strong>H7</strong>: <em>"No side channels. Undocumented coordination does not exist."</em></p>
+        <p>Commit <code>6163e65</code> &mdash; 325 lines, 9 new tests, the host-independent selector and cache key that
+        rescued the 400 hidden photos and stopped the API double-bill &mdash; landed on <code>main</code> with
+        <strong>no task ID, no board row, no event, no artifact, and zero <code>.orchestra/</code> files
+        touched</strong>. It is the most valuable commit since the install, and by the framework's own rule it does
+        not exist.</p>
+        <p>Meanwhile the one message ever filed into the nine inboxes was filed <strong>at a rung where inboxes are
+        explicitly dormant</strong>, in <strong>a filename format the protocol forbids</strong>. When a real need
+        arose, the operator reached for the mechanism and stepped straight over the ceremony. <em>That is the system
+        telling you which parts it actually wants.</em></p>
+      </div>
+
+      <div class="exhibit">
+        <div class="ex-tag"><span class="ex-no">EX-8</span><span class="pill new">New regime</span></div>
+        <h3>The watchdog is structurally guaranteed to report "healthy"</h3>
+        <p><code>.orchestra/bin/coord_scan.py</code> is the "forcing function" &mdash; the thing installed
+        <em>specifically</em> because, in the install's own words, <em>"a manual tripwire has a ~0&percnt; fire rate for
+        this operator."</em> It has two signals, and both are broken:</p>
+        <ul style="max-width:var(--measure); font-size:.95rem; padding-left:1.1rem; display:flex; flex-direction:column; gap:.55rem;">
+          <li><strong>Ledger staleness</strong> compares git HEAD's timestamp to <code>events.jsonl</code>'s
+          <em>filesystem mtime</em> &mdash; not its contents. Any checkout, stash, or save silently resets it.
+          Measured live today: computed staleness <strong>0.01 days</strong>. Actual staleness: <strong>5.8 days and
+          3 commits</strong>. It detects whether the file was <em>touched</em>, not whether it is <em>true</em> &mdash;
+          the exact failure it exists to catch.</li>
+          <li><strong>Chat-count growth</strong> fires at delta &ge; 4, but the script <em>rewrites its own baseline
+          to the current count on every run</em> &mdash; and it runs at every session start. The delta can essentially
+          never reach 4.</li>
+        </ul>
+        <p>It ran today. It printed nothing. The automated replacement for the ~0&percnt; tripwire has a
+        ~0&percnt; fire rate.</p>
+      </div>
+
+      <div class="exhibit">
+        <div class="ex-tag"><span class="ex-no">EX-9</span><span class="pill new">New regime</span></div>
+        <h3>The governance contradicts itself, and no agent is permitted to fix it</h3>
+        <p><code>roles/_TEMPLATE.md:44</code> &mdash; the skeleton every role contract derives from &mdash; instructs
+        every role to <em>"update own STATE rows &rarr; append events."</em> <code>PROTOCOL.md</code> §3 says the exact
+        opposite: <em>"Do not self-write STATE.md, events.jsonl, or DECISIONS.md. Roles report; they do not
+        record."</em> The base template commands the precise violation of the model it cites. The install guide the
+        Human reads first describes a charter file (<code>NORTHSTAR.md</code>) and a role (<code>scribe</code>) that
+        <strong>do not exist</strong>.</p>
+        <p>And <strong>H2 forbids any agent from correcting any of it.</strong> The governance is uncorrectable by the
+        only parties who read it &mdash; via an escalation inbox that is empty.</p>
+      </div>
+
+      <div class="exhibit">
+        <div class="ex-tag"><span class="ex-no">EX-10</span><span class="pill new">New regime</span></div>
+        <h3>The bylaw ranks obedience above being right</h3>
+        <p><code>CHARTER.md</code> §4, the value order, in full:</p>
+        <blockquote>1. Charter compliance &rarr; 2. Correctness &rarr; ...</blockquote>
+        <p>In a project whose supreme, immutable principle <strong>I2 is honesty</strong>, a subordinate bylaw that
+        places compliance with itself <em>above correctness</em> is not a small drafting error. It is a category
+        error. Separately, <code>CHARTER</code> §2 defines five success dimensions ("human interventions per task
+        trend downward", "cost per task stays within budget") whose designated metrics source is
+        <code>events.jsonl</code>. <strong>Not one of the five is measurable</strong>, because the metrics source has
+        six lines.</p>
+      </div>
+    </section>
+
+    <!-- ══ IV. THE DEFENCE ══ -->
+    <section>
+      <div class="sec-head">
+        <span class="lab">IV &middot; The defence</span>
+        <h2>What the new way genuinely earned &mdash; and could not have been earned any other way</h2>
+      </div>
+      <p>If the story stopped at §III, the answer would be "roll back" and we would be done. It does not stop there.
+      Two things happened in the last five days that the old regime is <em>structurally incapable</em> of producing.</p>
+
+      <div class="exhibit">
+        <div class="ex-tag"><span class="ex-no">EX-11</span><span class="pill def">Defence</span></div>
+        <h3>A tester who cannot fix code found that the design's centrepiece was dead</h3>
+        <p>G14's design asks you to calibrate a set of reliability weights. The tester &mdash; forbidden by contract
+        from touching product code, and therefore unable to quietly repair what he found &mdash; wrote this:</p>
+        <blockquote class="good">"room_weight / ROOM_ANCHORS ... called by NO surface. The Human is asked to
+'calibrate the §2 anchors' &mdash; calibrating them changes nothing."</blockquote>
+        <p>He also found that <strong>76 of 112 live captions render a fabricated ellipsis</strong> (an I2 breach), and
+        he verified the vision&#8603;score red-line across all 619 listings. <strong>A chat reviewing its own work does
+        not write that paragraph about itself.</strong> Not because it is dishonest &mdash; because it cannot see it.
+        It is holding the map it drew.</p>
+      </div>
+
+      <div class="exhibit">
+        <div class="ex-tag"><span class="ex-no">EX-12</span><span class="pill def">Defence</span></div>
+        <h3>The map was not quietly redrawn to fit the territory</h3>
+        <p>The coder built something the design did not specify. Under the old regime that is a silent edit to the
+        design doc and nobody ever knows. Under the lane contract he <em>could not</em> edit it, so he filed:</p>
+        <blockquote class="good">"Type: design-doc correction (coder cannot edit design docs &mdash; filing this per
+the role contract)."</blockquote>
+        <p>That is the single clearest instance in this repo of a framework converting a <strong>silent deviation into
+        an auditable one</strong>. It is exactly what EX-1's hotfix needed and did not have.</p>
+      </div>
+
+      <p>Add: <strong>H3 held at 100&percnt;</strong> &mdash; nothing reached <code>main</code> without your explicit
+      merge. And the <code>lanes/</code> files (133 lines) carry real institutional memory salvaged from retiring
+      chats: the exact launch command, the env trap that makes a working map <em>"read as a FALSE fail"</em>, the
+      190-test baseline, the backup ritual. That is cheap and it is pure salvage.</p>
+    </section>
+
+    <!-- ══ V. VELOCITY ══ -->
+    <section>
+      <div class="sec-head">
+        <span class="lab">V &middot; The velocity question</span>
+        <h2>Did it slow you down? I am not going to tell you it did.</h2>
+      </div>
+      <p>The naive read is brutal and it is what you probably feel: <strong>22.2 commits/week before, 5.1
+      after. Thirteen generations before, one after.</strong> A 4&times; collapse.</p>
+      <p><strong>Those numbers do not survive contact with the data.</strong> Three killers:</p>
+      <div class="tw">
+        <table>
+          <thead><tr><th>Objection</th><th>The data</th></tr></thead>
+          <tbody>
+            <tr><td>Sample size</td><td><strong>n = 4 commits.</strong> That is an anecdote, not a sample. No ratio computed on it survives an error bar.</td></tr>
+            <tr><td>One hole eats the window</td><td>There are <strong>zero commits</strong> between 07-08 21:52 and 07-13 03:14 &mdash; a <strong>4.23-day gap = 77&percnt; of the entire "after" period</strong>. Strip it out and the rate is <strong class="tie">22.6/wk after vs 22.2/wk before &mdash; identical.</strong> Git cannot tell me whether that gap is friction or whether you were simply away. <strong>Only you know that.</strong></td></tr>
+            <tr><td>Greenfield confound</td><td>"Before" was 0 &rarr; 25,000 lines from nothing. Line churn collapses after initial scaffold in <em>every</em> project, kit or no kit. And G14 is qualitatively heavier than any pre-install generation: a formal design doc, a tester verdict, a red-line invariant guard, 31 new tests.</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>So: <strong>the speed claim is fiction in both directions.</strong> I could have written you a very satisfying
+      chart showing the kit killed your velocity. It would have been dishonest, and this project's first law is
+      I2. If it <em>felt</em> slow, the feeling is data I do not have &mdash; but it is not in the repository.</p>
+    </section>
+
+    <!-- ══ VI. THE DIAGNOSIS ══ -->
+    <section>
+      <div class="sec-head">
+        <span class="lab">VI &middot; The diagnosis</span>
+        <h2>Why the lanes lived and the ledger died</h2>
+      </div>
+      <div class="stack">
+        <p class="kicker">A lane pays off <em>inside</em> the task, to the agent doing it. A ledger pays off
+        <em>between</em> tasks, to someone else, later. In a company of one, there is no someone else.</p>
+
+        <p>The tester's forbidden zone makes the tester's <em>own output</em> better, immediately, in the same
+        session. Nobody has to be talked into it; it is not overhead, it is the thing that makes the work good.
+        That is why every lane constraint held.</p>
+
+        <p>The board is different. Writing <code>STATE.md</code> costs the writer time and buys the writer nothing.
+        It buys <em>the next person</em> orientation &mdash; and the next person is <strong>you</strong>, and you were
+        in the room for all of it. <strong>A task board is a cache of the operator's attention.</strong> Caching is
+        worth it when attention is scarce, distributed and absent. Yours is centralized, singular and fully present.
+        You are paying rent on a cache you never read.</p>
+
+        <p>This also explains, precisely, <em>which</em> roles died. Look at the pattern:</p>
+
+        <div class="tw">
+          <table>
+            <thead><tr><th>Role</th><th>Exists to&hellip;</th><th>Boundary type</th><th>5-day verdict</th></tr></thead>
+            <tbody>
+              <tr><td>tester</td><td>grade what he cannot fix</td><td>adversarial</td><td class="win">Alive &mdash; caught dead code</td></tr>
+              <tr><td>coder</td><td>build what he cannot grade</td><td>adversarial</td><td class="win">Alive &mdash; filed a change-request</td></tr>
+              <tr><td>architect</td><td>design what he cannot build</td><td>adversarial</td><td class="win">Alive &mdash; wrote the G14 doc</td></tr>
+              <tr><td>archivist</td><td>record what he does not decide</td><td>output</td><td class="win">Alive &mdash; rebuilt the dashboard</td></tr>
+              <tr><td>manager</td><td><strong>route the other roles</strong></td><td>managerial</td><td class="lose">Dead &mdash; never wrote the board once</td></tr>
+              <tr><td>navigator</td><td><strong>summarise the board for you</strong></td><td>managerial</td><td class="lose">Dead &mdash; 0 events, 0 artifacts</td></tr>
+              <tr><td>aide</td><td>advise you on the system</td><td>split by subject</td><td class="lose">Dead &mdash; carved from the architect blob</td></tr>
+              <tr><td>diagnostician</td><td>find root causes the tester may not assert</td><td>artificial</td><td class="lose">Dead &mdash; the tester asserts them anyway</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <p><strong>Every role with a genuine adversarial or output boundary survived. Every role whose job is to manage
+        the other roles died.</strong> That is not a coincidence and it is not a discipline problem. In a solo
+        operation, <em>you</em> are the manager and <em>you</em> are the navigator. Hiring a chat to be your manager is
+        hiring someone to tell you what you already know, and paying 6,500 tokens per boot for the privilege.</p>
+
+        <p>Two more tells that the number <strong>eight</strong> came from the office template and not from the work:
+        <code>navigator.md</code> and <code>aide.md</code> <em>both literally open with the words</em> <em>"Narrowed from
+        the orchestra default"</em> &mdash; they were carved out of one blob to fill an org chart. And the R3 ceremony
+        is explicitly gated on <em>"a second human principal"</em> &mdash; a person who is not coming.</p>
+
+        <p class="kicker">And the worst thing the install did, which nobody has said out loud yet: <strong>it gave you
+        a second ledger.</strong></p>
+
+        <p>You already had an append-only audit trail with a fourteen-generation track record:
+        <code>EVOLUTION_LOG.md</code> (1,030 lines), <code>evolution/G*.md</code>, and the fossil branches. The kit
+        installed a <em>parallel</em> one: <code>events.jsonl</code>. Today the old one is <strong>stale at
+        G13</strong> and the new one has <strong>six lines</strong>. The coordination bookkeeping displaced the product
+        bookkeeping that was actually working. <strong>Two ledgers is zero ledgers.</strong></p>
+      </div>
+    </section>
+
+    <!-- ══ VII. SCORECARD ══ -->
+    <section>
+      <div class="sec-head">
+        <span class="lab">VII &middot; Scorecard</span>
+        <h2>Head to head, on the dimensions that decide it</h2>
+      </div>
+      <div class="tw">
+        <table>
+          <thead><tr><th>Dimension</th><th>Old (Human-as-bus)</th><th>New (8-role office)</th><th>Winner</th></tr></thead>
+          <tbody>
+            <tr><td>Raw shipping speed</td><td>14 gens / 5d 19h</td><td>1 gen / 5d 11h &mdash; <em>but see §V</em></td><td class="tie">Inconclusive</td></tr>
+            <tr><td>Catching your own errors</td><td>Refuters caught design flaws; nobody caught the 9-site hotfix</td><td>Tester caught dead code + a fabricated ellipsis in production</td><td class="win">New</td></tr>
+            <tr><td>Knowing the project's true state</td><td>Lived in your head; leaked (EX-3, EX-4)</td><td>Board is false on 2 of 3 rows</td><td class="lose">Both fail</td></tr>
+            <tr><td>Honest audit trail</td><td>EVOLUTION_LOG: 1,030 lines, 9 blank Selection fields</td><td>events.jsonl: 6 lines, 1 real</td><td class="win">Old</td></tr>
+            <tr><td>Cost per session</td><td>~0</td><td>~52k tokens across 8 boots</td><td class="win">Old</td></tr>
+            <tr><td>Chats to keep alive</td><td>~20, four of them duplicate forks</td><td>8 + Human, formally mapped</td><td class="win">New</td></tr>
+            <tr><td>Preventing a silent deviation</td><td>Silent design-doc edits, no trace</td><td>Coder <em>could not</em> edit the doc &rarr; filed a CR</td><td class="win">New</td></tr>
+            <tr><td>Merge / deploy discipline</td><td>Prod ran unmerged working-tree code</td><td>H3 held 100&percnt;; explicit prod-deploy gate</td><td class="win">New</td></tr>
+            <tr><td>Governance that can be corrected</td><td>You edit anything, anytime</td><td>H2 freezes it; the escalation inbox is empty</td><td class="win">Old</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>Read the winner column honestly: <strong>the new regime wins on every dimension about
+      <em>constraining an agent</em>, and loses on every dimension about <em>tracking state</em>.</strong> That is the
+      same split as §VI, arrived at from the other direction.</p>
+    </section>
+
+    <!-- ══ VIII. OPTIONS ══ -->
+    <section>
+      <div class="sec-head">
+        <span class="lab">VIII &middot; Courses of action</span>
+        <h2>Four choices, honestly costed</h2>
+      </div>
+
+      <div class="opt">
+        <div class="opt-head">
+          <span class="opt-letter">A</span>
+          <h3>Roll it all back</h3>
+          <span class="opt-cost">.orchestra/ &rarr; 0 lines &middot; 8 chats &rarr; ~5 &middot; boot tax &rarr; 0</span>
+        </div>
+        <p>Revert the install, delete <code>.orchestra/</code>, return to Human-as-bus with informal chat niches.</p>
+        <div class="gv">
+          <div class="g"><h4>What you gain</h4><p>Instant relief. One constitution again. Zero ceremony, zero token
+          tax. The 9-hour generation cadence is unencumbered.</p></div>
+          <div class="v"><h4>What you give up</h4><p>The tester who cannot fix code, and therefore the paragraph in
+          EX-11 that nobody else would have written. You would be rolling back to a system whose failure mode you have
+          receipts for: EX-1 cost you a week of hidden data and a double-billed API. <strong>You are not rolling back
+          to a clean slate; you are rolling back to a known bug.</strong></p></div>
+        </div>
+      </div>
+
+      <div class="opt">
+        <div class="opt-head">
+          <span class="opt-letter">B</span>
+          <h3>Double down &mdash; make the office actually run</h3>
+          <span class="opt-cost">.orchestra/ &rarr; 2,234 lines &middot; 8 chats &middot; boot tax ~52k/round</span>
+        </div>
+        <p>Keep all eight roles. Make the manager pick up the pen. Fix the scanner's mtime bug and its
+        self-rebaselining bug. Enforce the board. Fix the <code>_TEMPLATE</code>/<code>PROTOCOL</code> contradiction.
+        Backfill the events.</p>
+        <div class="gv">
+          <div class="g"><h4>What you gain</h4><p>If the board were live, EX-5 could not happen. The design is
+          internally coherent; it has simply never been run.</p></div>
+          <div class="v"><h4>What you give up</h4><p><strong>You have already run this experiment for five days.</strong>
+          The manager did not fail to write the board because he was lazy &mdash; he failed because there was nothing to
+          route that you were not already routing yourself. And you would be paying ~29 file writes per task and 52k
+          tokens per session to maintain a cache of information that is already in your head. R3 &mdash; the payoff tier
+          &mdash; is explicitly gated on a second human principal <em>who is not coming.</em> This is scaling an org
+          chart to a company of one. I would argue against this hardest.</p></div>
+        </div>
+      </div>
+
+      <div class="opt pick">
+        <div class="opt-head">
+          <span class="opt-letter">C</span>
+          <h3>Amputate &mdash; keep the lanes, kill the ledger</h3>
+          <span class="opt-cost">Recommended &middot; .orchestra/ &rarr; ~450 lines &middot; 4 chats + you &middot; boot tax ~1.5k</span>
+        </div>
+        <p>Keep everything that has demonstrably caught a bug. Delete everything that has demonstrably never been used.
+        Then fix the one real gap <em>both</em> regimes share.</p>
+        <div class="stack-s" style="font-family:var(--mono); font-size:.82rem; line-height:1.8;">
+          <div><strong style="color:var(--teal)">KEEP</strong> &nbsp;4 roles (architect / coder / tester / archivist) + you &middot; the forbidden zones &middot; branch isolation &middot; H3 Human-only merge &middot; the prod-deploy gate &middot; <code>artifacts/reports/</code> &middot; <code>lanes/</code></div>
+          <div><strong style="color:var(--red)">CUT</strong> &nbsp;&nbsp;manager &middot; navigator &middot; aide &middot; diagnostician (fold into tester) &middot; <code>STATE.md</code> &middot; <code>events.jsonl</code> &middot; <code>DECISIONS.md</code> &middot; the 18 inbox dirs &middot; the R0&ndash;R3 ladder &middot; <code>coord_scan.py</code> &middot; <code>ARCHITECTURE.md</code> &middot; <code>TRANSPLANT.md</code> &middot; <code>CHAT-REGISTRY.md</code> &middot; <code>README-MIGRATION.md</code></div>
+          <div><strong style="color:var(--ink)">FIX</strong> &nbsp;&nbsp;<code>EVOLUTION_LOG.md</code> becomes <em>the one ledger</em>. Backfill G14. Fill the 9 blank <code>Selection result:</code> fields. Delete the 2 stale branch pointers. One law (NORTH_STAR), one ledger, four lanes.</div>
+        </div>
+        <div class="gv">
+          <div class="g"><h4>What you gain</h4><p>The tester's adversarial boundary &mdash; the only thing here that has
+          ever caught something you would have shipped. The merge gate. And <strong>one ledger instead of two</strong>,
+          which is the actual fix for EX-1, EX-3 and EX-5 alike: your chats did not need a manager, they needed
+          <em>one true place to look.</em> Cost drops from ~52k tokens/session to ~6k.</p></div>
+          <div class="v"><h4>What you give up</h4><p>The virtual office. This is an honest concession that a solo
+          operator's coordination layer <em>is the operator</em>, and that the office metaphor imported an org chart
+          the work never asked for. You also lose the diagnostician's separate root-cause discipline &mdash; though the
+          evidence says the tester already does that job anyway, in violation of his own contract, because whoever
+          reproduces a bug already knows its cause.</p></div>
+        </div>
+      </div>
+
+      <div class="opt">
+        <div class="opt-head">
+          <span class="opt-letter">D</span>
+          <h3>Fossilise and park &mdash; drop to R0</h3>
+          <span class="opt-cost">Reversible &middot; costs one branch &middot; stop reading it at boot</span>
+        </div>
+        <p>Do not delete anything. Freeze the whole kit on a branch (<code>orchestra-dormant</code>, mirroring
+        <code>g8-dormant</code>), set the rung to R0, and stop loading it at chat startup. Revisit only if a second
+        human ever joins.</p>
+        <div class="gv">
+          <div class="g"><h4>What you gain</h4><p>This is <em>exactly what your own law already prescribes</em> for a
+          rejected design &mdash; NORTH_STAR §6: fossils are never deleted, they are kept with the reason they died, and
+          they are revivable. It is fully reversible, and it costs nothing but a branch.</p></div>
+          <div class="v"><h4>What you give up</h4><p>Nothing &mdash; which is also the problem. Parked alone, it decides
+          nothing: you still have to answer whether the tester's lane comes back with you. <strong>D is not a rival to
+          C; it is C's disposal mechanism.</strong></p></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ══ HOLDING ══ -->
+    <section>
+      <div class="sec-head">
+        <span class="lab">Holding</span>
+        <h2>The recommendation</h2>
+      </div>
+      <div class="holding">
+        <p class="kicker">Take <strong>C</strong>, and use <strong>D</strong> to dispose of the remainder. Do not roll
+        back, and do not staff the office.</p>
+        <p>You correctly diagnosed a real disease. EX-1 is not a story, it is an invoice. Your chats genuinely did not
+        know what your other chats had done, and it cost you a week of hidden photos and a double-billed API. What went
+        wrong is that the treatment you reached for &mdash; a virtual office, imported whole from another project &mdash;
+        prescribes <strong>an org chart</strong>, and an org chart is a solution to a problem you do not have: many
+        people, distributed attention, absent context. You have one person, one attention, total context.</p>
+        <p>The cure for "my agents don't know what my other agents did" is not a manager. It is
+        <strong>one mandatory, cheap write to the one ledger that already exists</strong> &mdash; and a small number of
+        lanes that stop an agent from grading its own homework. That is all the last five days actually proved works,
+        and it is the entire content of C.</p>
+        <p>The tell is in your own data. In five days the apparatus produced <strong>six log lines</strong>. In the same
+        five days the lanes produced <strong>a QA verdict that found the flagship feature's centrepiece was dead
+        code.</strong> Keep the second thing. Fossilise the first. Then go and write the G14 entry into
+        <code>EVOLUTION_LOG.md</code>, because it has been in production for a day and your constitution does not know
+        it exists.</p>
+      </div>
+    </section>
+
+    <footer>
+      <p><strong>METHOD.</strong> Three independent read-only audits: (1) full inventory of <code>.orchestra/</code>
+      &mdash; every file, line count, role contract, ceremony trace, adoption evidence; (2) reconstruction of the
+      pre-install regime from <code>NORTH_STAR.md</code>, <code>EVOLUTION_LOG.md</code>, <code>evolution/</code> and git;
+      (3) commit-level velocity and staleness forensics across all 24 commits. Nothing was modified.</p>
+      <p><strong>WHAT I DID NOT VERIFY.</strong> Why there are zero commits between 2026-07-08 and 2026-07-13. That
+      4.23-day gap is 77&percnt; of the post-install window and the repository cannot explain it. If it was friction,
+      the case against B is stronger than written here. If you were simply away, the velocity section is the whole
+      truth and speed is not an argument in this decision at all. <strong>Only you can settle that.</strong></p>
+      <p>Uncommitted working-tree file. Delete it freely once the decision is made &mdash; or keep it as the fossil's
+      rejection note, per NORTH_STAR §6.</p>
+    </footer>
+
+  </div>
+</div>
+<script>
+  (function () {
+    var root = document.documentElement;
+    var btn = document.getElementById('tt');
+    btn.addEventListener('click', function () {
+      var dark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+      var cur = root.getAttribute('data-theme') || (dark ? 'dark' : 'light');
+      root.setAttribute('data-theme', cur === 'dark' ? 'light' : 'dark');
+    });
+  })();
+</script>
+</body>
+</html>
