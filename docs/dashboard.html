@@ -92,7 +92,7 @@
 <body>
 <header>
   <h1>🪺 Nest — Evolution &amp; Architecture</h1>
-  <span class="sub">a self-evolving apartment finder for Alyssa · North Star <b>v1.4</b> · lineage tip <b>G13</b> (committed <code>8faad6a</code> · deployed)</span>
+  <span class="sub">a self-evolving apartment finder for Alyssa · North Star <b>v1.4</b> · lineage tip <b>G14</b> (committed <code>68f2970</code> + G14.1 fixes)</span>
   <div class="tabs" id="tabs">
     <button data-tab="tree" class="active">Evolution tree</button>
     <button data-tab="genome">Genome &amp; governance</button>
@@ -108,20 +108,21 @@
   <!-- Overview bar -->
   <div class="panel">
     <div class="stat">
-      <span><b>14</b> generations (G0–G13) + 3 point gens</span>
+      <span><b>15</b> generations (G0–G14) + 4 point gens</span>
       <span><b>11</b> tournaments</span>
       <span><b>~81</b> designs scored</span>
-      <span><b>190</b> tests green</span>
-      <span><b>619</b> listings · <b>828</b> vision analyses</span>
-      <span><b>LIVE</b> on Railway (<code>8faad6a</code>)</span>
+      <span><b>207</b> tests pass (1 pre-existing env fail)</span>
+      <span><b>619</b> scored listings · <b>112</b> with vision</span>
+      <span><b>LIVE</b> on Railway</span>
     </div>
-    <div class="spine">Trunk · <b>Body</b> (G0–G7: substrate · data intake · dedup · map+commute · nav · polish) → <b>Brain foundation</b> (G8–G13: LLM scoring · data foundation · vision · honest calibration · Top Picks) — tip <b>G13</b></div>
+    <div class="spine">Trunk · <b>Body</b> (G0–G7: substrate · intake · dedup · map · nav · polish) → <b>Brain foundation</b> (G8–G13: LLM scoring · data · vision · honest calibration · Top Picks) → <b>Vision→product</b> (G14) — tip <b>G14</b></div>
     <p class="desc" style="margin-top:12px">
       The <b>archivist's map</b> of Nest, generated from the repository (<code>NORTH_STAR.md</code>, <code>EVOLUTION_LOG.md</code>, the
       <code>evolution/</code> dossiers, <code>git log</code>, and the code). Nest is a <b>software life-form</b> that evolves through
       variation, selection, retention, culling, and revival — the human sets direction &amp; boundaries, the AI explores inside them.
-      The through-line of the last six generations is <b>honesty under sparse data</b>: a correct brain built before it has fuel (G8),
-      then the data (G9), the vision (G10/G12), and two calibrations that refuse to flatter (G11, G13).
+      The through-line of the last seven generations is <b>honesty under sparse data</b>: a correct brain built before it has fuel (G8),
+      then the data (G9), the vision (G10/G12), two calibrations that refuse to flatter (G11, G13) — and a vision→product surface (G14)
+      that <b>cut its own centrepiece</b> rather than ship a weight model with nothing behind it.
     </p>
     <p class="desc" style="margin:0 0 4px">💡 The tree &amp; architecture diagrams are interactive: <b>scroll</b> = zoom · <b>drag</b> = pan · <b>double-click</b> = zoom in · <b>⬚</b> marquee · <b>⤢</b> fit.</p>
     <p class="note priv">🔒 <b>Privacy under North Star v1.4 (I3 = transparency floor).</b> Nest calls third-party services — Google Maps
@@ -133,16 +134,17 @@
 
   <!-- ============================ TREE ============================ -->
   <section id="tree" class="active">
-    <h2>View 1 · Evolution tree — the trunk spine (14 generations)</h2>
-    <p class="desc">At 14 generations, the archive is shown as a <b>trunk spine</b> — one node per surviving generation (plus 3 point
-      gens) — with the full competitive field of each tournament in the <b>Tournament ledger</b> below. Every generation is merged on
-      <code>main</code> (git is the backing store, I6). The spine crosses from the <b>Body</b> era (green) to the <b>Brain-foundation</b>
-      era (purple) at G8.</p>
+    <h2>View 1 · Evolution tree — the trunk spine (15 generations)</h2>
+    <p class="desc">At 15 generations, the archive is shown as a <b>trunk spine</b> — one node per surviving generation (plus 4 point
+      gens) — with the full competitive field of each tournament in the <b>Tournament ledger</b> below. Every generation is committed
+      (git is the backing store, I6). The spine crosses from the <b>Body</b> era (green) to the <b>Brain-foundation</b> era (purple) at
+      G8, and lands on <b>G14</b>, which connects the mined vision data to the product <i>read-side only</i> — the vision↛score red-line
+      still holds.</p>
     <p class="legend">
       <span class="chip body">Body era (G0–G7)</span>
-      <span class="chip brain">Brain-foundation era (G8–G12)</span>
+      <span class="chip brain">Brain-foundation era (G8–G13)</span>
       <span class="chip point">point generation</span>
-      <span class="chip tip">tip (G13 · deployed)</span>
+      <span class="chip tip">tip (G14)</span>
     </p>
     <div class="panel"><pre class="mermaid">
 flowchart TD
@@ -162,13 +164,15 @@ flowchart TD
     G101["<b>G10.1 · point</b><br/>non-blocking background vision jobs"]
     G11["<b>G11 · Welcome + fit calibration</b><br/>mask unknown dims (5→win 87)<br/>+ comic welcome splash"]
     G12["<b>G12 · Vision at scale + cost monitor</b><br/>two-tier model routing (10→keep 4)<br/>mined 115 listings · ~$5.54"]
-    G13["<b>G13 · Top Picks + recalibration</b><br/>Confidence-Weighted (7→keep 3)<br/>kill the fake 100s ◀ tip · deployed"]
-    G0 --> G1 --> G2 --> G3 --> G4 --> G5 --> G6 --> G61 --> G7 --> G8 --> G9 --> G91 --> G10 --> G101 --> G11 --> G12 --> G13
+    G13["<b>G13 · Top Picks + recalibration</b><br/>Confidence-Weighted (7→keep 3)<br/>kill the fake 100s"]
+    G14["<b>G14 · Vision → product</b><br/>honest photo discernment · read-side · $0<br/>vision↛score red-line HELD ◀ tip<br/>⚠ cut its own §2 centrepiece"]
+    G141["<b>G14.1 · point</b><br/>host-independent photo selector + cache key<br/>live-refreshing mine"]
+    G0 --> G1 --> G2 --> G3 --> G4 --> G5 --> G6 --> G61 --> G7 --> G8 --> G9 --> G91 --> G10 --> G101 --> G11 --> G12 --> G13 --> G14 --> G141
     class G0,G1 root
     class G2,G3,G4,G5,G6,G7 body
-    class G61,G91,G101 point
-    class G8,G9,G10,G11,G12 brain
-    class G13 tip
+    class G61,G91,G101,G141 point
+    class G8,G9,G10,G11,G12,G13 brain
+    class G14 tip
     linkStyle default stroke:#f5b301,stroke-width:2px;
     classDef root fill:#1b2330,stroke:#3b4252,color:#c0c6d0,stroke-width:1.4px;
     classDef body fill:#10241a,stroke:#34d399,color:#c8f5dd,stroke-width:1.6px;
@@ -195,6 +199,7 @@ flowchart TD
         <tr><td>G11</td><td>5 → 1 + grafts</td><td>Coverage-meter (87)</td><td>Confidence-forward (79) — made the warm band the headline, demoted the honest number</td></tr>
         <tr><td>G12</td><td>10 → keep 4</td><td>Two-tier model routing (86)</td><td>the 6 aggressive photo-drop designs — on genuinely-distinct rooms, dropping = losing coverage; the cost lever is the MODEL not the photo count</td></tr>
         <tr><td>G13</td><td>7 → keep 3</td><td>Confidence-Weighted (86)</td><td>4 culled; all 7 shared a teaser that stripped the mandatory downside (I2 breach) — fixed in the winner</td></tr>
+        <tr><td>G14</td><td><b>no tournament</b><br/>(Open / complement-leaf)</td><td>— design merged from 3 architect forks; honesty mechanics <b>fixed by code reality</b>, not chosen</td><td>Its own §2 <b>soft-weight model</b> was <b>CUT before ship</b> ("cut + disclose", the Human): a single engine with no per-photo confidence left <code>trust</code> with no input. Fossilized <i>with</i> its revival gate — a confidenced / multi-engine vision setup.</td></tr>
       </table>
       <p class="legend"><b>The recurring pattern:</b> the adversarial refuter repeatedly kills the design that <i>looks</i> smartest but
         launders a dishonesty — an ungrounded confidence multiplied into a score (G8), a fabricated delivery state (G6), an
@@ -334,6 +339,7 @@ flowchart TD
     end
     LLMF["enrichment/llm_features.py 🆕G8<br/>grounded features (quote gate)"]
     RECO["recommend.py 🆕G13<br/>top_picks: shrink · stratum · boost · diversify"]
+    PRESENT["vision/present.py 🆕G14<br/>read-side derivation · $0 · writes nothing<br/>namespaced keys; imports NO scoring/recommend"]
     COSTS["costs.py 🆕G12<br/>api_usage ledger · PRICING (estimate)"]
     FB["feedback.py"]
     SUGG["suggestions.py 🆕G6"]
@@ -343,6 +349,8 @@ flowchart TD
     BROWSER --> APP
     APP --> SVC
     APP --> RECO
+    APP -->|"attached AFTER the ranking is frozen"| PRESENT
+    PRESENT --> REPO
     APP --> vision
     APP --> scoring
     SE -->|"/capture"| APP
@@ -370,7 +378,7 @@ flowchart TD
     DB --> SQLITE
     class BROWSER,APP,SVC,NYC,DEDUP,SUBWAY,SEP,ROUTING,WRS,FB,SUGG,REPO,DB,SQLITE,SMTP,GMAPS,CAP_LINK body
     class OPENAI,LLM,LLMF,LEAN,EVAL,NORM,SEDET brain
-    class VPROV,VFIN,VPRE,COSTS vis
+    class VPROV,VFIN,VPRE,COSTS,PRESENT vis
     class RECO reco
     classDef body fill:#1b2330,stroke:#3b4252,color:#c0c6d0,stroke-width:1.3px;
     classDef brain fill:#2a1f3a,stroke:#a78bfa,color:#e9ddff,stroke-width:1.3px;
@@ -537,7 +545,53 @@ flowchart TD
     <p class="desc">The §7 entries, newest first (full dossiers in <code>EVOLUTION_LOG.md</code> + <code>evolution/</code>). All
       generations are merged on <code>main</code>; git history is the tamper-evident backing store (I6).</p>
 
-    <div class="ver tip"><h3>G13 — Top Picks recommendation surface + honest score recalibration <span class="st win">tip · <code>8faad6a</code> · deployed</span></h3>
+    <div class="ver tip"><h3>G14 — Vision → product surfaces: honest photo discernment <span class="st win">tip · <code>68f2970</code></span></h3>
+      <div class="meta">Open / complement-leaf (<b>no tournament</b>) · design merged from 3 architect forks · independently tester-verified (7-lens / 39-agent adversarial sweep) · <code>test_g14.py</code> 18/18 · <b>$0</b> · parent G13</div>
+      <ul>
+        <li><b>The binding red-line HELD — and was independently verified.</b> Vision must never touch the fit score or the ranking.
+          <code>vision/present.py</code> imports NOTHING from <code>scoring</code>/<code>recommend</code> and is imported by neither (INV-1);
+          every key it emits is namespaced (<code>rooms_</code>/<code>photo_</code>/<code>vision_</code>) and never reuses
+          <code>coverage</code>/<code>confidence</code>/<code>total</code> — the very keys <code>recommend.conf_rank</code> sorts on (INV-2,
+          closing the back-door). Tester, on live data: across all <b>619 scored listings, no vision key appears in any
+          <code>ScoreResult.metrics</code></b>; vision is attached only AFTER the ranking is frozen.</li>
+        <li><b>⚠ The design's centrepiece was CUT before ship</b> — the Human's explicit <b>"cut + disclose"</b>. §2 specified a soft
+          reliability-aware weight model whose anchors "the Human calibrates on the corpus". It <b>does not exist in the running product</b>:
+          production runs a single engine (<code>vision_ledger_v1</code>) whose <code>room_type</code> carries no per-photo confidence →
+          <code>trust</code> had no input, degenerated to a constant → the "weight" became a static lookup that <b>no surface consumed</b>.
+          The tester put it plainly: <i>"The Human is asked to 'calibrate the §2 anchors' — calibrating them changes nothing."</i> The design
+          doc now carries a post-ship <b>ERRATUM banner</b> (corrected, never rewritten — I6). <b>Revival gate:</b> a confidenced /
+          multi-engine vision setup, so <code>trust</code> has a real signal behind it.</li>
+        <li><b>What actually shipped:</b> discernment expressed as honest <b>coverage</b>, not an active weight model — a coverage hero
+          ("Real interior seen" / "Not clearly shown"), per-photo room labels + grounded captions, card chips, a top-picks footnote.
+          <code>raw_only</code> ("we could not read this photo") is a first-class state: excluded from the coverage arithmetic, never given a
+          fabricated label. The <b>去伪存真 marker is coverage-based, not category-based</b> and heavily suppressed — because
+          <code>other</code> (~31% of the corpus) is often a REAL room, a category-based marker would <b>falsely accuse studios</b>.</li>
+        <li><b>Honest findings at ship (recorded, largely open):</b> the headline <b>oversells</b> — the marker fires on <b>0.9% (1 of 112)</b>,
+          silent by honest design; what shipped is a coverage hero + labels, <b>not an active detector</b>. <b>ROI is lopsided</b> — 0 of the 84
+          welcome-eligible vision listings are <i>confident</i>, so the /welcome positive note is structurally unreachable; the value lives on the
+          <b>detail page (112)</b> and the <b>cards (95)</b>. <b>76 of 112 live captions render a fabricated "…"</b> (a <code>len&lt;280</code>
+          heuristic vs. the engine's exact 300-char cut) — an I2 over-claim of hidden content, still open.</li>
+      </ul>
+    </div>
+
+    <div class="ver point"><h3>G14.1 — Vision on a host without the local media archive · a live-refreshing mine <span class="st merged">merged</span></h3>
+      <div class="meta">Open · two human-specified fixes (<code>6163e65</code> · <code>e0a58ca</code>) · new <code>test_vision_cdn.py</code> + <code>test_mine_live_refresh.py</code> · parent G14</div>
+      <ul>
+        <li><b>The photo SELECTOR and the CACHE KEY are now host-independent.</b> The vision path had assumed a LOCAL image archive —
+          <b>9 <code>local_path IS NOT NULL</code> filters across 5 files</b>. On a host without that archive (Railway) the selector <b>skipped
+          CDN-only photos</b> and the cache key missed already-analyzed images, which would have <b>re-billed</b> them. <b>The critical miss was
+          <code>present.py</code>'s G14 marker DENOMINATOR</b> — fixing the selector alone would have rendered a fabricated
+          <b>"Read 27 of 0"</b> (an I2 violation). Fix: ONE shared <code>store.readable_gallery()</code> predicate at all 9 sites + a
+          host-independent cache fallback on <code>(media_id, engine, model)</code> — safe, because the CDN URLs are content-addressed, so
+          <code>media_id</code> is a stable image identity.</li>
+        <li>The mine now <b>live-refreshes its listing list</b>, keeping up with in-flight captures instead of working from a stale snapshot.
+          <b>Open for the Human (I7):</b> 265 redundant <code>media_vision</code> rows — the script is <b>report-only</b> and the standing
+          recommendation is <b>do not delete</b> (deletion would contradict the store's own append-only I6 note, and every reader already takes
+          the newest row).</li>
+      </ul>
+    </div>
+
+    <div class="ver brain"><h3>G13 — Top Picks recommendation surface + honest score recalibration <span class="st merged">merged · <code>8faad6a</code> · deployed</span></h3>
       <div class="meta">7-child tournament (keep 3) · winner <b>Confidence-Weighted (86)</b> · 190 tests · parent G12</div>
       <ul>
         <li><b>Track B — kill the fake 100s.</b> G11's raw masking over-corrected (77% of listings read fit=100). Replaced with <b>weak
@@ -678,12 +732,28 @@ flowchart TD
     </div>
 
     <div class="panel" style="margin-top:24px">
-      <h3 class="sub-h">Standing backlog — candidate directions for G14+</h3>
+      <h3 class="sub-h">Process-layer fossil — the "orchestra" coordination bylaw (installed → removed)</h3>
+      <p class="desc" style="margin:0 0 8px">Between G13 and G14 a multi-agent <b>coordination bylaw</b> ("orchestra") was installed as a
+        <i>dormant subordinate layer</i> under NORTH_STAR §8 (<code>c2ef2ec</code>): a role roster (manager · architect · coder · tester ·
+        diagnostician · navigator · aide · archivist), a Manager-owned task board, and an append-only coordination audit log, at activation
+        rung <b>R1</b>. It was then <b>removed</b> (<code>f7e1e60</code> — "return to NORTH_STAR §8").</p>
+      <p class="legend">Per §6 the variant is <b>not deleted</b> — it is preserved on the branch <code>orchestra-dormant</code>, alongside the
+        earlier <code>g8-dormant</code> fossil. Its useful residue was kept and lifted out of the bylaw's artifact tree:
+        <code>docs/OPERATIONS.md</code> and the <b>G14 tester verdict</b> (now <code>evolution/G14-tester-verdict.md</code>) — the independent
+        adversarial pass that caught G14's cut centrepiece. <b>NORTH_STAR §8's four ecological niches are once again the operating model.</b>
+        Recorded here because §6 / I6 apply to the system's own record, not only to product variants — a process variant that was tried and
+        set aside is exactly the kind of thing a fossil record exists to remember.</p>
+    </div>
+
+    <div class="panel">
+      <h3 class="sub-h">Standing backlog — candidate directions for G15+</h3>
       <p class="legend">
-        • <b>Wire vision + transit into fit COVERAGE</b> — carefully, via the G8 eval-harness humility test — so the honest fit gains real breadth and the top-N genuinely sharpens.<br>
-        • <b>Preference elicitation (M2)</b> — the preference-learning brain that finally consumes the text + vision data and plugs into the G13 recommendation seam (gated by the eval harness throughout).<br>
-        • <b>Gather reactions</b> — like/reject a set so the eval harness has comparison pairs (the brain can then be measured, and woken if it lifts).<br>
-        • <b>Enrichment depth</b> — per-BBL DHCR join, HPD "show-the-bad", NYC Open-Data; surface this evolution dashboard under Develop.</p>
+        • <b>Close G14's open honesty items</b> — the fabricated caption "…" (76 of 112), single-source <code>shown</code>/<code>gaps</code>, and pin the unpinned honesty guards with regression tests (today a regression would ship green).<br>
+        • <b>Decide the vision weight model</b> — either reintroduce it behind a <b>confidenced / multi-engine</b> vision setup (the recorded revival gate), or leave it fossilized. Do <i>not</i> calibrate the anchors until there is a signal on the other end.<br>
+        • <b>Wire vision + transit into fit COVERAGE</b> — carefully, via the G8 eval-harness humility test — so the honest fit gains real breadth and the top-N genuinely sharpens. <i>(This is the first time vision would cross into the score — the red-line held through G14, so this is a deliberate, gated crossing, not a drift.)</i><br>
+        • <b>Preference elicitation (M2)</b> — the preference-learning brain that finally consumes the text + vision data and plugs into the G13 recommendation seam.<br>
+        • <b>Gather reactions</b> — like/reject a set so the eval harness has comparison pairs (only then can the dormant G8 brain be measured, and woken if it lifts).<br>
+        • <b>Enrichment depth</b> — per-BBL DHCR join, HPD "show-the-bad", NYC Open-Data; surface this dashboard under Develop.</p>
     </div>
   </section>
 </main>

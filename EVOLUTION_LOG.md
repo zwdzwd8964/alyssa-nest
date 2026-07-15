@@ -1027,3 +1027,115 @@ Conventions:
   fit's COVERAGE — carefully, via the G8 eval-harness humility test — so the honest fit gains real breadth and the
   top-N genuinely sharpens → then G14 preference elicitation → the recommendation brain (M1/M2) that plugs into this
   G13 seam.
+
+---
+
+### G14 — Vision → product surfaces: honest photo discernment (read-side only)
+
+- **Generation ID:** G14
+- **Parent version(s):** G13 (`8faad6a`) → lineage `…→G12→G13→G14`. Committed `68f2970`.
+- **Child variants:** none as a scored tournament — an **Open / complement-leaf**. The design (merged from 3
+  architect forks) is `evolution/G14-vision-to-product.md`; the honesty mechanics were **fixed by CODE REALITY,
+  not chosen**. Independently verified by a tester pass (`evolution/G14-tester-verdict.md`, a 7-lens / 39-agent
+  adversarial sweep, every finding re-verified against the shipped code and the live DB).
+- **Mutation description (§5 UX + domain-intelligence, READ-SIDE only):** connect the ALREADY-MINED vision data
+  (the G10 Vision Lab, mined at scale in G12) into the main product surfaces with **photo discernment (去伪存真)** —
+  prioritize the unit's real interior over broker-curated marketing photos — **without touching the fit score**.
+  **$0**: derives from the existing `vision_profile` rollup + `media_vision` rows; no GPT-5 re-mine; writes nothing.
+  New module `nest/vision/present.py`. Touches M5 only (detail hero + per-photo panel + card chips + top-picks
+  footnote + welcome note). **No M1/M2 change.**
+- **Mode:** Open / complement-leaf. North Star **v1.4** + `DATA_COLLECTION_NORTH_STAR.md`; no amendment.
+- **THE BINDING RED-LINE (held, and independently verified):** vision must NEVER influence the fit score or the
+  recommendation ranking (the G10/G13 line the Human has held every generation). `present.py` imports NOTHING from
+  `nest.scoring` / `nest.recommend` and is imported by neither (**INV-1**); every key it emits is namespaced
+  (`rooms_`/`photo_`/`vision_`) and never reuses `coverage`/`confidence`/`known_dims`/`total` — the live metrics keys
+  `recommend.conf_rank` sorts on (**INV-2**, closing the back-door). Tester, on live data: across all **619 scored
+  listings, no vision/room/appeal key appears in any `ScoreResult.metrics`**; app.py attaches vision AFTER the
+  ranking is frozen.
+- **⚠ THE HONEST DEVIATION — the design's centrepiece was CUT before ship.** §2 of the design specified a **soft
+  reliability-aware relevance-weight model** (`weight = NEUTRAL + trust·(anchor − NEUTRAL)`) with anchors "the Human
+  calibrates on the corpus". **It does not exist in the running product.** Production runs a SINGLE engine
+  (`vision_ledger_v1`, the Human's G12 Pick) whose `room_type` carries **no per-photo confidence** → `trust` had no
+  input, degenerated to a constant (0.5) → the "weight" became a static category lookup — and **no surface consumed
+  it** (`grep room_weight nest/` → only the definition). The independent tester put it plainly: *"The Human is asked
+  to 'calibrate the §2 anchors' — calibrating them changes nothing."* With the Human's explicit **"cut + disclose"**,
+  it was cut before ship; the design doc now carries a post-ship **ERRATUM banner** (corrected, never rewritten — I6).
+  **The gate to reintroduce it:** a **confidenced / multi-engine** vision setup, so `trust` has a real signal behind it.
+  Until then, do not calibrate the anchors — there is nothing on the other end.
+- **What shipped** (§2's intent expressed as honest COVERAGE rather than an active weight model):
+  - A coverage **hero** ("Real interior seen" / "Not clearly shown") + per-photo **room labels + grounded captions**
+    on the detail page; **card chips**; a **top-picks footnote**; a **welcome note**.
+  - The **去伪存真 marker is COVERAGE-based, not category-based**, and heavily SUPPRESSED: silent unless we analyzed
+    the WHOLE available gallery (the K=8 prefilter dropped none), `raw_only` is small, `other` does not dominate, and
+    at most one core room could be placed. Its claim is about **OUR label confidence** — never the listing's coverage
+    or the broker's intent — because `other` (~31% of the corpus) is often a REAL room, so a marker that treated
+    `other` as "not interior" would **falsely accuse studios**.
+  - `raw_only` is a first-class "we could not read this photo" state — EXCLUDED from weighting AND from the coverage
+    arithmetic; never swept into a low weight, never given a fabricated label. Missing/empty vision degrades to
+    NOTHING on every surface (never a fabricated label).
+- **Scores (§4):** Gate **PASS** (independently verified). I2: no fabricated room label on live data; absences hedged
+  to our read; `raw_only` never labelled. I5: the marker's claim is scoped to our label confidence. I1/I3: $0, no
+  outbound call. I8 English. **No numeric head-to-head total is recorded — this was not a scored tournament** (not
+  invented here, I2).
+- **Selection result:** **survived** — committed `68f2970`. Tester verdict: **CONDITIONAL PASS** — "functionally
+  sound and the load-bearing constitutional red-line HOLDS under independent verification. No crash, no ranking
+  breach, no live fabrication of a room label."
+- **Honest findings recorded at ship (from the independent tester — open unless noted):**
+  - **The headline oversells what shipped.** The 去伪存真 marker fires on **0.9% (1 of 112 vision listings)** — silent
+    by honest design, because the engine cannot reliably separate an interior room from `other`. What was delivered is
+    a coverage HERO + per-photo labels, **not an active detector**. Name it for what it is.
+  - **ROI is lopsided.** Of 84 welcome-eligible vision listings **0 are confident** → the /welcome positive note is
+    structurally unreachable (0/8 teaser picks); top-picks vision reaches only 2/12 picks. The value lives on the
+    **detail page (112)** and the **listing cards (95)**.
+  - **76 of 112 live captions render a fabricated "…"** — `_tidy_caption`'s `len < 280` heuristic vs. the engine's
+    exact 300-char cut, so a COMPLETE 280–299-char caption gains a false truncation marker, implying hidden content
+    (an I2 over-claim).
+  - A latent mixed-source false "Not clearly shown" (stored rollup vs. live rows; 0 cases today), and several honesty
+    guards **unpinned by tests** — a regression would ship green.
+- **Fossil status:** living. Fossil (recorded, never deleted — I6): the **soft-weight model**
+  (`room_weight` / `ROOM_ANCHORS` / `DEFAULT_TRUST`), cut but preserved with the exact condition that would revive it.
+- **Dependencies / cost:** none. **$0** — no vision API call, no re-mine.
+- **Tests:** `tests/test_g14.py` **18/18**. Full suite **207 passed / 1 failed** — the single failure is
+  `test_routing.py::test_available_requires_key`, an **environmental test-isolation gap** (`NEST_GMAPS_ROUTING_KEY`
+  set in the ambient env), **pre-existing and unrelated to G14** (`present.py` references `routing` zero times).
+- **Human notes:** the Human **redirected the roadmap** — G13's recommendation had pointed at "G14 preference
+  elicitation", but the Human chose to first cash in the vision data already on disk, at $0, and to hold the
+  vision↛score red-line for another generation. On the tester's finding 1 the Human's disposition was
+  **cut + disclose** (not "wire it").
+- **Next-generation recommendation:** fix the caption-ellipsis over-claim + single-source `shown`/`gaps`; pin the
+  unpinned honesty guards with regression tests; then either (a) reintroduce the weight model behind a
+  **confidenced / multi-engine** vision setup, or (b) resume the standing arc — wire vision/transit into the fit's
+  COVERAGE via the G8 eval-harness humility test, then preference elicitation (M2).
+
+---
+
+### G14.1 — Vision on a host without the local media archive · a live-refreshing mine
+
+- **Generation ID:** G14.1 (a point generation on G14)
+- **Parent version(s):** G14 (`68f2970`)
+- **Child variants:** none — two human-specified fixes (Open).
+- **What shipped:**
+  - **`6163e65` — the photo SELECTOR and the CACHE KEY are now host-independent.** The vision path had assumed a
+    LOCAL image archive: **9 `local_path IS NOT NULL` filters across 5 files**. On a host without that archive
+    (Railway), the selector SKIPPED CDN-only photos and the cache key missed already-analyzed images (which would
+    have **re-billed** them). **The critical miss was `present.py`'s G14 marker DENOMINATOR** — fixing the selector
+    alone would have rendered a fabricated **"Read 27 of 0"** (an I2 violation). Fix: ONE shared
+    `store.readable_gallery()` predicate at all 9 sites + a host-independent `get_cached` fallback on
+    `(media_id, engine, model)` — safe because the CDN URLs are content-addressed, so `media_id` is a stable image
+    identity. New `tests/test_vision_cdn.py`; plus `scripts/dedup_media_vision.py` (**REPORT-ONLY by default**).
+  - **`e0a58ca` — the mine live-refreshes its listing list**, so a run keeps up with in-flight captures instead of
+    working from a stale snapshot. New `tests/test_mine_live_refresh.py`.
+- **Selection result:** survived — committed.
+- **Fossil status:** living.
+- **Human notes / OPEN (I7):** `scripts/dedup_media_vision.py` reports **265 redundant `media_vision` rows**. The
+  standing recommendation is **DON'T delete** — deletion would contradict `store.py`'s own append-only (I6) note, and
+  the duplicates are harmless (every reader takes the newest row). The script therefore reports and does not act.
+
+---
+
+> **Process-layer note (not a product generation).** Between G13 and G14 a **coordination bylaw ("orchestra")** was
+> installed as a dormant subordinate layer under NORTH_STAR §8 (`c2ef2ec`, Rung R1) and then **removed** (`f7e1e60`,
+> "return to NORTH_STAR §8"). Per §6 the variant is **not deleted** — it is preserved on the branch
+> `orchestra-dormant`, and its useful residue was kept: `docs/OPERATIONS.md` and the G14 tester verdict, which were
+> lifted out of the bylaw's artifact tree into `evolution/`. NORTH_STAR §8 (the four ecological niches) is once again
+> the operating model. Recorded here because §6/I6 apply to the system's own record, not only to product variants.
