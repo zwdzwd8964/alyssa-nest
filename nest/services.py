@@ -674,3 +674,29 @@ def backfill_llm(repo, settings=None, limit=None) -> dict:
         if res["status"] == "extracted":
             tally["features"] += res["extracted"]
     return tally
+
+
+def backfill_rentstab(repo) -> dict:
+    """Re-apply the DHCR BUILDING-level rent-stab signal over the stored listings ($0, offline).
+
+    The intake enricher only fires at discovery time, so a corpus captured before the DHCR dataset
+    existed carries no signal — this backfills it. Sets ONLY attributes.rentstab_building_signal;
+    NEVER the unit-level is_rent_stabilized column the scorer reads (building != unit, I2). No LLM,
+    no network, no spend. Idempotent (skips a listing whose signal is already current)."""
+    from .enrichment import rentstab
+
+    rentstab.reset_cache()
+    tally = {"listings": 0, "matched": 0}
+    for listing in repo.list_listings():
+        tally["listings"] += 1
+        sig = rentstab.signal_for(listing.address)
+        if not sig:
+            continue
+        attrs = dict(listing.attributes or {})
+        if attrs.get("rentstab_building_signal") == sig:
+            continue
+        attrs["rentstab_building_signal"] = sig
+        listing.attributes = attrs
+        repo.update_listing(listing)
+        tally["matched"] += 1
+    return tally

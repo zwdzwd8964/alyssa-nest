@@ -87,6 +87,32 @@ def card_view(listing, engine=ENGINE):
     return {"rooms_shown": [_humanize(r) for r in shown], "n": len(shown)}
 
 
+# G15 interior-first card reorder. room_type is ~42% noisy, so the reorder is COARSE: only a
+# CONFIDENTLY non-interior label is demoted; 'other' (the largest bucket, often a real interior) and
+# any unlabeled/unread photo stay in the FRONT bucket. Display order ONLY — never a fine ranking.
+_EXTERIOR_BUCKET = frozenset({"exterior", "building_common"})
+
+
+def room_by_media(conn, listing_id, engine=ENGINE):
+    """{media_id: room_type} from the LATEST media_vision row per photo (append-only dedupe)."""
+    latest = {}
+    for r in store.list_listing_vision(conn, listing_id, engine):
+        latest[r.get("media_id")] = r.get("room_type") or ""
+    return latest
+
+
+def interior_first(photos, room_map):
+    """Coarse, STABLE 2-bucket reorder of a listing's OWN photos: interior-ish first, confidently-
+    exterior after; original order preserved within each bucket. Returns a NEW list with the SAME
+    set of photos (never hides, drops, or fine-ranks one). Display order only — never a score/rank
+    input, and only meaningful within a single listing's own gallery."""
+    front, back = [], []
+    for ph in photos:
+        rt = room_map.get(ph.get("media_id"))
+        (back if rt in _EXTERIOR_BUCKET else front).append(ph)
+    return front + back
+
+
 def _month_year(rows):
     stamps = [r.get("analyzed_at") for r in rows if r.get("analyzed_at")]
     if not stamps:

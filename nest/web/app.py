@@ -347,6 +347,35 @@ def _photos_for(repo_, listing, gmap=None, limit=None):
     return photos
 
 
+def _hydrate_cards(r, rows, key="listing"):
+    """G15/G15.2: attach card photos + the four tri-state chips to each list row, AFTER the ranking is
+    frozen (display-only, never a score/rank input).
+
+    Photos are fetched and rendered UNCAPPED (G15.2): the photo-forward preview rotates ALL of a
+    listing's photos, and the 'n / N' counter must state the real total — a CARD_PHOTOS-capped list
+    would make the counter claim a 28-photo gallery has 8 (an I2 over-claim). The extra slides cost
+    nothing on load: only the cover carries a real src, the rest are deferred (data-src) until the
+    rotation or a manual move reaches them. Vision-profiled listings are reordered interior-first;
+    the others keep their original order."""
+    from . import chips as _chips
+    from ..vision import present as _present
+
+    gmap = r.gallery_photos([row[key].id for row in rows], per_limit=None)
+    conn = r._conn()
+    try:
+        for row in rows:
+            listing = row[key]
+            photos = _photos_for(r, listing, gmap=gmap, limit=None)
+            if _present._profile(listing) is not None:
+                photos = _present.interior_first(photos, _present.room_by_media(conn, listing.id))
+            row["photos"] = photos
+            row["vision"] = _present.card_view(listing)
+            row["chips"] = _chips.chip_states(listing)
+            row["gap_count"] = _chips.gap_count(row["chips"])
+    finally:
+        conn.close()
+
+
 # G11 Track A — a no-auth welcome/splash. Comics are auto-discovered from the folder at
 # request time, so the director can drop images in with no code change. Empty folder ->
 # a graceful branded greeting (never a broken image). First-visit greeting is a tiny
@@ -405,15 +434,22 @@ def top_picks_page(request: Request, sort: str = "smart"):
 
     r = repo()
     data = recommend.top_picks(r, n=12, sort=("fit" if sort == "fit" else "smart"))
-    gmap = r.gallery_photos([p["listing"].id for p in data["picks"]], per_limit=CARD_PHOTOS)
-    # G14: attach the read-side vision AFTER the ranking is frozen (recommend never sees it).
+    # G14/G15: attach reordered photos + read-side vision + tri-state chips AFTER the ranking is
+    # frozen (recommend never sees any of it — the boundary red-line).
+    gmap = r.gallery_photos([p["listing"].id for p in data["picks"]], per_limit=None)
     from ..vision import present as _present
+    from . import chips as _chips
     conn = r._conn()
     try:
         for p in data["picks"]:
-            p["photos"] = _photos_for(r, p["listing"], gmap=gmap, limit=CARD_PHOTOS)
-            # the pick footnote renders only rooms_shown/gaps/marker -> skip the per-photo build
-            p["vision"] = _present.listing_view(conn, p["listing"], with_photos=False)
+            listing = p["listing"]
+            photos = _photos_for(r, listing, gmap=gmap, limit=None)
+            if _present._profile(listing) is not None:
+                photos = _present.interior_first(photos, _present.room_by_media(conn, listing.id))
+            p["photos"] = photos[:CARD_PHOTOS]
+            p["vision"] = _present.listing_view(conn, listing, with_photos=False)   # rooms_shown/gaps/marker
+            p["chips"] = _chips.chip_states(listing)
+            p["gap_count"] = _chips.gap_count(p["chips"])
     finally:
         conn.close()
     return templates.TemplateResponse(request, "top_picks.html", _ctx(
@@ -484,15 +520,13 @@ def home(request: Request, status: str = "shortlist",
     page_rows = rows[(page - 1) * PER_PAGE: page * PER_PAGE]
     # gen9.1: hydrate up to CARD_PHOTOS gallery photos per visible card (one batched
     # query), local-first with a CDN fallback — only the paginated slice, never all 619.
-    _gmap = r.gallery_photos([row["listing"].id for row in page_rows], per_limit=CARD_PHOTOS)
-    from ..vision import present as _present            # G14: pure per-card chip (no DB, reads attrs)
-    for row in page_rows:
-        row["photos"] = _photos_for(r, row["listing"], gmap=_gmap, limit=CARD_PHOTOS)
-        row["vision"] = _present.card_view(row["listing"])
+    _hydrate_cards(r, page_rows)   # G15: reordered photos + tri-state chips (post-freeze, display-only)
     qp = [(k, v) for k, v in request.query_params.multi_items() if k != "page"]
     pager = {"page": page, "pages": pages, "total": total, "per_page": PER_PAGE,
              "qs": urlencode(qp), "params": qp, "window": _page_window(page, pages)}
-
+    # G15.2: the photo-forward preview (V2 — hover on desktop, tap on touch) is the Human's Pick and
+    # is now the card's default behavior; the V1 button variant and the try-each toggle are fossilized
+    # (see evolution/G15.2-fossil-V1-button.md). The card carousel always ships the V2 interaction.
     return templates.TemplateResponse(request, "listings.html", _ctx(
         request, rows=page_rows, status=status,
         filters={"price_min": price_min, "price_max": price_max,
@@ -751,15 +785,21 @@ def listing_detail(request: Request, listing_id: int, fb: str = ""):
         return RedirectResponse("/", status_code=303)
     score = r.latest_score(listing_id)
     from ..vision import present as _present
+    from . import chips as _chips
     conn = r._conn()
     try:
         vision = _present.listing_view(conn, listing)   # G14: read-side vision; None when absent
+        photos = _photos_for(r, listing)                # gen9.1: full gallery (local-first)
+        if _present._profile(listing) is not None:      # G15: interior-first display order (order only)
+            photos = _present.interior_first(photos, _present.room_by_media(conn, listing.id))
     finally:
         conn.close()
+    chips = _chips.chip_states(listing)                 # G15: the four tri-state chips (display-only)
     return templates.TemplateResponse(request, "listing_detail.html", _ctx(
         request, listing=listing, score=score,
-        photos=_photos_for(r, listing),            # gen9.1: full gallery (local-first)
+        photos=photos,
         vision=vision,                             # G14: coverage hero + per-photo reads + marker
+        chips=chips, chip_order=_chips.CHIP_ORDER, gap_count=_chips.gap_count(chips),   # G15
         groups=_breakdown_by_tier(score),
         feedback_history=r.list_feedback(listing_id),
         reject_reason=r.latest_reject_reason(listing_id),

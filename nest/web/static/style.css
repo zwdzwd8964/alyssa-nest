@@ -935,3 +935,116 @@ td.unk .cval, dd.unk .cval { color: var(--muted); border-bottom: 1px dotted var(
 .vr-notes .vn-ctx { color: var(--muted); font-size: .74rem; }
 .vr-notes .vn-cue { color: var(--muted); }
 .vr-notes .vn-more { margin: 6px 0 0; font-size: .74rem; color: var(--muted); }
+
+/* ── G15 "See it & know it": tri-state chips + card photo UX (display-only, never a score input) ── */
+/* Material grammar: SOLIDITY = certainty (solid fill = known yes/no; dashed hollow = a "?" family:
+   unknown / unclear / likely). The GLYPH + tint = value. A "?" (dashed, no slash) is therefore
+   structurally un-confusable with a known "no" (solid + slash) — in colour, greyscale, or at icon size. */
+.chiprow { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px; }
+.chip3 { display: inline-flex; align-items: center; gap: 4px; font-size: .7rem; line-height: 1;
+  padding: 3px 7px 3px 6px; border-radius: 999px; text-decoration: none; border: 1px solid transparent; }
+.chip3 .cg { width: 13px; height: 13px; border-radius: 999px; display: inline-flex; align-items: center;
+  justify-content: center; font-size: .62rem; font-weight: 700; flex: 0 0 auto; }
+.chip3 .cl { white-space: nowrap; }
+.chip3.is-yes { background: var(--accent-soft); color: #2f5d36; border-color: #c5ddc9; }
+.chip3.is-yes .cg { background: var(--good); color: #fff; }
+.chip3.is-yes .cg::before { content: "\2713"; }                 /* check */
+.chip3.is-no { background: #edeae6; color: #5c5650; border-color: #ddd6cc; }   /* neutral slate, NOT red */
+.chip3.is-no .cg { background: #8a8078; color: #fff; }
+.chip3.is-no .cg::before { content: "\2715"; }                  /* cross */
+.chip3.is-unknown, .chip3.is-unclear { background: transparent; color: var(--muted); border: 1px dashed #cabfb0; }
+.chip3.is-unknown .cg, .chip3.is-unclear .cg { background: transparent; border: 1px dashed #cabfb0; color: var(--muted); }
+.chip3.is-unknown .cg::before { content: "?"; }
+.chip3.is-unclear .cg::before { content: "~"; }
+.chip3.is-likely { background: #fbf3e7; color: #7a5326; border: 1px dashed #e6c893; }
+.chip3.is-likely .cg { background: linear-gradient(90deg, var(--ok) 50%, transparent 50%); color: #7a5326; border: 1px solid #e6c893; }
+.chip3.is-likely .cg::before { content: "\2248"; }             /* almost-equal: 'likely' */
+
+/* Card carousel: live count badge (top-left, clear of the fit pill/No-fee badge) + single-photo state */
+.ccount { position: absolute; top: 6px; left: 6px; z-index: 2; background: rgba(43, 39, 36, .72);
+  color: #fff; font-size: .68rem; font-weight: 600; padding: 2px 7px; border-radius: 999px; }
+.coveronly { position: absolute; bottom: 6px; left: 6px; z-index: 2; background: rgba(43, 39, 36, .62);
+  color: #fff; font-size: .64rem; padding: 2px 7px; border-radius: 999px; }
+
+/* The ONE per-card capture funnel — a calm doorway, never a wall of per-field nags */
+.completebar { display: flex; align-items: baseline; gap: 6px; margin-top: 8px; padding: 6px 9px;
+  border: 1px dashed var(--line); border-radius: 10px; background: var(--bg); color: var(--muted);
+  font-size: .74rem; text-decoration: none; }
+.completebar:hover { border-color: var(--accent); color: var(--accent); }
+.completebar .cbicon { font-size: .95rem; }
+.completebar .cbtext { font-weight: 600; }
+.completebar .cbsub { margin-left: auto; opacity: .85; }
+
+/* Detail: 'What we know about this unit' + the capture funnel floor */
+.knowrow .know-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.knowrow .know { display: flex; gap: 9px; align-items: flex-start; }
+.knowrow .know .cg { width: 18px; height: 18px; border-radius: 999px; display: inline-flex;
+  align-items: center; justify-content: center; font-size: .72rem; font-weight: 700; flex: 0 0 auto; margin-top: 1px; }
+.knowrow .know.is-yes .cg { background: var(--good); color: #fff; }
+.knowrow .know.is-yes .cg::before { content: "\2713"; }
+.knowrow .know.is-no .cg { background: #8a8078; color: #fff; }
+.knowrow .know.is-no .cg::before { content: "\2715"; }
+.knowrow .know.is-unknown .cg, .knowrow .know.is-unclear .cg { background: transparent; border: 1px dashed #cabfb0; color: var(--muted); }
+.knowrow .know.is-unknown .cg::before { content: "?"; }
+.knowrow .know.is-unclear .cg::before { content: "~"; }
+.knowrow .know.is-likely .cg { background: linear-gradient(90deg, var(--ok) 50%, transparent 50%); color: #7a5326; border: 1px solid #e6c893; }
+.knowrow .know.is-likely .cg::before { content: "\2248"; }
+.knowrow .kn-body { display: flex; flex-direction: column; gap: 2px; }
+.knowrow .kn-label { font-weight: 600; color: var(--ink); }
+.knowrow .kn-cav, .knowrow .kn-ev { font-size: .8rem; color: var(--muted); }
+.knowrow .kn-ev { font-style: italic; }
+.knowrow .kn-capture { font-size: .8rem; color: var(--accent); text-decoration: none; }
+.gallery-note { margin: 6px 0 0; font-size: .82rem; color: var(--muted); }
+.complete .complete-list { list-style: none; margin: 6px 0; padding: 0; display: flex; flex-direction: column; gap: 5px; }
+.complete .complete-list li { font-size: .86rem; color: var(--ink); }
+
+/* ── G15.2: hover/tap photo-forward preview (list card, presentation-only, $0) ── */
+/* (.lmedia .ctrack already carries the slide transition — no duplicate here.) */
+/* V2 (the Human's Pick) is the shipped interaction; the V1 button + try-each toggle are fossilized
+   (see evolution/G15.2-fossil-V1-button.md). The active cue is keyed on the .photofwd STATE (not a
+   button), so it reads correctly for hover/tap: the n/N counter turns accent while photo-forward. */
+.lcard.photofwd .ccount { background: var(--accent); }
+@media (prefers-reduced-motion: reduce) { .carousel .ctrack { transition: none; } }
+
+/* ── G15.2: the photo-forward card ─────────────────────────────────────────────
+   Activating a card re-proportions it IN PLACE: ~80% photo / ~20% a persistent
+   essentials strip. The card's outer box never changes (JS locks its height first),
+   so the grid never reflows.
+
+   THE BINDING I2 CONSTRAINT: a pretty photo may NEVER cover a red flag. The strip
+   ALWAYS keeps the honesty marker (.lredflag + the 'unverified' sup inside .lprice),
+   the rent, the area/specs, and the address link. Only the fit pill, the four
+   attribute chips, the coverage line and the extras recede — and they come back the
+   instant the state exits. The ratio is a tunable anchor (the Human may re-Pick it). */
+.lcard { --pf-photo: 80%; --pf-strip: 20%; }
+@media (max-width: 560px) { .lcard { --pf-photo: 70%; --pf-strip: 30%; } }
+
+.lcard.photofwd { transform: translateY(-2px); }        /* keep the hover lift: moving the
+   card on activation would shift the hit-test geometry under V2's pointerenter and oscillate. */
+.lcard.photofwd .lmedia { flex: 0 0 var(--pf-photo); aspect-ratio: auto; min-height: 0; }
+.lcard.photofwd .lbody { flex: 0 0 var(--pf-strip); overflow: hidden; padding: 7px 12px 8px; gap: 1px; }
+
+/* Recede while photo-forward (all return on exit) — never the honesty marker. */
+.lcard.photofwd .lfit,
+.lcard.photofwd .lhood,
+.lcard.photofwd .lseen,
+.lcard.photofwd .chiprow,
+.lcard.photofwd .lupfront,
+.lcard.photofwd .completebar,
+.lcard.photofwd .lfoot,
+.lcard.photofwd details.fold,
+.lcard.photofwd .dupsug { display: none; }
+
+/* The persistent essentials strip: compact so it stays legible inside ~20%. */
+.lcard.photofwd .lprice { font-size: 1.02rem; line-height: 1.2; }
+.lcard.photofwd .laddr { font-size: .8rem; line-height: 1.25; white-space: nowrap;
+  overflow: hidden; text-overflow: ellipsis; }
+.lcard.photofwd .lspecs { font-size: .72rem; }
+.lcard.photofwd .lredflag { font-size: .72rem; line-height: 1.2; white-space: nowrap;
+  overflow: hidden; text-overflow: ellipsis; }
+
+/* The honesty marker LEADS the strip. The strip is a fixed ~20% with overflow:hidden, so whatever
+   sits last can be clipped off the bottom — and .lredflag naturally renders AFTER the address. Giving
+   it order:-1 guarantees the red flag is the one line that can never be the one that falls off: a
+   pretty photo must never cover a red flag (I2 — this generation's binding constraint). */
+.lcard.photofwd .lredflag { order: -1; font-weight: 600; }

@@ -1,0 +1,10 @@
+# DHCR Rent Stabilized Building List — ILLUSTRATIVE SAMPLE, not the real dataset.
+# Replace by dropping the real public DHCR/DOF "Rent Stabilized Building List" (CSV) locally and
+# rebuilding: `python -c "from nest.enrichment import rentstab; rentstab.build_from_csv('<path>')"`.
+# The building-level join key is the canonical street address (normalize.canonical_address); flexible
+# column aliases mean the real file usually loads unedited. These sample rows are for pipeline
+# demonstration + tests only — they intentionally do not name real buildings.
+address,borough,units,as_of
+100 Sample Avenue,Manhattan,42,2023
+250 Example Street,Brooklyn,18,2023
+77 Demonstration Boulevard,Queens,120,2023

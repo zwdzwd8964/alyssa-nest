@@ -134,18 +134,27 @@
       <article class="lcard {{ 'blocked' if s and s.blocked else '' }} {{ 'fossil' if l.status == 'rejected' else '' }}">
         <div class="lmedia">
           {% if row.photos %}
-          <div class="carousel" data-n="{{ row.photos|length }}">
+          <div class="carousel" data-n="{{ row.photos|length }}" data-preview="v2">
             <div class="ctrack">
               {% for ph in row.photos %}
               <a class="cslide" href="/listings/{{ l.id }}" tabindex="{{ 0 if loop.first else -1 }}">
-                <img src="{{ ph.local or ph.url }}" data-fallback="{{ ph.url }}" loading="lazy" alt="listing photo {{ loop.index }}">
+                {% if loop.first %}
+                <img src="{{ ph.local or ph.url }}" data-fallback="{{ ph.url }}" loading="eager" alt="listing photo {{ loop.index }}">
+                {% else %}{# G15.1: non-cover photos load on activation only (rotate/nav), never on page load #}
+                <img src="data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==" data-src="{{ ph.local or ph.url }}" data-fallback="{{ ph.url }}" loading="lazy" alt="listing photo {{ loop.index }}">
+                {% endif %}
               </a>
               {% endfor %}
             </div>
             {% if row.photos|length > 1 %}
+            <span class="ccount"><span class="ci">1</span> / {{ row.photos|length }}</span>
             <button type="button" class="cnav prev" aria-label="Previous photo">&#8249;</button>
             <button type="button" class="cnav next" aria-label="Next photo">&#8250;</button>
+            {% if row.photos|length <= 8 %}{# G15.2: galleries reach ~28 — past 8 the honest 'n / N' counter carries the position #}
             <div class="cdots">{% for ph in row.photos %}<i{% if loop.first %} class="on"{% endif %}></i>{% endfor %}</div>
+            {% endif %}
+            {% elif row.photos[0].media_id is none %}
+            <span class="coveronly" title="Only the search thumbnail so far — capture the detail page for the full gallery">Cover photo only</span>
             {% endif %}
           </div>
           {% else %}<a class="noimg" href="/listings/{{ l.id }}">&#127961;</a>{% endif %}
@@ -173,6 +182,13 @@
           <div class="lhood">{{ ptype or '' }}{% if ptype and l.neighborhood %} &middot; {% endif %}{{ l.neighborhood }}</div>
           {% if row.vision and row.vision.rooms_shown %}
             <div class="lseen" title="Interior rooms our photo read identified — a neutral note, never part of the fit score">&#127968; Seen inside: {{ row.vision.rooms_shown[:3]|join(' · ') }}{% if row.vision.n > 3 %} +{{ row.vision.n - 3 }}{% endif %}</div>
+          {% endif %}
+          {% if row.chips %}
+          <div class="chiprow">
+            {% for c in row.chips.values() %}
+            <a class="chip3 is-{{ c.state }}" href="/listings/{{ l.id }}{{ '#complete' if c.state in ['unknown','unclear','likely'] else '' }}" title="{{ c.label }}"><span class="cg" aria-hidden="true"></span><span class="cl">{{ c.name }}</span></a>
+            {% endfor %}
+          </div>
           {% endif %}
           {% if s and s.metrics.get('upfront_cost') %}
             <div class="lupfront">Move-in &asymp; {{ s.metrics.get('upfront_cost')|money }}</div>{% endif %}
@@ -204,6 +220,14 @@
             <span class="lbroker">{{ l.attributes.get('listed_by') or '' }}</span>
             <label class="cmp"><input type="checkbox" name="ids" value="{{ l.id }}"> compare</label>
           </div>
+          {% set thumb_only = row.photos and row.photos[0].media_id is none %}
+          {% if (row.gap_count and row.gap_count > 0) or thumb_only %}
+          <a class="completebar" href="/listings/{{ l.id }}#complete">
+            <span class="cbicon" aria-hidden="true">&#8853;</span>
+            <span class="cbtext">Complete this listing</span>
+            <span class="cbsub">{% if row.gap_count %}{{ row.gap_count }} detail{{ 's' if row.gap_count != 1 }} unknown{% endif %}{% if thumb_only %}{{ ' · ' if row.gap_count }}cover photo only{% endif %}</span>
+          </a>
+          {% endif %}
         </div>
       </article>
     {% endfor %}

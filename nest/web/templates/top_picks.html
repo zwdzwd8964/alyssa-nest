@@ -75,6 +75,13 @@
         {% if p.caveat %}<span class="tp-caveat">{{ p.caveat }}</span>{% endif %}
         {% if p.db_unverified %} <span class="tp-badge" title="A deal-breaker (e.g. walk-up floor, bedroom window) is unconfirmed">deal-breaker unverified</span>{% endif %}
       </div>
+      {% if p.chips %}
+      <div class="chiprow">
+        {% for c in p.chips.values() %}
+        <a class="chip3 is-{{ c.state }}" href="/listings/{{ l.id }}{{ '#complete' if c.state in ['unknown','unclear','likely'] else '' }}" title="{{ c.label }}"><span class="cg" aria-hidden="true"></span><span class="cl">{{ c.name }}</span></a>
+        {% endfor %}
+      </div>
+      {% endif %}
       {% if p.vision and (p.vision.rooms_shown or p.vision.marker) %}
       <div class="tp-seen" title="A neutral note about our photo read — it never affects the fit score or where this ranks">&#127968; Photos:{% if p.vision.rooms_shown %} seen inside {{ p.vision.rooms_shown[:3]|join(' · ') }}{% endif %}{% if p.vision.gaps %} &middot; not clearly shown {{ p.vision.gaps[:2]|join(' · ') }}{% endif %}{% if p.vision.marker %} <span class="tp-seen-mk">&#9680; {{ p.vision.marker.compact }}</span>{% endif %}</div>
       {% endif %}

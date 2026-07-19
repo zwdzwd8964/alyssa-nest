@@ -135,21 +135,131 @@
 
     document.addEventListener('DOMContentLoaded', function () {
       // ---- list / map-card mini carousels ----
+      var reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      var photoFwdExits = [];    // G15.2: every photo-forward card's exit, for the resize guard below
       document.querySelectorAll('.carousel').forEach(function (car) {
         var track = car.querySelector('.ctrack');
         var n = parseInt(car.dataset.n, 10) || 1, i = 0;
         var dots = car.querySelectorAll('.cdots i');
         var slides = car.querySelectorAll('.cslide');
-        function go(d) {
-          i = (i + d + n) % n;
-          if (track) track.style.transform = 'translateX(-' + (i * 100) + '%)';
-          dots.forEach(function (x, k) { x.classList.toggle('on', k === i); });
-          slides.forEach(function (s, k) { s.tabIndex = (k === i ? 0 : -1); });
+        var ci = car.querySelector('.ccount .ci');       // G15: live '1 / n' count badge
+        var x0 = null, y0 = null, moved = false;
+        function loadSlide(k) {                          // G15.1: load a deferred (data-src) photo on demand
+          var s = slides[k]; if (!s) return;
+          var img = s.querySelector('img');
+          if (img && img.dataset.src) { img.src = img.dataset.src; img.removeAttribute('data-src'); }
         }
+        function goTo(k) {
+          i = (k + n) % n;
+          loadSlide(i);
+          if (track) track.style.transform = 'translateX(-' + (i * 100) + '%)';
+          dots.forEach(function (x, j) { x.classList.toggle('on', j === i); });
+          slides.forEach(function (s, j) { s.tabIndex = (j === i ? 0 : -1); });
+          if (ci) ci.textContent = i + 1;
+        }
+        function go(d) { goTo(i + d); }
         var pv = car.querySelector('.cnav.prev'), nx = car.querySelector('.cnav.next');
-        if (pv) pv.addEventListener('click', function (e) { e.preventDefault(); e.stopPropagation(); go(-1); });
-        if (nx) nx.addEventListener('click', function (e) { e.preventDefault(); e.stopPropagation(); go(1); });
+        // G15.1: an explicit manual move WINS over the auto-preview — pause it (keeping the frame the
+        // user chose) rather than letting the next rotate tick yank them back into the 3-photo cycle.
+        if (pv) pv.addEventListener('click', function (e) { e.preventDefault(); e.stopPropagation(); pauseRotate(); go(-1); });
+        if (nx) nx.addEventListener('click', function (e) { e.preventDefault(); e.stopPropagation(); pauseRotate(); go(1); });
+        // G15 mobile swipe: a horizontal drag flips photos; a vertical-dominant gesture passes
+        // through to page scroll; a horizontal swipe cancels the slide's anchor-click navigation.
+        if (n > 1 && track) {
+          track.addEventListener('touchstart', function (e) {
+            x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; moved = false;
+          }, { passive: true });
+          track.addEventListener('touchmove', function (e) {
+            if (x0 === null) return;
+            var dx = e.touches[0].clientX - x0, dy = e.touches[0].clientY - y0;
+            if (Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy)) moved = true;
+          }, { passive: true });
+          track.addEventListener('touchend', function (e) {
+            if (x0 === null) return;
+            var dx = e.changedTouches[0].clientX - x0;
+            if (Math.abs(dx) > 40) { pauseRotate(); go(dx < 0 ? 1 : -1); }   // a swipe is a manual move
+            x0 = null; y0 = null;
+          }, { passive: true });
+          track.addEventListener('click', function (e) {
+            // stopIMMEDIATEPropagation: a swipe must cancel BOTH the anchor navigation AND the V2
+            // tap-to-rotate listener registered on this same node (stopPropagation would not).
+            if (moved) { e.preventDefault(); e.stopImmediatePropagation(); moved = false; }
+          }, true);
+        }
+
+        // ---- G15.2 (supersedes G15.1's interaction): activating a card goes PHOTO-FORWARD — the card
+        // re-proportions IN PLACE to ~80/20 (photo / a persistent essentials strip that always keeps the
+        // honesty marker, rent, address, area, the link and the honest n/N counter) and rotates ALL of
+        // the listing's photos in G15's interior-first order, looping. Only real photos: a <2-photo card
+        // never activates. prefers-reduced-motion disables the rotation; manual controls always work. ----
+        var preview = car.dataset.preview || '';
+        var card = car.closest ? car.closest('.lcard') : null;
+        var rotTimer = null;
+        function enterPhotoForward() {
+          // Lock the card's CURRENT height BEFORE re-proportioning, so the outer box cannot change and
+          // the grid never reflows (the design's no-layout-jump constraint). getBoundingClientRect is
+          // fractional — offsetHeight rounds, and the grid's 1fr columns make the true height fractional,
+          // so a rounded lock would itself nudge the row the lock exists to protect.
+          if (card && !card.classList.contains('photofwd')) {
+            card.style.height = card.getBoundingClientRect().height + 'px';
+            card.classList.add('photofwd');
+          }
+        }
+        function exitPhotoForward() {
+          if (card) { card.classList.remove('photofwd'); card.style.height = ''; }
+        }
+        function startRotate() {
+          if (n < 2 || rotTimer) return;
+          enterPhotoForward();                            // photo-forward even under reduced motion...
+          loadSlide(0); loadSlide(1);                     // progressive: the current frame + one ahead
+          if (reduceMotion) return;                       // ...but never AUTO-rotate for those users
+          car.classList.add('rotating');
+          rotTimer = setInterval(function () {
+            goTo((i + 1) % n);                            // ALL photos, looping (never a top-3 slice)
+            loadSlide((i + 1) % n);                       // stream the NEXT one — never a whole-gallery burst
+          }, 1200);
+        }
+        function pauseRotate() {                          // stop previewing but KEEP the current frame
+          if (rotTimer) { clearInterval(rotTimer); rotTimer = null; }
+          car.classList.remove('rotating');
+        }
+        function stopRotate() {
+          pauseRotate();
+          exitPhotoForward();                             // the full card (fit, chips, coverage) returns
+          goTo(0);                                        // deactivation returns to the cover photo
+        }
+        function toggleRotate() { if (rotTimer || (card && card.classList.contains('photofwd'))) { stopRotate(); } else { goTo(0); startRotate(); } }
+        // V2 (the Human's Pick) is wired UNCONDITIONALLY — including under prefers-reduced-motion, where
+        // the photo-forward state still works and only the auto-rotation is refused (startRotate returns
+        // before arming the interval). The V1 button variant is fossilized (removed) — see
+        // evolution/G15.2-fossil-V1-button.md. NOTE: `preview` is always 'v2' now (the .carousel hardcodes
+        // data-preview="v2"); the guard is NOT live variant selection — it is the retained interaction
+        // contract, kept so re-introducing a variant later is a one-line change.
+        if (n >= 2 && preview === 'v2') {
+          photoFwdExits.push(function () { if (card && card.classList.contains('photofwd')) stopRotate(); });
+          car.addEventListener('pointerenter', function (e) { if (e.pointerType === 'mouse') startRotate(); });
+          car.addEventListener('pointerleave', function (e) { if (e.pointerType === 'mouse') stopRotate(); });
+          var touchTap = false;                            // touch: tap the photo to start, tap again to stop
+          track.addEventListener('pointerdown', function (e) { touchTap = (e.pointerType === 'touch'); }, { passive: true });
+          track.addEventListener('click', function (e) {
+            if (touchTap && !moved) { e.preventDefault(); e.stopPropagation(); toggleRotate(); }
+            touchTap = false;
+          }, true);
+        }
       });
+
+      // G15.2: the photo-forward height lock is measured ONCE at activation. A resize / zoom /
+      // orientation change re-columns .lgrid and re-stretches the row, which would leave a locked card
+      // pinned at a stale height — inverting the no-reflow invariant and letting the fixed strip clip
+      // the essentials. Exit photo-forward on resize rather than render a stale, clipping card.
+      if (photoFwdExits.length) {
+        var pfResize = null;
+        function exitAllPhotoForward() { photoFwdExits.forEach(function (fn) { fn(); }); }
+        window.addEventListener('resize', function () {
+          clearTimeout(pfResize); pfResize = setTimeout(exitAllPhotoForward, 150);
+        });
+        window.addEventListener('orientationchange', exitAllPhotoForward);
+      }
 
       // ---- detail-page gallery (main + thumbnail strip) ----
       document.querySelectorAll('.gallery').forEach(function (g) {

@@ -32,6 +32,28 @@
     </div>
     {% endif %}
   </section>
+  {% if photos|length == 1 and photos[0].media_id is none %}
+  <p class="gallery-note">Only the search thumbnail so far — <a href="#complete">capture the detail page</a> to load the full gallery.</p>
+  {% endif %}
+  {% endif %}
+
+  {% if chips %}
+  <section class="panel knowrow">
+    <h3>What we know about this unit</h3>
+    <ul class="know-list">
+      {% for c in chips.values() %}
+      <li class="know is-{{ c.state }}">
+        <span class="cg" aria-hidden="true"></span>
+        <div class="kn-body">
+          <span class="kn-label">{{ c.label }}</span>
+          {% if c.state == 'likely' %}<span class="kn-cav">building-level signal — confirm this unit with DHCR</span>{% endif %}
+          {% if c.focus == 'pet' and c.state in ['yes','no','unclear'] and c.evidence %}<span class="kn-ev">&ldquo;{{ c.evidence }}&rdquo;</span>{% endif %}
+          {% if c.state in ['unknown','unclear','likely'] %}<a class="kn-capture" href="#complete">Capture to confirm &rarr;</a>{% endif %}
+        </div>
+      </li>
+      {% endfor %}
+    </ul>
+  </section>
   {% endif %}
 
   {% if vision %}
@@ -143,6 +165,22 @@
       </ul>
       {% endif %}
     {% endfor %}
+  </section>
+  {% endif %}
+
+  {% set thumb_only = photos and photos|length == 1 and photos[0].media_id is none %}
+  {% if chips and (gap_count or thumb_only) %}
+  <section class="panel complete" id="complete">
+    <h3>Complete this listing</h3>
+    <p class="fine">Nest only shows what&rsquo;s been captured — here&rsquo;s what&rsquo;s still unknown for this place.
+      Fill a gap and its chip flips from &ldquo;?&rdquo; to a confirmed &check; or &cross;.</p>
+    <ul class="complete-list">
+      {% if thumb_only %}<li>&#9744; <b>Photos</b> — only the search thumbnail so far; capture the detail page for the full gallery.</li>{% endif %}
+      {% for c in chips.values() %}{% if c.state in ['unknown','unclear','likely'] %}
+      <li>&#9744; <b>{{ c.name }}</b> — {% if c.focus == 'pet' %}needs a read of the listing text{% elif c.state == 'likely' %}building is on the DHCR list; this unit is not confirmed{% else %}not captured yet{% endif %}.</li>
+      {% endif %}{% endfor %}
+    </ul>
+    {% if listing.url %}<p class="fine"><a href="{{ listing.url }}" target="_blank" rel="noopener">Open the source listing &#8599;</a> to capture its detail page.</p>{% endif %}
   </section>
   {% endif %}
 
