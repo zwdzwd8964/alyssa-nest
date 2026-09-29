@@ -47,14 +47,27 @@ def building_slug(url, address=None):
     return None
 
 
+# G15.3: StreetEasy ROUTE keywords that can follow a building slug but are never a
+# unit. ``/building/<slug>/rental/<listing-id>`` is a real URL shape (a building-level
+# listing with no unit in the path); reading its "rental" segment as the unit minted
+# one fake "rental" unit per building and filed unrelated listings under it. "sale" /
+# the plurals are the same route family, kept here so a sale URL can never do it too.
+ROUTE_SEGMENTS = frozenset({"rental", "rentals", "sale", "sales"})
+
+
 def unit_number(url, address=None):
     """The unit segment: /building/<slug>/<unit> -> '<unit>', else the '#4D' suffix
     of an address. Lower-cased and trimmed. None when no unit is expressed (a
-    whole-building or bare-rental listing) — an honest unknown, never fabricated."""
+    whole-building or bare-rental listing) — an honest unknown, never fabricated.
+
+    G15.3: a route keyword in the unit position (``/building/<slug>/rental/<id>``)
+    is NOT a unit — it falls through to the address suffix, else None."""
     if url:
         m = re.search(r"/building/[^/?#]+/([^/?#]+)", url)
         if m:
-            return m.group(1).split("?")[0].strip().lower() or None
+            seg = m.group(1).split("?")[0].strip().lower()
+            if seg and seg not in ROUTE_SEGMENTS:
+                return seg
     if address:
         m = re.search(r"#\s*([A-Za-z0-9\-]+)", str(address))
         if m:
