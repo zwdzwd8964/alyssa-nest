@@ -1,6 +1,6 @@
 """Deduplication (G4 Track A) — pure, honesty-first.
 
-The director asked for LOOSE detection ("宁多勿漏") AND collapse-into-one-card.
+The director asked for LOOSE detection ("better to over-flag than miss one") AND collapse-into-one-card.
 Applied naïvely that would HIDE a genuinely different apartment behind another —
 a breach of honesty (I2). The resolution, encoded here: **detection is loose, the
 ACTION is confidence-gated.** This module only NOTICES (buckets) and JUDGES

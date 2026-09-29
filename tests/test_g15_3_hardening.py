@@ -419,3 +419,23 @@ def test_the_login_page_keeps_the_target_group_and_has_no_nested_login_link(lock
     plain = locked.get("/login", headers=html).text                 # next=/ -> the Places group
     assert 'data-group="places"' in plain
     assert ">Log in</a>" in locked.get("/", headers=html).text     # other pages still offer it
+
+
+# ---------------------------------------------------------------------------
+# I8: every shipped file is English
+# ---------------------------------------------------------------------------
+def test_no_cjk_text_in_the_app_the_extension_or_the_tests():
+    import re
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parent.parent
+    cjk = re.compile("[%s-%s%s-%s%s-%s]" % tuple(map(chr, (0x3000, 0x9FFF, 0xAC00, 0xD7AF, 0xFF00, 0xFFEF))))   # CJK, Hangul, full-width forms
+    hits = []
+    for sub in ("nest", "extension", "tests"):
+        for f in (root / sub).rglob("*"):
+            if f.suffix not in (".py", ".html", ".js", ".css", ".json") or "__pycache__" in f.parts:
+                continue
+            for n, line in enumerate(f.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
+                if cjk.search(line):
+                    hits.append(f"{f.relative_to(root)}:{n}")
+    assert not hits, hits
