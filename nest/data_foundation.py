@@ -772,7 +772,7 @@ def fix_route_unit_attributes(conn):
     return fixed
 
 
-def run_g15_3_migration(conn, force=False):
+def run_g15_3_migration(conn, force=False, backup=None):
     """G15.3 — the ONE-TIME startup pass, gated by a settings marker (the
     ``_NO_FEE_MARKER`` pattern): (1) re-link listings off fake route-keyword units and
     copy their history, (2) correct a fabricated route-keyword unit attribute, (3)
@@ -780,7 +780,11 @@ def run_g15_3_migration(conn, force=False):
     re-run changes nothing); ONE transaction — a failure rolls back and leaves the
     marker unset, so the next start retries. Logs one decision_log 'migration' entry
     with the counts and sets G15_3_RESCORE_PENDING when anything changed (the caller
-    rescores). Returns a report dict; ``{"gated": True, ...}`` once already applied."""
+    rescores). Returns a report dict; ``{"gated": True, ...}`` once already applied.
+
+    ``backup`` is the pre-migration safety copy the startup step took
+    (``services.backup_database``: {path, bytes, ...}) or None; its path and size are
+    recorded in the decision_log entry so the Human can find it (I5/I6)."""
     marker = conn.execute("SELECT value FROM settings WHERE key = ?",
                           (G15_3_MARKER,)).fetchone()
     if marker is not None and not force:
@@ -809,14 +813,17 @@ def run_g15_3_migration(conn, force=False):
              f"[estimate, {WALK_RULE}], application fee {counts['application_fee']}); "
              f"re-linked {len(relink['relinked'])} listings off fake route-keyword units "
              f"(copied {relink['history_copied']} history rows); corrected "
-             f"{len(unit_attr_fixed)} fabricated unit attributes. Fill-only (I2).",
+             f"{len(unit_attr_fixed)} fabricated unit attributes. Fill-only (I2)."
+             + (f" Safety backup first: {backup['path']} ({backup['bytes']:,} bytes)."
+                if backup else ""),
              payload={"counts": counts, "listings_changed": len(touched),
                       "listing_ids": {t: ids for t, ids in signals.items() if ids},
                       "relinked": relink["relinked"],
                       "history_copied": relink["history_copied"],
                       "history_unattributed": relink["history_unattributed"],
                       "unit_attr_fixed": unit_attr_fixed,
-                      "walk_rule": WALK_RULE, "forced": bool(force)})
+                      "walk_rule": WALK_RULE, "forced": bool(force),
+                      "backup": dict(backup) if backup else None})
         conn.commit()
     except Exception:
         conn.rollback()

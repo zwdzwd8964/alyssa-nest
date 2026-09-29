@@ -724,12 +724,101 @@ def backfill_rentstab(repo) -> dict:
 # ---------------------------------------------------------------------------
 # G15.3 — the one-time startup derivation of scoring signals (never blocks boot)
 # ---------------------------------------------------------------------------
+# The Human's decision (2026-09-29): take a consistent safety copy of the live database
+# BEFORE the one-time migration first changes anything. The copy lands on the data
+# volume (config.DATA_DIR respects NEST_DATA_DIR, so on Railway it is /data/backups).
+G15_3_BACKUP_LABEL = "g15.3"
+# Free space that must REMAIN after the copy: at least the database's own size (so the
+# live DB can still journal a large transaction and grow) and never under 32 MiB. With
+# the production numbers (83 MB DB, 345 MB free) the copy needs 166 MB and goes ahead;
+# a migration that keeps failing can therefore never fill the volume with retry copies.
+BACKUP_MIN_RESERVE = 32 * 1024 * 1024
+
+
+def backup_database(conn, label: str) -> dict:
+    """Write a consistent copy of the database behind ``conn`` to
+    ``<DATA_DIR>/backups/nest.pre-<label>-<UTC YYYYmmdd-HHMMSS>.db`` with the SQLite
+    online-backup API (a point-in-time snapshot even while the app is live), then verify
+    that the copy opens and holds the same number of listings.
+
+    Refuses up front (OSError) when the volume would be left with less free space than
+    BACKUP_MIN_RESERVE / the database's own size. A failed or unverifiable copy is
+    removed (a half-written file only wastes the space it ran short of) and the error is
+    re-raised. Returns {path, bytes, listings, created_at}. Never touches a DB row."""
+    import shutil
+    import sqlite3
+    from datetime import datetime, timezone
+    from pathlib import Path
+
+    from . import config
+
+    backups = Path(config.DATA_DIR) / "backups"
+    backups.mkdir(parents=True, exist_ok=True)
+    now = datetime.now(timezone.utc)
+    stamp = now.strftime("%Y%m%d-%H%M%S")
+    dest = backups / f"nest.pre-{label}-{stamp}.db"
+    n = 1
+    while dest.exists():                              # two starts within the same second
+        dest = backups / f"nest.pre-{label}-{stamp}-{n}.db"
+        n += 1
+
+    expected = (int(conn.execute("PRAGMA page_size").fetchone()[0])
+                * int(conn.execute("PRAGMA page_count").fetchone()[0]))
+    free = shutil.disk_usage(str(backups)).free
+    reserve = max(expected, BACKUP_MIN_RESERVE)
+    if free - expected < reserve:
+        raise OSError(f"not enough free space for a safety backup: {free} bytes free, the copy "
+                      f"needs {expected} and {reserve} must remain for the live database")
+    source_listings = int(conn.execute("SELECT COUNT(*) FROM listings").fetchone()[0])
+
+    target = None
+    try:
+        target = sqlite3.connect(str(dest))
+        conn.backup(target)
+        copied = int(target.execute("SELECT COUNT(*) FROM listings").fetchone()[0])
+        target.close()
+        target = None
+        if copied != source_listings:
+            raise RuntimeError(f"safety backup mismatch: {copied} of {source_listings} listings copied")
+    except BaseException:
+        if target is not None:
+            try:
+                target.close()
+            except Exception:
+                pass
+        try:
+            dest.unlink()
+        except OSError:
+            pass
+        raise
+    return {"path": str(dest), "bytes": dest.stat().st_size, "listings": source_listings,
+            "created_at": now.isoformat(timespec="seconds")}
+
+
+def _g15_3_needs_backup(conn) -> bool:
+    """True only while the one-time migration is still due (no marker) AND there is
+    something to protect (the listings table has rows)."""
+    from . import data_foundation
+
+    if conn.execute("SELECT 1 FROM settings WHERE key = ?",
+                    (data_foundation.G15_3_MARKER,)).fetchone() is not None:
+        return False
+    return conn.execute("SELECT EXISTS (SELECT 1 FROM listings)").fetchone()[0] == 1
+
+
 def run_g15_3_startup(repo: Repository) -> dict:
     """Run the marker-gated G15.3 migration (``data_foundation.run_g15_3_migration``)
     and, when it changed anything, re-score every listing so the derived signals take
     effect. Called from the web app's lifespan on every start: after the first run it
     is a cheap no-op (the marker gate). The rescore is tracked by its own pending flag,
     cleared only after it succeeds, so a crash in between retries it on the next start.
+
+    Before the migration's first real run (no marker yet, listings present) a safety copy
+    of the live database is taken (``backup_database``); its path and size are recorded
+    in the migration's decision_log entry. If that copy fails for ANY reason (disk full,
+    permissions, ...) the migration is DEFERRED: nothing is changed on this start, the
+    failure is logged, the app starts normally, and the next start retries. Once the
+    marker is set no backup is ever taken again.
 
     NEVER raises — a failure is logged (Python logging + a best-effort decision_log
     'migration' entry, I6) and reported, and the app still starts. A failed migration
@@ -739,11 +828,31 @@ def run_g15_3_startup(repo: Repository) -> dict:
 
     from . import data_foundation
 
+    log = logging.getLogger("nest")
     report: dict = {}
     try:
         conn = repo._conn()
         try:
-            report = data_foundation.run_g15_3_migration(conn)
+            backup = None
+            if _g15_3_needs_backup(conn):
+                try:
+                    backup = backup_database(conn, G15_3_BACKUP_LABEL)
+                except Exception as exc:
+                    log.exception("G15.3 safety backup failed; the migration is deferred to the next start")
+                    try:
+                        repo.log_decision(DecisionLog(
+                            event_type="migration",
+                            summary=("G15.3 migration DEFERRED: the pre-migration safety backup failed, "
+                                     f"so nothing was changed — will retry on next start: {exc!r}")[:500],
+                            payload={"stage": "backup", "deferred": True, "error": repr(exc)[:500]},
+                        ))
+                    except Exception:
+                        pass
+                    return {"deferred": True, "stage": "backup", "error": repr(exc)}
+                log.info("G15.3 safety backup written: %s (%s bytes)", backup["path"], backup["bytes"])
+            report = data_foundation.run_g15_3_migration(conn, backup=backup)
+            if backup:
+                report["backup"] = backup
         finally:
             conn.close()
         if repo.get_settings().get(data_foundation.G15_3_RESCORE_PENDING):
@@ -752,7 +861,7 @@ def run_g15_3_startup(repo: Repository) -> dict:
         return report
     except Exception as exc:                          # boot must survive a bad migration
         stage = "rescore" if report else "migration (rolled back)"
-        logging.getLogger("nest").exception("G15.3 startup %s failed", stage)
+        log.exception("G15.3 startup %s failed", stage)
         try:
             repo.log_decision(DecisionLog(
                 event_type="migration",

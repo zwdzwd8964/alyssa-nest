@@ -437,7 +437,7 @@ def test_capture_route_rescores_after_the_derivation(repo, monkeypatch):
 
 # --- the lifespan hook can never keep the app from starting ----------------------
 def test_lifespan_survives_a_failing_migration(repo, monkeypatch):
-    def boom(conn, force=False):
+    def boom(conn, force=False, backup=None):
         raise RuntimeError("synthetic migration failure")
     monkeypatch.setattr(df, "run_g15_3_migration", boom)
     from nest.web.app import app

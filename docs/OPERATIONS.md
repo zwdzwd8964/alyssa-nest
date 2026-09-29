@@ -141,3 +141,24 @@ pass-through and everything behaves exactly as before G15.3.
 - **Brute force:** `POST /login` is limited to 10 tries a minute and wrong header tokens to 20 a minute
   per client address (in memory, one worker). Behind Railway's proxy that address may be shared, which
   only makes the limit stricter.
+
+---
+
+## 8. The G15.3 one-time migration and its safety backup
+
+On the first start of a G15.3 build, `services.run_g15_3_startup` (app lifespan) derives scoring
+signals from stored evidence and re-links fake route-keyword units — once, gated by the settings
+marker `g15_3_signals_derived`, then re-scores. **Before it changes anything** (marker unset and at
+least one listing) it writes a consistent copy of the live DB with the SQLite backup API to
+`<NEST_DATA_DIR>/backups/nest.pre-g15.3-<UTC YYYYmmdd-HHMMSS>.db` — on Railway, `/data/backups/`.
+
+- **Where it is recorded:** the migration's `decision_log` entry (Develop → Memory, event `migration`)
+  names the backup path and its size in bytes.
+- **If the backup fails** (disk full, permissions, a copy that does not verify) the migration is
+  **deferred**: nothing is changed, a `migration` entry says "DEFERRED ... safety backup failed", the app
+  starts normally, and the next start retries. The copy is also refused up front when, after it, less
+  free space than the DB's own size (min 32 MiB) would remain — production (83 MB DB, 345 MB free)
+  passes; free space first if you ever see the deferral.
+- **Never again:** once the marker is set, no further backup is taken on any start.
+- **Rolling back** is the Human's call (I7): stop the service, then copy the backup over the live
+  `nest.db`. The backup file is never deleted by the app.
