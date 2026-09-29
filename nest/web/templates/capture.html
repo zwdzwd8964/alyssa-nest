@@ -35,16 +35,18 @@
     <p class="fine">It reads the already-rendered page and posts it to the endpoint above. Nothing is
       fetched from code; a human loaded the page.</p>
     {% if bookmarklet_has_token %}
-    <p class="fine">&#128274; This bookmarklet is personal: it carries your access token, so don&rsquo;t share
-      it. It runs inside the StreetEasy page; the extension keeps the token out of the page and is the
-      safer choice for everyday capture. After the token is rotated, drag a fresh one.</p>
+    <p class="fine">&#128274; This bookmarklet is personal: it carries a capture-only key made from your
+      access token (it can add captures and nothing else), so don&rsquo;t share it &mdash; a synced bookmark
+      goes to every device on that browser profile. It runs inside the StreetEasy page; the extension
+      keeps its token out of the page and is the safer choice for everyday capture. After the token is
+      rotated, drag a fresh one.</p>
     {% elif not auth_enabled and not endpoint_is_local %}
     <p class="fine">Access control is off on this instance, so this bookmarklet carries no token. If the
       server at the endpoint above asks for one, log in there and drag the bookmarklet from its own
       Capture page.</p>
     {% endif %}
     {% else %}
-    <p>Log in to get your personal capture bookmarklet (it carries your access token).</p>
+    <p>Log in to get your personal capture bookmarklet (it carries a capture-only key).</p>
     <p><a class="btn ghost" href="{{ login_href }}">Log in &rarr;</a></p>
     {% endif %}
   </div>

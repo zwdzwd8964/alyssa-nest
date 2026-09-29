@@ -86,12 +86,13 @@ DEFAULT_CAPTURE_ENDPOINT = "http://127.0.0.1:8000/capture"
 
 def build_bookmarklet(endpoint: str, token: Optional[str] = None) -> str:
     """The bookmarklet's javascript: URL. G15.3: when ``token`` is given (access control is
-    on AND the viewer is logged in) the fetch carries it as an X-Nest-Token header; with no
-    token the request is exactly the pre-G15.3 one. Values are embedded via json.dumps (safe
-    JS string literals); '%' is escaped last because a browser percent-decodes a javascript:
-    URL before running it. A server reply that is not ok (e.g. the 401 'needs your access
-    token') is shown verbatim; only a request that never reached a server falls back to the
-    'could not reach' hint."""
+    on AND the viewer is logged in; it is the capture-only key, auth.capture_value) the fetch
+    carries it as an X-Nest-Token header; with no token the request is exactly the pre-G15.3
+    one. Values are embedded via json.dumps (safe JS string literals); '%' is escaped last
+    because a browser percent-decodes a javascript: URL before running it. A 401 gets the
+    bookmarklet's OWN advice (log in and drag a fresh one — the server's 401 text is written
+    for the extension's Options page); any other reply that is not ok is shown verbatim; only
+    a request that never reached a server falls back to the 'could not reach' hint."""
     ep = json.dumps((endpoint or DEFAULT_CAPTURE_ENDPOINT).strip())   # safe JS string literal
     hdrs = "{'Content-Type':'application/json'"
     if token:
@@ -108,7 +109,9 @@ def build_bookmarklet(endpoint: str, token: Optional[str] = None) -> str:
         "try{fetch(EP,{method:'POST',mode:'cors',"
         "headers:" + hdrs + ",body:JSON.stringify(P)})"
         ".then(function(r){got=true;return r.json().catch(function(){return null;}).then(function(j){"
-        "if(!r.ok){throw new Error((j&&j.error)?j.error:('server HTTP '+r.status));}return j;});})"
+        "if(!r.ok){if(r.status===401){throw new Error('Nest refused this bookmarklet\\u2019s access key "
+        "(missing or out of date) \\u2014 log in on Nest\\u2019s Capture page and drag a fresh "
+        "bookmarklet.');}throw new Error((j&&j.error)?j.error:('server HTTP '+r.status));}return j;});})"
         ".then(function(j){var a=(j&&j.added!=null)?j.added:'?';var e=(j&&j.enriched!=null)?j.enriched:0;"
         "var t=(j&&j.total!=null)?j.total:'?';"
         "alert('Nest captured: +'+a+' new, '+e+' enriched. Total '+t+'. See your Listings.');})"
@@ -135,14 +138,15 @@ def _endpoint_is_local(endpoint: str) -> bool:
 def _viewer_bookmarklet(request: Request, endpoint: str) -> dict:
     """G15.3: the ONE bookmarklet builder for /capture and /intake (both use the configured
     capture_endpoint — /intake used to hard-wire 127.0.0.1). With access control on, only a
-    logged-in viewer gets a bookmarklet, and it carries the token; a logged-out viewer gets
-    None (the page shows a log-in note instead) — the token is never rendered for them.
+    logged-in viewer gets a bookmarklet, and it carries the capture-only key derived from the
+    token (auth.capture_value — never the token itself, since a bookmarklet runs inside the
+    StreetEasy page); a logged-out viewer gets None (the page shows a log-in note instead).
     Returns {href, carries_token}."""
     token = auth.access_token()
     if token is None:
         return {"href": build_bookmarklet(endpoint), "carries_token": False}
     if auth.verify(request):
-        return {"href": build_bookmarklet(endpoint, token=token), "carries_token": True}
+        return {"href": build_bookmarklet(endpoint, token=auth.capture_value(token)), "carries_token": True}
     return {"href": None, "carries_token": False}
 
 
@@ -236,7 +240,8 @@ async def access_gate(request: Request, call_next):
         return JSONResponse({"ok": False, "error": "cross-site request refused"}, status_code=403)
     if not auth.auth_enabled():
         return await call_next(request)
-    if policy == auth.PUBLIC or auth.verify(request):
+    if (policy == auth.PUBLIC or auth.verify(request)
+            or (policy == auth.CAPTURE and auth.verify_capture(request))):   # the bookmarklet's key
         return await call_next(request)
     presented = auth.presented_token(request)
     if presented is not None and not auth.TOKEN_FAIL_LIMIT.hit(auth.client_key(request)):
@@ -968,7 +973,7 @@ def intake(request: Request):
         request, listing=Listing(), sources=available_sources(),
         laundry_options=LAUNDRY_OPTIONS, walkup_options=WALKUP_OPTIONS,
         tristate_options=TRISTATE_OPTIONS,
-        bookmarklet=bm["href"], capture_endpoint=endpoint,
+        bookmarklet=bm["href"], bookmarklet_has_token=bm["carries_token"], capture_endpoint=endpoint,
     ), headers=_NO_STORE if bm["carries_token"] else None)
 
 

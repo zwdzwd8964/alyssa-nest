@@ -364,11 +364,47 @@ def test_bookmarklet_carries_the_token_only_for_a_logged_in_viewer(locked):
             ("Log in</a> to get your personal" in page.text), path
     assert 'action="/capture/endpoint"' not in locked.get("/capture", headers=HTML).text
     _login(locked)
+    from nest.web import auth
+
     for path in ("/capture", "/intake"):
         page = locked.get(path, headers=HTML)
-        assert TOKEN in page.text and "X-Nest-Token" in page.text, path
+        # the capture-only key, never the master token (a bookmarklet runs inside StreetEasy's page)
+        assert auth.capture_value(TOKEN) in page.text and "X-Nest-Token" in page.text, path
+        assert TOKEN not in page.text, path
         assert "no-store" in page.headers.get("cache-control", ""), path
+        assert "capture-only key" in page.text and "drag a fresh one" in page.text, path   # the personal note
     assert 'action="/capture/endpoint"' in locked.get("/capture", headers=HTML).text
+
+
+def test_the_bookmarklet_key_opens_capture_and_nothing_else(locked, monkeypatch):
+    from nest.web import auth
+
+    key = {"X-Nest-Token": auth.capture_value(TOKEN)}
+    body = {"url": "https://streeteasy.com/building/x/2a", "html": "<html><body>hi</body></html>",
+            "kind": "search"}
+    ok = locked.post("/capture", json=body, headers={"Origin": SE_ORIGIN, **key})
+    assert ok.status_code == 200 and ok.json()["ok"] is True
+    assert locked.get("/export", headers=key).status_code == 401
+    assert locked.get("/develop/costs", headers={**key, **HTML}, follow_redirects=False).status_code == 303
+    assert locked.get("/openapi.json", headers=key).status_code == 401
+    assert locked.post("/search/keys", data={"brave_api_key": "k"}, headers=key).status_code == 401
+    assert locked.post("/develop/vision/mine", data={}, headers=key).status_code == 401
+    assert "secret_brave_api_key" not in Repository().get_settings()
+    locked.cookies.set(auth.COOKIE_NAME, auth.capture_value(TOKEN))     # never valid as a session either
+    assert locked.post("/capture", json=body).status_code == 401
+    # rotating the token revokes the key
+    locked.cookies.clear()
+    assert locked.post("/capture", json=body, headers=key).status_code == 200
+    monkeypatch.setenv("NEST_ACCESS_TOKEN", "rotated-" + TOKEN)
+    assert locked.post("/capture", json=body, headers=key).status_code == 401
+
+
+def test_the_bookmarklet_gives_its_own_401_advice():
+    from nest.web.app import build_bookmarklet
+
+    href = build_bookmarklet("https://hub.example/capture", token="k")
+    assert "r.status===401" in href and "drag a fresh bookmarklet" in href
+    assert "Options" not in href                          # the extension's advice is not for a bookmark
 
 
 def test_bookmarklet_without_access_control_is_unchanged_and_shared(client):

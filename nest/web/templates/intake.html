@@ -16,14 +16,20 @@
   <ol class="channels">
     <li><b>Browser extension (automatic).</b> Load the unpacked <code>extension/</code> folder at
       <code>chrome://extensions</code> (turn on Developer mode → Load unpacked). Then just browse
-      StreetEasy — search and listing pages are captured on their own.</li>
+      StreetEasy — search and listing pages are captured on their own.
+      {% if auth_enabled %}Paste the access token in its Options (&rarr; <b>Access token</b>); without it
+      the server refuses captures.{% endif %}</li>
     {% if bookmarklet %}
     <li><b>Bookmarklet (one click).</b> Drag this to your bookmarks bar:
       <a class="bookmarklet" href="{{ bookmarklet }}" onclick="return false">🪺 Capture to Nest</a>
-      then click it on any StreetEasy search or listing page.</li>
+      then click it on any StreetEasy search or listing page.
+      {% if bookmarklet_has_token %}<br><small class="hint">&#128274; Personal: it carries a
+      capture-only key made from your access token, so don&rsquo;t share it (a synced bookmark goes to
+      every device on that browser profile). The extension keeps its token out of the page and is the
+      safer choice. After the token is rotated, drag a fresh one.</small>{% endif %}</li>
     {% else %}
     <li><b>Bookmarklet (one click).</b> <a href="{{ login_href }}">Log in</a> to get your personal
-      capture bookmarklet (it carries your access token).</li>
+      capture bookmarklet (it carries a capture-only key).</li>
     {% endif %}
     <li><b>Save-As import (fallback).</b> Save the page (Ctrl+S → "Webpage, Complete") and drop the
       file at <a href="/import">/import</a>.</li>

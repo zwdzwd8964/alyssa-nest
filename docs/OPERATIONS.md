@@ -130,8 +130,11 @@ pass-through and everything behaves exactly as before G15.3.
 - **Extension:** Options → **Access token** (stored in `chrome.storage.local`, sent as `X-Nest-Token`).
   Without it every capture gets a 401 and the extension shows a red toast saying so. Reload the unpacked
   extension after pulling (manifest 1.2.0).
-- **Bookmarklet:** only a logged-in viewer of `/capture` or `/intake` gets one, and it carries the token
-  — so it is personal; don't share it. It runs inside the StreetEasy page; prefer the extension.
+- **Bookmarklet:** only a logged-in viewer of `/capture` or `/intake` gets one. It carries a
+  **capture-only key** derived from the token (`auth.capture_value`, HMAC of the token), never the token:
+  it runs inside the StreetEasy page and syncs with the browser's bookmarks, so it can add captures and
+  nothing else (no /export, no paid runs, no key writes). Still personal; don't share it. Rotating the
+  token revokes it; a refused bookmarklet says to log in and drag a fresh one. Prefer the extension.
 - **Local sync from the hub:** set `NEST_HUB_TOKEN` (= the hub's `NEST_ACCESS_TOKEN`) on the local
   machine before launching; Develop → Sync sends it as `X-Nest-Token`. A refusal is logged on the Sync
   page ("the hub needs an access token ...") and nothing changes locally.

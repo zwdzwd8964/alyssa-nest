@@ -18,6 +18,8 @@ Design notes
   All comparisons are constant-time (``hmac.compare_digest``).
 - The cookie holds HMAC-SHA256(key=token, msg="nest-session-v1"), never the raw token, so
   a browser never stores the secret and rotating the token logs every browser out.
+- The bookmarklet carries HMAC-SHA256(key=token, msg="nest-capture-v1") instead, a header
+  credential accepted for POST /capture ONLY (it runs inside the StreetEasy page).
 - ``classify`` is the single path-based rule set the middleware in ``app.py`` enforces.
   ``ROUTE_POLICY`` is the explicit, human-readable contract: every registered route must
   appear in it (tests/test_g15_3_access.py enumerates ``app.routes`` and fails on a missing
@@ -37,6 +39,7 @@ ENV_TOKEN = "NEST_ACCESS_TOKEN"
 COOKIE_NAME = "nest_access"
 HEADER_NAME = "X-Nest-Token"
 SESSION_MSG = b"nest-session-v1"
+CAPTURE_MSG = b"nest-capture-v1"           # the bookmarklet's capture-only key (see capture_value)
 SESSION_MAX_AGE = 365 * 24 * 3600          # one year; rotating the token ends it sooner
 
 # Policies.
@@ -44,7 +47,8 @@ PUBLIC = "public"      # open to everyone, always
 ADMIN = "admin"        # needs the token when access control is on
 CAPTURE = "capture"    # POST /capture: needs the token, but answers with CORS-carrying JSON
 
-# The shared-message for a refused capture — the extension shows it verbatim.
+# The shared message for a refused capture. The extension shows it when no token is saved
+# (a pre-1.2 extension shows nothing); the bookmarklet has its own 401 text (build_bookmarklet).
 CAPTURE_401_MESSAGE = ("Nest needs your access token — open the Nest Capture extension "
                        "Options and paste it.")
 
@@ -174,6 +178,14 @@ def session_value(token: str) -> str:
     return hmac.new(token.encode("utf-8"), SESSION_MSG, hashlib.sha256).hexdigest()
 
 
+def capture_value(token: str) -> str:
+    """The bookmarklet's credential: a key derived from the token (never the token) that opens
+    ONLY ``POST /capture``. A bookmarklet runs inside the StreetEasy page and syncs with the
+    browser's bookmarks, so what it carries must not unlock paid runs, key writes or /export.
+    Rotating the token revokes it, like the session cookie."""
+    return hmac.new(token.encode("utf-8"), CAPTURE_MSG, hashlib.sha256).hexdigest()
+
+
 def _same(a: str, b: str) -> bool:
     return hmac.compare_digest((a or "").encode("utf-8"), (b or "").encode("utf-8"))
 
@@ -207,6 +219,14 @@ def verify(request) -> bool:
         return True
     cookie = request.cookies.get(COOKIE_NAME)
     return bool(cookie) and _same(cookie, session_value(token))
+
+
+def verify_capture(request) -> bool:
+    """True when the request presents the capture-only key (header only, never a cookie).
+    The middleware accepts it for POST /capture and nowhere else; ``verify`` never does."""
+    token = access_token()
+    presented = presented_token(request)
+    return token is not None and presented is not None and _same(presented, capture_value(token))
 
 
 def same_origin(request) -> bool:
