@@ -579,12 +579,31 @@ def pull_sync(repo: Repository, hub_url: str, since_id: int = 0, limit: int = 50
     enrichment-preserving choice; url-less rows are added). Advances ``last_sync_id``
     and logs the sync (I3 transparency floor — the outbound pull is auditable). Honors
     G4 dedup on the display layer automatically since rows land through the normal path.
-    Raises on a network/parse error; the caller logs the failure honestly."""
+    Raises on a network/parse error; the caller logs the failure honestly.
+
+    G15.3: a hub with NEST_ACCESS_TOKEN set locks /export, so this sends the local
+    NEST_HUB_TOKEN (env only, never stored or logged) as X-Nest-Token. A 401 from the hub
+    becomes a PermissionError whose message says exactly what to set."""
+    import os
+    import urllib.error
+
     from .sources import _http
 
     base = (hub_url or "").rstrip("/")
     url = f"{base}/export?since={int(since_id)}&limit={int(limit)}"
-    data = _http.get_json(url) or {}
+    hub_token = (os.environ.get("NEST_HUB_TOKEN") or "").strip()
+    try:
+        # With no token the call keeps its pre-G15.3 one-argument shape.
+        data = (_http.get_json(url, headers={"X-Nest-Token": hub_token}) if hub_token
+                else _http.get_json(url)) or {}
+    except urllib.error.HTTPError as exc:
+        if exc.code != 401:
+            raise
+        if hub_token:
+            raise PermissionError("the hub rejected NEST_HUB_TOKEN (HTTP 401) — set it to the hub's "
+                                  "current NEST_ACCESS_TOKEN and restart this instance.") from None
+        raise PermissionError("the hub needs an access token (HTTP 401) — set NEST_HUB_TOKEN on this "
+                              "machine to the hub's NEST_ACCESS_TOKEN and restart this instance.") from None
     listings = data.get("listings") or []
     added = skipped = 0
     max_id = int(since_id)

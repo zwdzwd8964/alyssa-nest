@@ -27,6 +27,7 @@ from ..models import FEEDBACK_KINDS, PREFERENCE_TIERS, SUGGESTION_TAGS, Listing,
 from ..repository import Repository
 from ..seed import DEFAULT_SETTINGS, ensure_seeded, load_samples
 from ..sources import available_discovery_sources, available_sources, get_source
+from . import auth
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -82,35 +83,79 @@ TRISTATE_OPTIONS = ["unknown", "yes", "no"]
 DEFAULT_CAPTURE_ENDPOINT = "http://127.0.0.1:8000/capture"
 
 
-def build_bookmarklet(endpoint: str) -> str:
+def build_bookmarklet(endpoint: str, token: Optional[str] = None) -> str:
+    """The bookmarklet's javascript: URL. G15.3: when ``token`` is given (access control is
+    on AND the viewer is logged in) the fetch carries it as an X-Nest-Token header; with no
+    token the request is exactly the pre-G15.3 one. Values are embedded via json.dumps (safe
+    JS string literals); '%' is escaped last because a browser percent-decodes a javascript:
+    URL before running it. A server reply that is not ok (e.g. the 401 'needs your access
+    token') is shown verbatim; only a request that never reached a server falls back to the
+    'could not reach' hint."""
     ep = json.dumps((endpoint or DEFAULT_CAPTURE_ENDPOINT).strip())   # safe JS string literal
-    return (
+    hdrs = "{'Content-Type':'application/json'"
+    if token:
+        hdrs += ",'X-Nest-Token':" + json.dumps(token)
+    hdrs += "}"
+    js = (
         "javascript:(function(){"
-        "var EP=" + ep + ";"
+        "var EP=" + ep + ";var got=false;"
         "var P={url:location.href,title:document.title,kind:'auto',"
         "html:document.documentElement.outerHTML};"
         "function fb(){alert('Nest capture: could not reach '+EP+'. Make sure that server is "
         "running and reachable, then retry \\u2014 or install the browser extension, or save "
         "the page (Ctrl+S) and import it.');}"
         "try{fetch(EP,{method:'POST',mode:'cors',"
-        "headers:{'Content-Type':'application/json'},body:JSON.stringify(P)})"
-        ".then(function(r){if(!r.ok){throw new Error('bad');}return r.json().catch(function(){return null;});})"
+        "headers:" + hdrs + ",body:JSON.stringify(P)})"
+        ".then(function(r){got=true;return r.json().catch(function(){return null;}).then(function(j){"
+        "if(!r.ok){throw new Error((j&&j.error)?j.error:('server HTTP '+r.status));}return j;});})"
         ".then(function(j){var a=(j&&j.added!=null)?j.added:'?';var e=(j&&j.enriched!=null)?j.enriched:0;"
         "var t=(j&&j.total!=null)?j.total:'?';"
         "alert('Nest captured: +'+a+' new, '+e+' enriched. Total '+t+'. See your Listings.');})"
-        ".catch(fb);}catch(e){fb();}})();"
+        ".catch(function(err){if(got){alert('Nest capture failed: '+((err&&err.message)?err.message:err));}"
+        "else{fb();}});}catch(e){fb();}})();"
     )
+    return js.replace("%", "%25")
 
 
-templates.env.globals["capture_bookmarklet"] = build_bookmarklet(DEFAULT_CAPTURE_ENDPOINT)
+def _capture_endpoint(settings: Optional[dict] = None) -> str:
+    settings = settings if settings is not None else repo().get_settings()
+    return settings.get("capture_endpoint") or DEFAULT_CAPTURE_ENDPOINT
+
+
+def _endpoint_is_local(endpoint: str) -> bool:
+    from urllib.parse import urlsplit
+    try:
+        host = (urlsplit(endpoint).hostname or "").lower()
+    except ValueError:
+        return False
+    return host in ("127.0.0.1", "localhost", "::1")
+
+
+def _viewer_bookmarklet(request: Request, endpoint: str) -> dict:
+    """G15.3: the ONE bookmarklet builder for /capture and /intake (both use the configured
+    capture_endpoint — /intake used to hard-wire 127.0.0.1). With access control on, only a
+    logged-in viewer gets a bookmarklet, and it carries the token; a logged-out viewer gets
+    None (the page shows a log-in note instead) — the token is never rendered for them.
+    Returns {href, carries_token}."""
+    token = auth.access_token()
+    if token is None:
+        return {"href": build_bookmarklet(endpoint), "carries_token": False}
+    if auth.verify(request):
+        return {"href": build_bookmarklet(endpoint, token=token), "carries_token": True}
+    return {"href": None, "carries_token": False}
+
+
+# A page that embeds the token (a logged-in viewer's bookmarklet) must never be cached.
+_NO_STORE = {"Cache-Control": "private, no-store"}
 
 # CORS is scoped to the /capture route only, and only for the StreetEasy origins the
 # bookmarklet / extension post from (origin-based, so it works whether the request
 # lands on the local server or the Railway hub — the extension runs on streeteasy.com).
 _CAPTURE_ORIGINS = {"https://streeteasy.com", "https://www.streeteasy.com"}
 
-# G6.1 T3: a light, generous per-IP rate limit on the OPEN /capture write endpoint —
-# a zero-login guard so a flood can't run up the DB / dedup cost. In-memory (one worker).
+# G6.1 T3: a light, generous per-IP rate limit on the /capture write endpoint — it bounds a
+# flood's DB / dedup cost. G15.3: /capture now also needs the access token when one is set.
+# In-memory (one worker).
 _RATE_WINDOW = 60.0
 _RATE_MAX = 120
 _rate_hits: dict = {}
@@ -128,12 +173,30 @@ def _rate_ok(ip: str) -> bool:
     return True
 
 
-def _looks_like_streeteasy_capture(data: dict) -> bool:
-    """Shape guard for the open endpoint: a plausible StreetEasy capture is a
-    streeteasy.com url with non-empty page html. Rejects random junk before ingest."""
-    url = (data.get("url") or "").lower()
+def _capture_url(data: dict):
+    """Shape guard for /capture: a plausible StreetEasy capture is a streeteasy.com url with
+    non-empty page html. Returns (url, error) — exactly one is None.
+
+    G15.3 (the Import fix): the Save-As import posts ``url: ''`` (a browser cannot know where a
+    saved file came from), which this guard used to reject EVERY time. When the posted url is
+    empty or not a StreetEasy address, the page's own address is DERIVED from the html (Chrome's
+    'saved from url' comment, the canonical link, og:url, an ld+json url) — read from the file,
+    never guessed — and only a https://(www.)streeteasy.com address is ever accepted."""
+    from ..sources import se_url
+
+    url = str(data.get("url") or "").strip()
     html = data.get("html") or ""
-    return "streeteasy.com" in url and bool(str(html).strip())
+    if not str(html).strip():
+        return None, "not a StreetEasy capture (need a streeteasy.com url + page html)"
+    if se_url.is_streeteasy_url(url):
+        return url, None
+    derived = se_url.derive_streeteasy_url(str(html))
+    if derived:
+        return derived, None
+    if not url:
+        return None, ("Couldn't find the StreetEasy address inside this file — re-save the page "
+                      "with 'Webpage, Complete' or use the extension.")
+    return None, "not a StreetEasy capture (need a streeteasy.com url + page html)"
 
 
 def _apply_capture_cors(response, request, preflight=False):
@@ -142,11 +205,52 @@ def _apply_capture_cors(response, request, preflight=False):
         response.headers["Access-Control-Allow-Origin"] = origin
         response.headers["Vary"] = "Origin"
     response.headers["Access-Control-Allow-Methods"] = "POST, OPTIONS"
-    response.headers["Access-Control-Allow-Headers"] = "Content-Type"
+    # G15.3: the bookmarklet sends its access token as X-Nest-Token (a non-simple header).
+    response.headers["Access-Control-Allow-Headers"] = "Content-Type, X-Nest-Token"
     if preflight:
         # Chrome Private Network Access: let a public page reach this loopback server.
         response.headers["Access-Control-Allow-Private-Network"] = "true"
     return response
+
+
+# ---------------------------------------------------------------------------
+# G15.3 access control — the ONE choke point (rules + route table live in auth.py).
+# ---------------------------------------------------------------------------
+@app.middleware("http")
+async def access_gate(request: Request, call_next):
+    """Classify every request (auth.classify) and, when NEST_ACCESS_TOKEN is set, refuse a
+    locked one that carries no valid credential: an HTML GET/HEAD is sent to /login (and back
+    after), anything else gets a 401 JSON; POST /capture's 401 carries CORS headers so the
+    bookmarklet / extension can show why. Repeated wrong header tokens from one client are
+    throttled (429). With no token configured this is a pass-through — everything is open."""
+    if not auth.auth_enabled():
+        return await call_next(request)
+    path = request.scope.get("path") or "/"
+    policy = auth.classify(request.method, path)
+    if policy == auth.PUBLIC:
+        return await call_next(request)
+    ip = auth.client_key(request)
+    presented = auth.presented_token(request)
+    if presented is not None and auth.TOKEN_FAIL_LIMIT.blocked(ip):
+        resp = JSONResponse({"ok": False, "error": "too many wrong access tokens — wait a minute"},
+                            status_code=429)
+    elif auth.verify(request):
+        return await call_next(request)
+    else:
+        if presented is not None:
+            auth.TOKEN_FAIL_LIMIT.hit(ip)
+        if policy == auth.CAPTURE:
+            resp = JSONResponse({"ok": False, "error": auth.CAPTURE_401_MESSAGE}, status_code=401)
+        elif request.method in ("GET", "HEAD") and auth.wants_html(request):
+            qs = request.url.query
+            nxt = auth.safe_next(path + ("?" + qs if qs else ""))
+            return RedirectResponse("/login?" + urlencode({"next": nxt}), status_code=303)
+        else:
+            resp = JSONResponse({"ok": False, "error": "access token required"}, status_code=401)
+        resp.headers["WWW-Authenticate"] = 'Bearer realm="nest"'
+    if policy == auth.CAPTURE:
+        resp = _apply_capture_cors(resp, request)
+    return resp
 
 
 def repo() -> Repository:
@@ -203,6 +307,11 @@ def _nav_context(request: Request) -> dict:
         "lens_qs": ("?" + qs) if qs else "",
         "tell_from": path,
         "inbox_new": inbox_new,
+        # G15.3: access control state for the nav locks + the footer Log in / Log out link.
+        # is_admin is True whenever access control is off (everything is open then).
+        "auth_enabled": auth.auth_enabled(),
+        "is_admin": auth.verify(request),
+        "login_href": "/login?" + urlencode({"next": auth.safe_next(path + (("?" + qs) if qs else ""))}),
     }
 
 
@@ -606,7 +715,7 @@ async def dup_dismiss(request: Request):
     a, b = _int(form.get("a")), _int(form.get("b"))
     if a and b:
         services.dedup_action(repo(), "dismiss", pair=(a, b))
-    return RedirectResponse(form.get("next") or "/duplicates", status_code=303)
+    return RedirectResponse(auth.safe_next(form.get("next"), "/duplicates"), status_code=303)
 
 
 @app.post("/duplicates/merge")
@@ -615,7 +724,7 @@ async def dup_merge(request: Request):
     a, b = _int(form.get("a")), _int(form.get("b"))
     if a and b:
         services.dedup_action(repo(), "merge", pair=(a, b))
-    return RedirectResponse(form.get("next") or "/duplicates", status_code=303)
+    return RedirectResponse(auth.safe_next(form.get("next"), "/duplicates"), status_code=303)
 
 
 @app.post("/duplicates/split")
@@ -624,7 +733,7 @@ async def dup_split(request: Request):
     members = [i for i in (_int(x) for x in form.getlist("member")) if i]
     if len(members) >= 2:
         services.dedup_action(repo(), "split", members=members)
-    return RedirectResponse(form.get("next") or "/duplicates", status_code=303)
+    return RedirectResponse(auth.safe_next(form.get("next"), "/duplicates"), status_code=303)
 
 
 @app.post("/duplicates/confirm")
@@ -633,7 +742,7 @@ async def dup_confirm(request: Request):
     members = [i for i in (_int(x) for x in form.getlist("member")) if i]
     if len(members) >= 2:
         services.dedup_action(repo(), "confirm", members=members, note="fold acknowledged")
-    return RedirectResponse(form.get("next") or "/duplicates", status_code=303)
+    return RedirectResponse(auth.safe_next(form.get("next"), "/duplicates"), status_code=303)
 
 
 # ---------------------------------------------------------------------------
@@ -761,7 +870,7 @@ async def map_anchor(request: Request):
             if coord:
                 r.set_setting("commute_anchor_lat", coord[0])
                 r.set_setting("commute_anchor_lng", coord[1])
-    return RedirectResponse(form.get("next") or "/map", status_code=303)
+    return RedirectResponse(auth.safe_next(form.get("next"), "/map"), status_code=303)
 
 
 @app.post("/map/toggle")
@@ -769,7 +878,7 @@ async def map_toggle(request: Request):
     form = await request.form()
     r = repo()
     r.set_setting("map_online_enabled", "on" in form or form.get("map_online_enabled") == "1")
-    return RedirectResponse(form.get("next") or "/map", status_code=303)
+    return RedirectResponse(auth.safe_next(form.get("next"), "/map"), status_code=303)
 
 
 @app.post("/map/mode")
@@ -780,7 +889,7 @@ async def map_mode(request: Request):
     mode = (form.get("mode") or "transit").strip()
     if mode in services.COMMUTE_MODES:
         repo().set_setting("commute_mode", mode)
-    return RedirectResponse(form.get("next") or "/map", status_code=303)
+    return RedirectResponse(auth.safe_next(form.get("next"), "/map"), status_code=303)
 
 
 # ---------------------------------------------------------------------------
@@ -849,11 +958,14 @@ def reconsider(listing_id: int):
 # ---------------------------------------------------------------------------
 @app.get("/intake", response_class=HTMLResponse)
 def intake(request: Request):
+    endpoint = _capture_endpoint()
+    bm = _viewer_bookmarklet(request, endpoint)          # G15.3: the same builder + endpoint as /capture
     return templates.TemplateResponse(request, "intake.html", _ctx(
         request, listing=Listing(), sources=available_sources(),
         laundry_options=LAUNDRY_OPTIONS, walkup_options=WALKUP_OPTIONS,
         tristate_options=TRISTATE_OPTIONS,
-    ))
+        bookmarklet=bm["href"], capture_endpoint=endpoint,
+    ), headers=_NO_STORE if bm["carries_token"] else None)
 
 
 @app.post("/intake/paste", response_class=HTMLResponse)
@@ -890,12 +1002,15 @@ def capture_landing(request: Request):
     """The 'Capture' hub of the Add group: the one-click bookmarklet, the browser
     extension, and Save-As import gathered in one place, with a link to add a place by
     hand. G6.1 T3: the bookmarklet targets the configured endpoint (default the Railway
-    hub, switchable to local) so it works from any device."""
-    settings = repo().get_settings()
-    endpoint = settings.get("capture_endpoint") or DEFAULT_CAPTURE_ENDPOINT
+    hub, switchable to local) so it works from any device. G15.3: with access control on,
+    only a logged-in viewer gets the (token-carrying) bookmarklet and the endpoint form."""
+    endpoint = _capture_endpoint()
+    bm = _viewer_bookmarklet(request, endpoint)
     return templates.TemplateResponse(request, "capture.html", _ctx(
-        request, bookmarklet=build_bookmarklet(endpoint), capture_endpoint=endpoint,
-        default_local=DEFAULT_CAPTURE_ENDPOINT))
+        request, bookmarklet=bm["href"], bookmarklet_has_token=bm["carries_token"],
+        capture_endpoint=endpoint, default_local=DEFAULT_CAPTURE_ENDPOINT,
+        endpoint_is_local=_endpoint_is_local(endpoint),
+    ), headers=_NO_STORE if bm["carries_token"] else None)
 
 
 @app.post("/capture/endpoint")
@@ -914,8 +1029,10 @@ async def capture(request: Request):
     and turn it into Nest listings: a search page adds many unverified stubs, a
     detail page enriches the matching stub with its real fees. Nothing is fetched
     or invented (I2/I3). Returns JSON {ok, added, enriched, total, parsed}."""
-    # G6.1 T3 zero-login guards for the OPEN endpoint (director chose "fully open"):
-    # a generous per-IP rate limit + a shape check, both bounding abuse without auth.
+    # G6.1 T3 guards: a generous per-IP rate limit + a shape check, both bounding abuse.
+    # G15.3 (the Human's 2026-09-29 decision): the endpoint is no longer open on a deploy —
+    # when NEST_ACCESS_TOKEN is set, the access_gate middleware has already required the
+    # token (X-Nest-Token / Bearer / the session cookie) before this runs.
     ip = request.client.host if request.client else "?"
     if not _rate_ok(ip):
         return _apply_capture_cors(
@@ -928,12 +1045,13 @@ async def capture(request: Request):
             data = {}
     else:
         data = dict(await request.form())
-    if not _looks_like_streeteasy_capture(data):
-        return _apply_capture_cors(
-            JSONResponse({"ok": False, "error": "not a StreetEasy capture (need a streeteasy.com url + page html)"},
-                         status_code=400), request)
+    if not isinstance(data, dict):
+        data = {}
+    url, error = _capture_url(data)
+    if error:
+        return _apply_capture_cors(JSONResponse({"ok": False, "error": error}, status_code=400), request)
     result = services.ingest_capture(
-        repo(), data.get("url", ""), data.get("title", ""),
+        repo(), url, data.get("title", ""),
         data.get("kind", "auto"), data.get("html", ""),
     )
     resp = JSONResponse({
@@ -945,14 +1063,57 @@ async def capture(request: Request):
 
 @app.options("/capture")
 async def capture_preflight(request: Request):
+    # A CORS preflight never carries credentials, so it stays open (auth.ROUTE_POLICY).
     return _apply_capture_cors(Response(status_code=204), request, preflight=True)
+
+
+# ---------------------------------------------------------------------------
+# G15.3 — log in / log out with the shared access token (maker tools only).
+# ---------------------------------------------------------------------------
+@app.get("/login", response_class=HTMLResponse)
+def login_page(request: Request, next_: str = Query("/", alias="next")):
+    return templates.TemplateResponse(request, "login.html", _ctx(
+        request, next=auth.safe_next(next_), error=None))
+
+
+@app.post("/login")
+async def login_submit(request: Request):
+    """Verify the token (constant-time) and set the session cookie: HMAC(token, a fixed
+    message), never the token itself; HttpOnly, SameSite=Lax, Secure over https (Railway's
+    proxy says so via X-Forwarded-Proto). Rate-limited per client; a wrong token re-renders
+    the page with a plain error. Only a same-site ``next`` is ever followed."""
+    form = await request.form()
+    nxt = auth.safe_next(form.get("next"))
+    token = auth.access_token()
+    if token is None:                                    # access control is off — nothing to log in to
+        return RedirectResponse(nxt, status_code=303)
+    if not auth.LOGIN_LIMIT.hit(auth.client_key(request)):
+        return templates.TemplateResponse(request, "login.html", _ctx(
+            request, next=nxt, error="Too many attempts — wait a minute, then try again."),
+            status_code=429)
+    if not auth.token_matches(str(form.get("token") or "")):
+        return templates.TemplateResponse(request, "login.html", _ctx(
+            request, next=nxt, error="That access token isn't right."), status_code=401)
+    resp = RedirectResponse(nxt, status_code=303)
+    resp.set_cookie(auth.COOKIE_NAME, auth.session_value(token), max_age=auth.SESSION_MAX_AGE,
+                    path="/", httponly=True, samesite="lax", secure=auth.is_https(request))
+    return resp
+
+
+@app.post("/logout")
+async def logout(request: Request):
+    resp = RedirectResponse("/", status_code=303)
+    resp.delete_cookie(auth.COOKIE_NAME, path="/", httponly=True, samesite="lax",
+                       secure=auth.is_https(request))
+    return resp
 
 
 @app.get("/export")
 def export_feed(since: int = 0, limit: int = 500):
     """G6.1 T3 sync feed: listings with id > ``since`` (the monotonic cursor), oldest
-    first, capped at ``limit``. Only listing data is exported. Consistent with the
-    existing no-auth read posture (the whole app is read-open by the director's choice)."""
+    first, capped at ``limit``. Only listing data is exported. G15.3 (the Human's
+    2026-09-29 decision): a bulk export of every listing is a maker tool, so it needs the
+    access token when one is set (a local instance pulls with NEST_HUB_TOKEN)."""
     r = repo()
     listings = r.list_listings_after(since, min(int(limit or 500), 1000))
     out = [services.export_listing(l) for l in listings]
@@ -1073,6 +1234,41 @@ def _cmp_win(pairs, mode):
     return {i for i, v in pairs if v == best}
 
 
+_UPFRONT_PART_LABELS = {"rent": "first month's rent", "security_deposit": "deposit",
+                        "application_fee": "application fee", "broker_fee": "broker fee"}
+
+
+def _upfront_view(listing, score) -> dict:
+    """G15.3: a listing's move-in total for compare, with its completeness made explicit.
+
+    ``total`` is the scorer's upfront_cost (the KNOWN components only; None/0 = unknown).
+    ``complete`` is True only when the scorer says nothing is missing AND the rent itself is
+    known (a total without the first month is partial too). A score stored before the scorer
+    recorded completeness is re-derived from the listing (nyc_rules), never assumed complete.
+    Returns {total, complete, missing, hint}."""
+    m = (score.metrics or {}) if score else {}
+    total = m.get("upfront_cost")
+    if not total:
+        return {"total": None, "complete": False, "missing": [], "hint": ""}
+    breakdown = m.get("upfront_breakdown") or {}
+    complete = m.get("upfront_complete")
+    missing = list(breakdown.get("unknown_components") or [])
+    if complete is None:
+        from ..domain.nyc_rules import upfront_cost
+        derived = upfront_cost(listing)
+        complete, missing = derived["complete"], list(derived["unknown_components"])
+    if not (listing.rent and listing.rent > 0):
+        complete = False
+        missing.insert(0, "rent")
+    complete = bool(complete)
+    hint = ""
+    if not complete:
+        named = [_UPFRONT_PART_LABELS.get(k, k.replace("_", " ")) for k in missing]
+        hint = ("Partial: " + (", ".join(named) if named else "some fees") + " unknown, so the real "
+                "move-in may be higher than this. It can't win until those are known.")
+    return {"total": total, "complete": complete, "missing": missing, "hint": hint}
+
+
 def _cmp_cat_win(good_idxs, n):
     """Categorical winner (verified / no-fee / stabilized): the 'good' ones win, but
     only if there's a distinction (not all good, not all bad)."""
@@ -1094,8 +1290,8 @@ def _compare_view(rows: list) -> dict:
         except (TypeError, ValueError):
             return "—"
 
-    def cell(text, unknown=False, win=False):
-        return {"text": text, "unknown": unknown, "win": win}
+    def cell(text, unknown=False, win=False, partial=False, hint=""):
+        return {"text": text, "unknown": unknown, "win": win, "partial": partial, "hint": hint}
 
     dims = []
 
@@ -1110,11 +1306,16 @@ def _compare_view(rows: list) -> dict:
         cell(_m(L[i].rent) if (L[i].rent and L[i].rent > 0) else "unknown",
              unknown=not (L[i].rent and L[i].rent > 0), win=(i in rw)) for i in range(n)]})
 
-    ups = [(i, S[i].metrics.get("upfront_cost")) for i in range(n) if S[i] and S[i].metrics.get("upfront_cost")]
+    # G15.3 honesty: only a COMPLETE move-in total may win "lowest move-in". A partial total sums
+    # only the KNOWN parts (an unknown deposit / fee is left out, not counted as $0), so it reads
+    # falsely cheap — it is shown as "$X +?" with a hint naming what is missing, and never wins.
+    U = [_upfront_view(L[i], S[i]) for i in range(n)]
+    ups = [(i, U[i]["total"]) for i in range(n) if U[i]["total"] and U[i]["complete"]]
     uw = _cmp_win(ups, "min")
     dims.append({"label": "Move-in cost", "reason": "lowest move-in", "cells": [
-        cell(_m(S[i].metrics.get("upfront_cost")) if (S[i] and S[i].metrics.get("upfront_cost")) else "unknown",
-             unknown=not (S[i] and S[i].metrics.get("upfront_cost")), win=(i in uw)) for i in range(n)]})
+        cell(_m(U[i]["total"]) if U[i]["total"] else "unknown", unknown=not U[i]["total"],
+             win=(i in uw), partial=bool(U[i]["total"]) and not U[i]["complete"], hint=U[i]["hint"])
+        for i in range(n)]})
 
     beds = [(i, L[i].bedrooms) for i in range(n) if not L[i].attributes.get("beds_unknown")]
     bw = _cmp_win(beds, "max")
@@ -1266,10 +1467,11 @@ async def suggestion_create(request: Request):
 
 @app.get("/develop/inbox", response_class=HTMLResponse)
 def inbox(request: Request, show: str = "open", tag: str = ""):
-    """The maker's inbox (under Develop — the system's self-observation area). Single-
-    user / no-auth, so Alyssa sees it too: honest — she watches her own notes land and
-    change status, confirming nothing was lost. G7: rating/mood/tags/context at a glance,
-    filter by tag or status, and mark shipped (the 'you asked -> done' loop)."""
+    """The maker's inbox (under Develop — the system's self-observation area). G7: rating/
+    mood/tags/context at a glance, filter by tag or status, and mark shipped (the 'you
+    asked -> done' loop). G15.3: a maker tool, so it needs the access token when one is set;
+    Alyssa still sees the loop close through the 'it's live now' ribbon on her list page,
+    whose 'got it' (POST /develop/inbox/{sid}/ack) stays open to her."""
     r = repo()
     if show == "archived":
         items = r.list_suggestions("archived")
@@ -1298,7 +1500,7 @@ async def inbox_status(sid: int, request: Request):
     r = repo()
     if status in SUGGESTION_STATUSES and r.get_suggestion(sid) is not None:
         r.set_suggestion_status(sid, status)         # 'archived' is a status change, never a delete (I6)
-    return RedirectResponse(form.get("next") or "/develop/inbox", status_code=303)
+    return RedirectResponse(auth.safe_next(form.get("next"), "/develop/inbox"), status_code=303)
 
 
 @app.post("/develop/inbox/{sid}/ship")
@@ -1311,7 +1513,7 @@ async def inbox_ship(sid: int, request: Request):
     if s is not None:
         shipped = (s.payload or {}).get("shipped_at")
         r.set_suggestion_payload(sid, "shipped_at", None if shipped else utcnow_iso())
-    return RedirectResponse(form.get("next") or "/develop/inbox", status_code=303)
+    return RedirectResponse(auth.safe_next(form.get("next"), "/develop/inbox"), status_code=303)
 
 
 @app.post("/develop/inbox/{sid}/ack")
@@ -1322,7 +1524,7 @@ async def inbox_ack(sid: int, request: Request):
     r = repo()
     if r.get_suggestion(sid) is not None:
         r.set_suggestion_payload(sid, "ack_seen", utcnow_iso())
-    return RedirectResponse(form.get("next") or "/", status_code=303)
+    return RedirectResponse(auth.safe_next(form.get("next"), "/"), status_code=303)
 
 
 # ---------------------------------------------------------------------------
@@ -1337,7 +1539,8 @@ def sync_page(request: Request):
               for d in r.list_decisions(limit=200) if d.event_type == "sync"][:10]
     return templates.TemplateResponse(request, "sync.html", _ctx(
         request, hub_url=s.get("sync_hub_url", ""), last_sync_id=s.get("last_sync_id", 0),
-        recent=recent, total=r.count_listings()))
+        recent=recent, total=r.count_listings(),
+        hub_token_set=bool((os.environ.get("NEST_HUB_TOKEN") or "").strip())))   # G15.3: set/unset only, never the value
 
 
 @app.post("/develop/sync")
@@ -1352,6 +1555,12 @@ async def sync_now(request: Request):
         r.set_setting("sync_hub_url", hub)
         try:
             services.pull_sync(r, hub, s.get("last_sync_id", 0) or 0)
+        except PermissionError as exc:               # G15.3: the hub refused (401) — say what to fix
+            r.log_decision(DecisionLog(
+                event_type="sync",
+                summary=f"Sync from the hub failed: {exc} Nothing changed locally.",
+                payload={"hub": hub, "error": "hub_auth"},
+            ))
         except Exception as exc:                     # never swallow — log the failure honestly (I3)
             r.log_decision(DecisionLog(
                 event_type="sync",
@@ -1575,7 +1784,7 @@ async def vision_stop(request: Request):
     from ..vision import jobs
     jobs.stop()
     form = await request.form()
-    return RedirectResponse(form.get("next") or "/develop/vision", status_code=303)
+    return RedirectResponse(auth.safe_next(form.get("next"), "/develop/vision"), status_code=303)
 
 
 @app.get("/develop/vision/status")

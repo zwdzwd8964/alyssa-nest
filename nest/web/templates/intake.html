@@ -17,16 +17,22 @@
     <li><b>Browser extension (automatic).</b> Load the unpacked <code>extension/</code> folder at
       <code>chrome://extensions</code> (turn on Developer mode → Load unpacked). Then just browse
       StreetEasy — search and listing pages are captured on their own.</li>
+    {% if bookmarklet %}
     <li><b>Bookmarklet (one click).</b> Drag this to your bookmarks bar:
-      <a class="bookmarklet" href="{{ capture_bookmarklet }}" onclick="return false">🪺 Capture to Nest</a>
+      <a class="bookmarklet" href="{{ bookmarklet }}" onclick="return false">🪺 Capture to Nest</a>
       then click it on any StreetEasy search or listing page.</li>
+    {% else %}
+    <li><b>Bookmarklet (one click).</b> <a href="{{ login_href }}">Log in</a> to get your personal
+      capture bookmarklet (it carries your access token).</li>
+    {% endif %}
     <li><b>Save-As import (fallback).</b> Save the page (Ctrl+S → "Webpage, Complete") and drop the
       file at <a href="/import">/import</a>.</li>
   </ol>
   <p class="hint">A <b>search</b> page adds many <b>unverified</b> stubs (rent / beds / address); open a
     listing's own <b>detail</b> page and capture it to fill the FARE-Act broker fee, deposit, and
     rent-stabilized truth — those live only on the detail page. Unknown fields stay blank; nothing is
-    invented. Keep Nest running at <code>127.0.0.1:8000</code>.</p>
+    invented. Captures go to <code>{{ capture_endpoint }}</code> (change it on the
+    <a href="/capture">Capture</a> page).</p>
 </section>
 
 <section class="panel">

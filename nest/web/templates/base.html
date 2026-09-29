@@ -54,16 +54,21 @@
         <a class="tab{% if path.startswith('/search') %} on{% endif %}" href="/search">Search</a>
         <a class="tab{% if path.startswith('/import') %} on{% endif %}" href="/import">Import</a>
       {% elif active_group == 'develop' %}
+        {# G15.3: the /develop/* tabs are maker tools; with access control on, a logged-out
+           viewer sees them marked locked (a click leads to the log-in page and back). #}
+        {% set lk = auth_enabled and not is_admin %}
+        {% set lock %}{% if lk %}<span class="lockglyph" aria-hidden="true" style="font-size:.78em;margin-right:3px;opacity:.7">&#128274;</span>{% endif %}{% endset %}
+        {% set lock_title %}{% if lk %} title="Maker only &mdash; log in to open"{% endif %}{% endset %}
         <a class="tab{% if path.startswith('/duplicates') %} on{% endif %}" href="/duplicates">Duplicates</a>
         <a class="tab{% if path.startswith('/fossils') %} on{% endif %}" href="/fossils">Fossils</a>
         <a class="tab{% if path.startswith('/memory') %} on{% endif %}" href="/memory">Memory</a>
-        <a class="tab{% if path.startswith('/develop/inbox') %} on{% endif %}" href="/develop/inbox">
-          Inbox{% if inbox_new %} <b class="ct">{{ inbox_new }}</b>{% endif %}</a>
-        <a class="tab{% if path.startswith('/develop/sync') %} on{% endif %}" href="/develop/sync">Sync</a>
-        <a class="tab{% if path.startswith('/develop/coverage') %} on{% endif %}" href="/develop/coverage">Data</a>
-        <a class="tab{% if path.startswith('/develop/vision') %} on{% endif %}" href="/develop/vision">Vision</a>
-        <a class="tab{% if path.startswith('/develop/costs') %} on{% endif %}" href="/develop/costs">Costs</a>
-        <a class="tab{% if path.startswith('/develop/eval') %} on{% endif %}" href="/develop/eval">Eval</a>
+        <a class="tab{% if path.startswith('/develop/inbox') %} on{% endif %}" href="/develop/inbox"{{ lock_title }}>
+          {{ lock }}Inbox{% if inbox_new %} <b class="ct">{{ inbox_new }}</b>{% endif %}</a>
+        <a class="tab{% if path.startswith('/develop/sync') %} on{% endif %}" href="/develop/sync"{{ lock_title }}>{{ lock }}Sync</a>
+        <a class="tab{% if path.startswith('/develop/coverage') %} on{% endif %}" href="/develop/coverage"{{ lock_title }}>{{ lock }}Data</a>
+        <a class="tab{% if path.startswith('/develop/vision') %} on{% endif %}" href="/develop/vision"{{ lock_title }}>{{ lock }}Vision</a>
+        <a class="tab{% if path.startswith('/develop/costs') %} on{% endif %}" href="/develop/costs"{{ lock_title }}>{{ lock }}Costs</a>
+        <a class="tab{% if path.startswith('/develop/eval') %} on{% endif %}" href="/develop/eval"{{ lock_title }}>{{ lock }}Eval</a>
       {% else %}
         <span class="ctxstrip">Preferences &mdash; Alyssa's settings, hers to tune</span>
       {% endif %}
@@ -78,6 +83,11 @@
     {{ app_name }} is on Alyssa's side. It shows the good and the bad of every place
     clearly, never hides a red flag, and logs anything it sends out so she can always
     audit it. &middot; <a href="/welcome">Welcome</a>
+    {# G15.3: the maker's log-in (only when access control is on — Alyssa's pages never need it) #}
+    {% if auth_enabled %}&middot;
+      {% if is_admin %}<form method="post" action="/logout" style="display:inline"><button class="link" type="submit">Log out</button></form>
+      {% else %}<a href="{{ login_href }}" title="Maker tools need the access token">Log in</a>{% endif %}
+    {% endif %}
   </footer>
 
   <!-- Tell-the-maker modal (progressive enhancement: the pill is a real link that

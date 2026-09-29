@@ -100,3 +100,44 @@ confidence** → the cheapest discriminating experiment → confirmed (or most-p
 > **The blast-radius estimate is the one people skip, and it is the one that costs money.** The
 > `e11308f` vision hotfix named 3 fix points; there were **9, across 5 files**. The three it patched
 > shipped as "fixed" for a week while 400 photos stayed invisible and the API was re-billed.
+
+---
+
+## 7. Access control — the shared token (G15.3)
+
+The Human's decision (2026-09-29): the public deploy locks **only the maker's tools** behind one
+shared token. Alyssa's everyday pages — list, map, top picks, compare, a listing + its feedback,
+intake, preferences, "Tell the maker", Fossils, **Memory** (her outbound-call audit, I3) — never ask
+her to log in.
+
+**What is locked** when `NEST_ACCESS_TOKEN` is set: everything under `/develop/` (except her "got it"
+on the shipped ribbon, `POST /develop/inbox/{id}/ack`) and `/dev/`; `/export` (the hub sync feed);
+`POST /capture` and `/capture/endpoint`; `/search/keys` and `POST /search` (paid discovery); the
+`POST /duplicates/*` actions; FastAPI's `/docs`, `/redoc`, `/openapi.json`. The full, explicit table is
+`ROUTE_POLICY` in `nest/web/auth.py`; `tests/test_g15_3_access.py` fails if any route is missing from it,
+so **a new route must be added to that table** (public or locked, on purpose).
+
+**Local stays open.** With `NEST_ACCESS_TOKEN` unset (local dev, the test suite) the gate is a
+pass-through and everything behaves exactly as before G15.3.
+
+- **Set it (Railway):** add `NEST_ACCESS_TOKEN` in the service Variables — a long random value:
+  `python -c "import secrets; print(secrets.token_urlsafe(32))"`. It is read from the environment only
+  (never from the settings table).
+- **Log in:** footer → **Log in** (or `/login`), paste the token. The browser keeps a derived key
+  (HMAC of the token), never the token, for a year. A logged-out click on a locked page lands on
+  `/login` and returns afterwards; a locked API call gets `401 {"ok": false, ...}`.
+- **Scripts / curl:** send `X-Nest-Token: <token>` or `Authorization: Bearer <token>`.
+- **Extension:** Options → **Access token** (stored in `chrome.storage.local`, sent as `X-Nest-Token`).
+  Without it every capture gets a 401 and the extension shows a red toast saying so. Reload the unpacked
+  extension after pulling (manifest 1.2.0).
+- **Bookmarklet:** only a logged-in viewer of `/capture` or `/intake` gets one, and it carries the token
+  — so it is personal; don't share it. It runs inside the StreetEasy page; prefer the extension.
+- **Local sync from the hub:** set `NEST_HUB_TOKEN` (= the hub's `NEST_ACCESS_TOKEN`) on the local
+  machine before launching; Develop → Sync sends it as `X-Nest-Token`. A refusal is logged on the Sync
+  page ("the hub needs an access token ...") and nothing changes locally.
+- **Rotate:** change `NEST_ACCESS_TOKEN` on Railway and redeploy/restart. Every browser session ends
+  (the cookie is derived from the token); re-paste the token in the extension, re-drag the bookmarklet,
+  and update `NEST_HUB_TOKEN` locally.
+- **Brute force:** `POST /login` is limited to 10 tries a minute and wrong header tokens to 20 a minute
+  per client address (in memory, one worker). Behind Railway's proxy that address may be shared, which
+  only makes the limit stricter.
