@@ -16,7 +16,8 @@
 //
 // G15.3: a Nest server with an access token (NEST_ACCESS_TOKEN) refuses captures that
 // do not carry it. The token is set on the Options page, kept in chrome.storage.local
-// (never synced), and sent as the X-Nest-Token header. A 401 is reported back to the
+// (never synced), and sent as the X-Nest-Token header. A 401 (or a 429 — the server only
+// throttles wrong tokens), or a saved token no header can carry, is reported back to the
 // content script with auth:true so it can tell the user what to do.
 //
 // IMPORTANT (MV3): this service worker can be torn down at any time. We keep no
@@ -79,6 +80,16 @@ function postCapture(payload) {
   return Promise.all([getEndpoint(), getToken()]).then(function (cfg) {
     var endpoint = cfg[0];
     var token = cfg[1];
+    // A header can only carry plain ASCII; fetch() would throw before sending, which used to be
+    // reported as "server unreachable" (a quiet failure). It is a token problem: say so.
+    if (token && /[^\x20-\x7E]/.test(token)) {
+      return {
+        ok: false,
+        auth: true,
+        error: "The saved Nest access token contains characters a token can't have (often an invisible " +
+          "or smart character from copy-paste) — open the Nest Capture extension Options and paste it again."
+      };
+    }
     var headers = { "Content-Type": "application/json" };
     if (token) {
       headers["X-Nest-Token"] = token;
@@ -102,6 +113,11 @@ function postCapture(payload) {
                   auth: true,
                   error: token ? "Nest rejected the saved access token — open the Nest Capture extension Options and paste the current one." : (serverMsg || AUTH_HELP)
                 };
+              }
+              if (resp.status === 429) {
+                // The server only throttles WRONG tokens, so this is a token problem too: show it.
+                return { ok: false, auth: true, error: "Nest: " + (serverMsg || "too many wrong access tokens — wait a minute") +
+                  ". Check the access token in the Nest Capture extension Options." };
               }
               return { ok: false, error: serverMsg ? ("server HTTP " + resp.status + ": " + serverMsg) : ("server HTTP " + resp.status) };
             });

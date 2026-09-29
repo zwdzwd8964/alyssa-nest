@@ -5,13 +5,18 @@
 var DEFAULT_ENDPOINT = "https://nest-production-10b7.up.railway.app/capture";
 
 var epInput = document.getElementById("ep");
-var status = document.getElementById("status");
+// Not "status": a top-level var named status IS window.status (a string), so the element
+// would be stringified and the "Saved." confirmation silently never shown.
+var epStatus = document.getElementById("status");
 var tokInput = document.getElementById("tok");
 var tokStatus = document.getElementById("tokStatus");
 
-function flash(el, msg) {
+// Invisible zero-width characters a copy from a chat app can carry; never part of a token.
+var ZERO_WIDTH = new RegExp("[" + String.fromCharCode(0x200B, 0x200C, 0x200D, 0x2060, 0xFEFF) + "]", "g");
+
+function flash(el, msg, ms) {
   el.textContent = msg;
-  setTimeout(function () { el.textContent = ""; }, 1600);
+  setTimeout(function () { el.textContent = ""; }, ms || 1600);
 }
 
 function load() {
@@ -29,13 +34,20 @@ function save(value) {
   var v = (value || "").trim() || DEFAULT_ENDPOINT;
   chrome.storage.sync.set({ captureEndpoint: v }, function () {
     epInput.value = v;
-    flash(status, "Saved.");
+    flash(epStatus, "Saved.");
   });
 }
 
 function saveToken(value) {
-  var v = (value || "").trim();
+  var v = (value || "").replace(ZERO_WIDTH, "").trim();
   if (!v) { flash(tokStatus, "Paste a token first."); return; }
+  // A header can only carry plain ASCII: a smart dash or quote from copy-paste would make every
+  // capture fail before it reaches the server, so refuse it here instead of guessing a fix.
+  if (/[^\x20-\x7E]/.test(v)) {
+    flash(tokStatus, "That token contains characters a Nest token can't have (often a smart dash or " +
+      "quote from copy-paste) — re-copy it from the source.", 8000);
+    return;
+  }
   chrome.storage.local.set({ accessToken: v }, function () {
     tokInput.value = "";
     tokInput.placeholder = "a token is saved (paste to replace)";

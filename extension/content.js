@@ -263,6 +263,20 @@
     }
   });
 
+  // G15.3: after the "needs your access token" toast the user pastes the token in Options and
+  // comes back — capture THIS page then, without a reload. Only a page that failed is retried
+  // (a captured url stays in sentUrls), and a new token may warn again if it is wrong too.
+  try {
+    chrome.storage.onChanged.addListener(function (changes, area) {
+      if (area === "local" && changes.accessToken && changes.accessToken.newValue) {
+        authWarned = false;
+        scheduleCapture();
+      }
+    });
+  } catch (e) {
+    // Best-effort: a reload still captures.
+  }
+
   hookHistory();
 
   // Initial capture for the page as loaded.
