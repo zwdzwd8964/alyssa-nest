@@ -398,3 +398,24 @@ def test_a_card_less_search_page_adds_no_listing(client):
                                           "html": cap["html"]})
         assert r.json()["added"] == 0
         assert not any(se_parser.is_search_url(l.url) for l in Repository().list_listings())
+
+
+# ---------------------------------------------------------------------------
+# The log-in page keeps the Develop context and never nests a Log in link
+# ---------------------------------------------------------------------------
+def test_the_login_page_keeps_the_target_group_and_has_no_nested_login_link(locked):
+    import re
+
+    html = {"accept": "text/html"}
+    r = locked.get("/develop/costs", headers=html, follow_redirects=False)
+    assert r.headers["location"] == "/login?next=%2Fdevelop%2Fcosts"
+    page = locked.get(r.headers["location"], headers=html).text
+    assert re.search(r'<header class="layerbands" data-group="develop"', page)
+    assert "/login?next=%2Flogin" not in page                     # no footer link back to itself
+    assert 'name="next" value="/develop/costs"' in page
+    wrong = locked.post("/login", data={"token": "nope", "next": "/develop/costs"}, headers=html)
+    assert wrong.status_code == 401 and 'data-group="develop"' in wrong.text
+    assert "/login?next=%2Flogin" not in wrong.text
+    plain = locked.get("/login", headers=html).text                 # next=/ -> the Places group
+    assert 'data-group="places"' in plain
+    assert ">Log in</a>" in locked.get("/", headers=html).text     # other pages still offer it

@@ -1081,8 +1081,13 @@ async def capture_preflight(request: Request):
 # ---------------------------------------------------------------------------
 @app.get("/login", response_class=HTMLResponse)
 def login_page(request: Request, next_: str = Query("/", alias="next")):
-    return templates.TemplateResponse(request, "login.html", _ctx(
-        request, next=auth.safe_next(next_), error=None))
+    return templates.TemplateResponse(request, "login.html", _login_ctx(request, auth.safe_next(next_), None))
+
+
+def _login_ctx(request: Request, nxt: str, error):
+    """The log-in page keeps the nav group of where it will return to (a locked Develop tab
+    lands here, and the Develop row should stay lit), not the default 'places'."""
+    return _ctx(request, next=nxt, error=error, active_group=_active_group(nxt.split("?", 1)[0]))
 
 
 @app.post("/login")
@@ -1100,11 +1105,10 @@ async def login_submit(request: Request):
         return RedirectResponse(nxt, status_code=303)
     if not auth.token_matches(str(form.get("token") or "")):
         if not auth.LOGIN_LIMIT.hit(auth.client_key(request)):
-            return templates.TemplateResponse(request, "login.html", _ctx(
-                request, next=nxt, error="Too many attempts — wait a minute, then try again."),
-                status_code=429)
-        return templates.TemplateResponse(request, "login.html", _ctx(
-            request, next=nxt, error="That access token isn't right."), status_code=401)
+            return templates.TemplateResponse(request, "login.html", _login_ctx(
+                request, nxt, "Too many attempts — wait a minute, then try again."), status_code=429)
+        return templates.TemplateResponse(request, "login.html", _login_ctx(
+            request, nxt, "That access token isn't right."), status_code=401)
     resp = RedirectResponse(nxt, status_code=303)
     resp.set_cookie(auth.COOKIE_NAME, auth.session_value(token), max_age=auth.SESSION_MAX_AGE,
                     path="/", httponly=True, samesite="lax", secure=auth.is_https(request))

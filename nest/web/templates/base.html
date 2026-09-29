@@ -83,8 +83,9 @@
     {{ app_name }} is on Alyssa's side. It shows the good and the bad of every place
     clearly, never hides a red flag, and logs anything it sends out so she can always
     audit it. &middot; <a href="/welcome">Welcome</a>
-    {# G15.3: the maker's log-in (only when access control is on — Alyssa's pages never need it) #}
-    {% if auth_enabled %}&middot;
+    {# G15.3: the maker's log-in (only when access control is on — Alyssa's pages never need it);
+       not on the log-in page itself, whose own form already is the way in #}
+    {% if auth_enabled and (is_admin or path != '/login') %}&middot;
       {% if is_admin %}<form method="post" action="/logout" style="display:inline"><button class="link" type="submit">Log out</button></form>
       {% else %}<a href="{{ login_href }}" title="Maker tools need the access token">Log in</a>{% endif %}
     {% endif %}
