@@ -1,22 +1,50 @@
-"""G15.3 polish — test isolation.
+"""G15.3 polish — test isolation + small honest-copy / UI fixes.
 
-Load-bearing: the suite can never reach a real database or a machine secret. ``conftest``
-ASSIGNS the storage paths to its own temp dir (not ``setdefault``), drops every other
-``NEST_*`` env var, and refuses to delete any DB outside that dir — proven in a subprocess
-that starts from a hostile environment (real-looking ``NEST_DB_PATH`` sentinel + a routing key).
+Load-bearing:
+- the suite can never reach a real database or a machine secret: ``conftest`` ASSIGNS the
+  storage paths to its own temp dir (not ``setdefault``), drops every other ``NEST_*`` env
+  var, and refuses to delete any DB outside that dir — proven in a subprocess that starts
+  from a hostile environment (real-looking ``NEST_DB_PATH`` sentinel + a routing key);
+- the Data page renders an em dash, never a literal ``&mdash;``;
+- the Top Picks fit-floor counter says what it counts ("fit under 55"), never "over budget";
+- the post-reaction toast says what actually ran (only Like/Reject nudge weights; thin data
+  may leave the order unchanged) instead of "updated the model and re-ranked everything";
+- the phone-width nav rules (CSS-only) that keep each tier on one line.
 """
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
+from fastapi.testclient import TestClient
 
 import conftest
-from nest import config, db
+from nest import config, db, recommend, services
+from nest.models import Listing
+from nest.repository import Repository
+from nest.seed import default_preferences
 from nest.sources import routing
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+@pytest.fixture
+def client():
+    """A TestClient on a fresh DB (the context manager fires the startup seed)."""
+    conftest.safe_unlink_db()
+    from nest.web.app import app
+
+    with TestClient(app) as c:
+        yield c
+
+
+def _add(r, **kw):
+    l = Listing(**kw)
+    l.id = r.add_listing(l)
+    services.score_and_store(r, l, log=False)
+    return l.id
 
 
 # --- 1) test isolation ---------------------------------------------------------------
@@ -79,3 +107,82 @@ def test_conftest_overrides_a_hostile_environment_in_a_fresh_process(tmp_path):
     assert "nest_test_" in db_line
     assert env_line == "['NEST_DATA_DIR', 'NEST_DB_PATH']"
     assert sentinel.read_bytes() == b"alyssa's real listings"   # the "real" DB survived
+
+
+# --- 2) Data page: no literal HTML entity -------------------------------------------
+def test_coverage_page_renders_an_em_dash_not_a_literal_entity(client):
+    r = client.get("/develop/coverage")
+    assert r.status_code == 200
+    assert "the LLM brain — its #1 input" in r.text
+    assert "&amp;mdash;" not in r.text
+    assert re.search(r"&amp;[a-z]+;", r.text) is None       # no double-escaped entity anywhere
+
+
+# --- 3) Top Picks: the fit-floor counter says what it counts -------------------------
+def test_top_picks_counts_below_floor_under_an_honest_key(repo):
+    for pref in default_preferences():
+        repo.upsert_preference(pref)
+    repo.set_setting("budget_max", 3000)
+    _add(repo, address="over", rent=99999, tenant_broker_fee=0)          # shrunk fit ~30
+    data = recommend.top_picks(repo, 12)
+    assert data["excluded"]["below_floor"] == 1
+    assert "over_budget" not in data["excluded"]
+    assert data["floor"] == recommend.RECOMMEND_FLOOR
+
+
+def test_top_picks_page_labels_the_floor_counter_as_fit_under(client):
+    r = Repository()
+    r.set_setting("budget_max", 3000)
+    _add(r, address="over", rent=99999, tenant_broker_fee=0)
+    page = client.get("/top-picks")
+    assert page.status_code == 200
+    assert "1 fit under 55</span>" in page.text
+    assert "over budget ·" not in page.text                 # the old, inaccurate label
+    assert "they are all still on Listings" in page.text    # not hidden: the tooltip says where
+
+
+# --- 5) the post-reaction toast + hint say what actually ran -------------------------
+def _weights(r):
+    return {p.key: p.weight for p in r.list_preferences()}
+
+
+def test_like_toast_is_honest_about_what_moved(client):
+    r = Repository()
+    lid = _add(r, address="1 Toast St", rent=2000, tenant_broker_fee=0)
+    page = client.post(f"/listings/{lid}/feedback", data={"kind": "like"})
+    assert page.status_code == 200
+    assert "nudged any matching preference weights and re-scored" in page.text
+    assert "the order often won" in page.text
+    assert "re-ranked everything" not in page.text         # the old overclaim
+
+
+def test_save_toast_does_not_claim_a_model_update(client):
+    r = Repository()
+    lid = _add(r, address="2 Toast St", rent=2000, tenant_broker_fee=0)
+    before = _weights(r)
+    page = client.post(f"/listings/{lid}/feedback", data={"kind": "save"})
+    assert page.status_code == 200
+    assert _weights(Repository()) == before                 # Save really moves no weight...
+    assert "Save and Undecided just record your reaction" in page.text   # ...and the toast says so
+    assert "nudged" not in page.text and "re-ranked everything" not in page.text
+
+
+def test_feedback_hint_scopes_the_reason_nudge_to_like_and_reject(client):
+    r = Repository()
+    lid = _add(r, address="3 Hint St", rent=2000, tenant_broker_fee=0)
+    page = client.get(f"/listings/{lid}")
+    assert "With Like or Reject, naming one of your preferences" in page.text
+    assert "name a feature and it weighs that more" not in page.text
+
+
+# --- 4) phone-width nav: CSS-only, one line per tier ---------------------------------
+def test_nav_pills_never_wrap_and_phone_groups_scroll_instead_of_wrapping():
+    css = (ROOT / "nest" / "web" / "static" / "style.css").read_text(encoding="utf-8")
+    block = css[css.index("G15.3 — the narrow-width top nav"):]
+    assert re.search(r"\.lens \.lensbtn, \.tier2 \.tab, \.compareact \{ white-space: nowrap; \}", block)
+    narrow = block[block.index("@media (max-width: 720px)"):block.index("@media (max-width: 640px)")]
+    assert "flex-wrap: nowrap" in narrow and "overflow-x: auto" in narrow and "min-width: 0" in narrow
+    assert ".tellmaker .lbl { display: none; }" in narrow
+    # the wordmark is hidden VISUALLY only on the narrowest phones (still read by screen readers)
+    tiny = block[block.index("@media (max-width: 380px)"):]
+    assert ".tier1 .brandname" in tiny and "display: none" not in tiny

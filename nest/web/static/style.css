@@ -1048,3 +1048,41 @@ td.unk .cval, dd.unk .cval { color: var(--muted); border-bottom: 1px dotted var(
    it order:-1 guarantees the red flag is the one line that can never be the one that falls off: a
    pretty photo must never cover a red flag (I2 — this generation's binding constraint). */
 .lcard.photofwd .lredflag { order: -1; font-weight: 600; }
+
+/* ===========================================================================
+   G15.3 — the narrow-width top nav keeps ONE line per tier and never widens the page.
+   At ~390px the four uppercase groups wrapped (PREFERENCES dropped to a second line) and
+   the tier-2 "List 614" lens pill broke onto two lines; at 641-665px the groups wrapped too.
+   Fix (CSS-only; base.html untouched): pills and tabs never wrap; "Tell the maker" goes
+   icon-only from 720px down (it was the width hog in that band); tier 1 tightens on phones
+   (measured: the groups fit at 360-414px, ~13px to spare at 390px); at <=380px the "Nest"
+   wordmark is visually hidden (the mascot stays as the home link, the name stays for screen
+   readers); and if a very narrow phone still cannot fit the groups, their row scrolls sideways
+   INSIDE itself (as tier 2 already does) instead of wrapping or overflowing the page.
+   Desktop (>720px) is unchanged.
+   =========================================================================== */
+.lens .lensbtn, .tier2 .tab, .compareact { white-space: nowrap; }
+.tier2 > .lens, .tier2 > .tab, .tier2 > .compareact { flex: none; }
+@media (max-width: 720px) {
+  .tellmaker .lbl { display: none; }
+  .tier1 .brand, .tier1 .util { flex: none; }
+  .groups { flex: 1 1 auto; min-width: 0; flex-wrap: nowrap; overflow-x: auto;
+    -webkit-overflow-scrolling: touch; scrollbar-width: none; }
+  .groups::-webkit-scrollbar { display: none; }
+  .groups .group { flex: none; white-space: nowrap; }
+  .groups .group:focus-visible { outline-offset: -2px; }   /* the scroll box would clip an outer ring */
+}
+@media (max-width: 640px) {
+  .tier1 { gap: 6px; }
+  .tier1 .brand { gap: 6px; font-size: 1rem; }
+  .groups { gap: 0; }
+  .groups .group { font-size: .68rem; padding: 6px 5px 9px; letter-spacing: 0; }
+  .groups .group.active::after { left: 4px; right: 4px; }
+  .tellmaker { padding: 6px 9px; }
+  .lens .lensbtn { padding: 5px 10px; font-size: .84rem; }
+  .compareact { margin-left: 8px; padding: 6px 11px; }
+}
+@media (max-width: 380px) {
+  .tier1 .brandname { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0;
+    overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; border: 0; }
+}

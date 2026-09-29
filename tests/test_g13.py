@@ -131,7 +131,7 @@ def test_honest_empty_when_nothing_qualifies(repo):
     _seed(repo)
     _add(repo, address="over", rent=99999, tenant_broker_fee=0)   # over budget -> excluded
     data = recommend.top_picks(repo, 12)
-    assert data["picks"] == [] and data["excluded"]["over_budget"] >= 1
+    assert data["picks"] == [] and data["excluded"]["below_floor"] >= 1   # G15.3: key renamed
 
 
 # --- the surfaces render ------------------------------------------------------
