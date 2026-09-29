@@ -1,0 +1,274 @@
+"""G15.3: one shared access token for the maker/admin and money/key endpoints.
+
+The Human's decision (2026-09-29): Nest is public on Railway, so lock ONLY the maker's
+tools (everything under /develop and /dev, the hub /export feed, the capture ingest and
+its endpoint setting, the search API keys, paid discovery, and the dedup actions) behind
+ONE shared token. Alyssa's everyday pages stay login-free: the list, map, top picks,
+compare, a listing and its feedback, intake, preferences, "Tell the maker", Fossils and
+Memory (I3 — she must always be able to audit what Nest sent out).
+
+When ``NEST_ACCESS_TOKEN`` is unset or blank (local dev, tests), access control is OFF
+and everything stays fully open, exactly as before G15.3.
+
+Design notes
+------------
+- The token comes from the environment ONLY. It is never read from the settings table,
+  because an open-era route (/search/keys) could once write settings.
+- Credentials: a session cookie, an ``X-Nest-Token`` header, or ``Authorization: Bearer``.
+  All comparisons are constant-time (``hmac.compare_digest``).
+- The cookie holds HMAC-SHA256(key=token, msg="nest-session-v1"), never the raw token, so
+  a browser never stores the secret and rotating the token logs every browser out.
+- ``classify`` is the single path-based rule set the middleware in ``app.py`` enforces.
+  ``ROUTE_POLICY`` is the explicit, human-readable contract: every registered route must
+  appear in it (tests/test_g15_3_access.py enumerates ``app.routes`` and fails on a missing
+  or stale entry, and checks that ``classify`` agrees with the table for each route), so a
+  new route can neither silently become public nor silently lock Alyssa out.
+"""
+from __future__ import annotations
+
+import hashlib
+import hmac
+import os
+import re
+import time
+from typing import Optional
+
+ENV_TOKEN = "NEST_ACCESS_TOKEN"
+COOKIE_NAME = "nest_access"
+HEADER_NAME = "X-Nest-Token"
+SESSION_MSG = b"nest-session-v1"
+SESSION_MAX_AGE = 365 * 24 * 3600          # one year; rotating the token ends it sooner
+
+# Policies.
+PUBLIC = "public"      # open to everyone, always
+ADMIN = "admin"        # needs the token when access control is on
+CAPTURE = "capture"    # POST /capture: needs the token, but answers with CORS-carrying JSON
+
+# The shared-message for a refused capture — the extension shows it verbatim.
+CAPTURE_401_MESSAGE = ("Nest needs your access token — open the Nest Capture extension "
+                       "Options and paste it.")
+
+# ---------------------------------------------------------------------------
+# The explicit route contract: (method, route path template) -> policy.
+# ("*", path) is a mount (static files), which serves every method.
+# Keep this table in step with app.py — the completeness test enforces it.
+# ---------------------------------------------------------------------------
+ROUTE_POLICY = {
+    # --- Alyssa's everyday pages: always open --------------------------------
+    ("GET", "/"): PUBLIC,
+    ("GET", "/welcome"): PUBLIC,
+    ("GET", "/top-picks"): PUBLIC,
+    ("GET", "/map"): PUBLIC,
+    ("POST", "/map/anchor"): PUBLIC,
+    ("POST", "/map/toggle"): PUBLIC,
+    ("POST", "/map/mode"): PUBLIC,
+    ("GET", "/api/map-data"): PUBLIC,
+    ("GET", "/compare"): PUBLIC,
+    ("GET", "/listings/{listing_id}"): PUBLIC,
+    ("POST", "/listings/{listing_id}/feedback"): PUBLIC,
+    ("POST", "/listings/{listing_id}/reconsider"): PUBLIC,
+    ("GET", "/intake"): PUBLIC,
+    ("POST", "/intake"): PUBLIC,
+    ("POST", "/intake/paste"): PUBLIC,
+    ("GET", "/capture"): PUBLIC,                 # the page; the bookmarklet only carries a token for a logged-in viewer
+    ("OPTIONS", "/capture"): PUBLIC,             # CORS preflight never carries credentials
+    ("GET", "/import"): PUBLIC,                  # the page; the import itself posts to /capture
+    ("GET", "/search"): PUBLIC,                  # the page; running a search is locked below
+    ("GET", "/preferences"): PUBLIC,
+    ("POST", "/preferences"): PUBLIC,
+    ("GET", "/suggestions/new"): PUBLIC,
+    ("POST", "/suggestions"): PUBLIC,
+    ("GET", "/duplicates"): PUBLIC,              # the review page; the actions are locked below
+    ("GET", "/fossils"): PUBLIC,
+    ("GET", "/memory"): PUBLIC,                  # I3: Alyssa can always audit outbound calls
+    ("POST", "/develop/inbox/{sid}/ack"): PUBLIC,   # her "got it" on the shipped ribbon on /
+    ("GET", "/media/{name}"): PUBLIC,
+    ("*", "/static"): PUBLIC,
+    ("GET", "/login"): PUBLIC,
+    ("POST", "/login"): PUBLIC,
+    ("POST", "/logout"): PUBLIC,
+
+    # --- The ingest endpoint (token-gated, CORS-aware 401) -------------------
+    ("POST", "/capture"): CAPTURE,
+
+    # --- Maker tools, money and keys: need the token --------------------------
+    ("POST", "/capture/endpoint"): ADMIN,
+    ("GET", "/export"): ADMIN,                   # the hub sync feed (every listing)
+    ("POST", "/search"): ADMIN,                  # runs paid discovery APIs
+    ("POST", "/search/keys"): ADMIN,             # writes provider API keys
+    ("POST", "/duplicates/dismiss"): ADMIN,
+    ("POST", "/duplicates/merge"): ADMIN,
+    ("POST", "/duplicates/split"): ADMIN,
+    ("POST", "/duplicates/confirm"): ADMIN,
+    ("GET", "/develop/inbox"): ADMIN,
+    ("POST", "/develop/inbox/{sid}/status"): ADMIN,
+    ("POST", "/develop/inbox/{sid}/ship"): ADMIN,
+    ("GET", "/develop/sync"): ADMIN,
+    ("POST", "/develop/sync"): ADMIN,
+    ("GET", "/develop/eval"): ADMIN,
+    ("GET", "/develop/coverage"): ADMIN,
+    ("POST", "/develop/backfill"): ADMIN,
+    ("GET", "/develop/vision"): ADMIN,
+    ("POST", "/develop/vision/analyze"): ADMIN,  # paid vision calls
+    ("POST", "/develop/vision/eval"): ADMIN,     # paid vision calls
+    ("POST", "/develop/vision/stop"): ADMIN,
+    ("GET", "/develop/vision/status"): ADMIN,
+    ("POST", "/develop/vision/mine"): ADMIN,     # paid vision calls
+    ("GET", "/develop/costs"): ADMIN,
+    ("POST", "/develop/costs/reprice"): ADMIN,
+    ("POST", "/develop/enrich"): ADMIN,          # paid LLM calls
+    ("POST", "/develop/engine"): ADMIN,
+    ("POST", "/dev/load-samples"): ADMIN,
+    # FastAPI's generated API docs: maker tooling that maps the locked endpoints.
+    ("GET", "/openapi.json"): ADMIN,
+    ("GET", "/docs"): ADMIN,
+    ("GET", "/docs/oauth2-redirect"): ADMIN,
+    ("GET", "/redoc"): ADMIN,
+}
+
+_ACK_PATH = re.compile(r"^/develop/inbox/[^/]+/ack$")
+_DUP_ACTIONS = {"/duplicates/confirm", "/duplicates/split", "/duplicates/merge", "/duplicates/dismiss"}
+_API_DOCS = {"/openapi.json", "/docs", "/docs/oauth2-redirect", "/redoc"}
+
+
+def _under(path: str, prefix: str) -> bool:
+    return path == prefix or path.startswith(prefix + "/")
+
+
+def classify(method: str, path: str) -> str:
+    """The single rule set the middleware enforces, on the request's routed path.
+
+    Prefix rules (not a route lookup) so a FUTURE route under /develop or /dev is locked
+    by default; ROUTE_POLICY + the completeness test keep every current route explicit."""
+    m = (method or "").upper()
+    if path == "/capture":
+        return CAPTURE if m == "POST" else PUBLIC
+    if _under(path, "/develop"):
+        if m == "POST" and _ACK_PATH.match(path):
+            return PUBLIC
+        return ADMIN
+    if _under(path, "/dev"):
+        return ADMIN
+    if path in ("/export", "/search/keys", "/capture/endpoint") or path in _DUP_ACTIONS or path in _API_DOCS:
+        return ADMIN
+    if path == "/search" and m == "POST":
+        return ADMIN
+    return PUBLIC
+
+
+# ---------------------------------------------------------------------------
+# Token + credentials
+# ---------------------------------------------------------------------------
+def access_token() -> Optional[str]:
+    """The configured shared token (env only), or None when access control is off."""
+    tok = (os.environ.get(ENV_TOKEN) or "").strip()
+    return tok or None
+
+
+def auth_enabled() -> bool:
+    return access_token() is not None
+
+
+def session_value(token: str) -> str:
+    """What the session cookie holds: a derived key, never the raw token."""
+    return hmac.new(token.encode("utf-8"), SESSION_MSG, hashlib.sha256).hexdigest()
+
+
+def _same(a: str, b: str) -> bool:
+    return hmac.compare_digest((a or "").encode("utf-8"), (b or "").encode("utf-8"))
+
+
+def token_matches(given: str) -> bool:
+    """Constant-time check of a typed/presented token against the configured one."""
+    token = access_token()
+    given = (given or "").strip()
+    return token is not None and bool(given) and _same(given, token)
+
+
+def presented_token(request) -> Optional[str]:
+    """A token the request presents EXPLICITLY (X-Nest-Token, else Authorization: Bearer)."""
+    val = request.headers.get(HEADER_NAME)
+    if val is None:
+        authz = request.headers.get("authorization") or ""
+        if authz[:7].lower() == "bearer ":
+            val = authz[7:]
+    val = (val or "").strip()
+    return val or None
+
+
+def verify(request) -> bool:
+    """True when the request may use a locked endpoint: access control is off, or it
+    carries a valid header token or session cookie. Side-effect free (safe for templates)."""
+    token = access_token()
+    if token is None:
+        return True
+    presented = presented_token(request)
+    if presented is not None and token_matches(presented):
+        return True
+    cookie = request.cookies.get(COOKIE_NAME)
+    return bool(cookie) and _same(cookie, session_value(token))
+
+
+def wants_html(request) -> bool:
+    return "text/html" in (request.headers.get("accept") or "").lower()
+
+
+def is_https(request) -> bool:
+    """Railway terminates TLS at its proxy, so trust X-Forwarded-Proto for the cookie's
+    Secure flag (spoofing it only makes the attacker's own cookie stricter)."""
+    proto = (request.headers.get("x-forwarded-proto") or "").split(",")[0].strip().lower()
+    return (proto or request.url.scheme) == "https"
+
+
+def safe_next(nxt, default: str = "/") -> str:
+    """A same-site redirect target: must start with a single '/', never '//' or '/\\'
+    (both mean another host to a browser), and carry no backslash or control/space
+    character (browsers strip tabs/newlines, which could turn '/\\t/x' into '//x')."""
+    s = str(nxt or "")
+    if not s.startswith("/") or s.startswith("//"):
+        return default
+    if any(c == "\\" or ord(c) < 0x21 or ord(c) == 0x7F for c in s):
+        return default
+    return s
+
+
+# ---------------------------------------------------------------------------
+# In-memory rate limiting (one worker, like app._rate_ok) — slows token guessing.
+# Keyed on the connection's client address; behind Railway's proxy that address may be
+# shared, which makes the limit stricter, never looser (a spoofable header is not used).
+# ---------------------------------------------------------------------------
+class RateLimiter:
+    def __init__(self, max_hits: int, window: float = 60.0):
+        self.max_hits = max_hits
+        self.window = window
+        self._hits: dict = {}
+
+    def _live(self, key: str) -> list:
+        q = self._hits.setdefault(key or "?", [])
+        cutoff = time.time() - self.window
+        while q and q[0] < cutoff:
+            q.pop(0)
+        return q
+
+    def blocked(self, key: str) -> bool:
+        """At or over budget (does not record a hit)."""
+        return len(self._live(key)) >= self.max_hits
+
+    def hit(self, key: str) -> bool:
+        """Record one hit; False if the budget was already spent (the hit is not recorded)."""
+        q = self._live(key)
+        if len(q) >= self.max_hits:
+            return False
+        q.append(time.time())
+        return True
+
+    def clear(self) -> None:
+        self._hits.clear()
+
+
+LOGIN_LIMIT = RateLimiter(10, 60.0)          # POST /login attempts per client per minute
+TOKEN_FAIL_LIMIT = RateLimiter(20, 60.0)     # wrong X-Nest-Token / Bearer tokens per client per minute
+
+
+def client_key(request) -> str:
+    return request.client.host if request.client else "?"

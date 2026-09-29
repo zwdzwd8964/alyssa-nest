@@ -13,29 +13,49 @@
   <p class="fine">Cross-device: point the bookmarklet + extension at your <b>Railway hub</b> so a capture
     from any device flows to the shared database, and the local machine pulls it via
     <a href="/develop/sync">Sync &rarr;</a>. Use <span class="mono">127.0.0.1</span> only for local-only dev.</p>
+  {% if is_admin %}
   <form method="post" action="/capture/endpoint" class="epform">
     <input name="capture_endpoint" value="{{ capture_endpoint }}" class="mono">
     <button class="btn ghost" type="submit">Save endpoint</button>
     <button class="btn ghost" type="submit" name="capture_endpoint" value="{{ default_local }}">Use local</button>
   </form>
+  {% else %}
+  <p class="fine"><a href="{{ login_href }}">Log in</a> to change where captures go.</p>
+  {% endif %}
   <p class="fine">Bookmarklet currently targets: <span class="mono">{{ capture_endpoint }}</span></p>
 </div>
 
 <div class="capgrid">
   <div class="panel">
     <h3>1 &middot; One-click bookmarklet</h3>
+    {% if bookmarklet %}
     <p>Drag this to your bookmarks bar, then click it while viewing a StreetEasy search or
       listing page:</p>
     <p><a class="btn" href="{{ bookmarklet }}">&#129706; Capture to Nest</a></p>
     <p class="fine">It reads the already-rendered page and posts it to the endpoint above. Nothing is
       fetched from code; a human loaded the page.</p>
+    {% if bookmarklet_has_token %}
+    <p class="fine">&#128274; This bookmarklet is personal: it carries your access token, so don&rsquo;t share
+      it. It runs inside the StreetEasy page; the extension keeps the token out of the page and is the
+      safer choice for everyday capture. After the token is rotated, drag a fresh one.</p>
+    {% elif not auth_enabled and not endpoint_is_local %}
+    <p class="fine">Access control is off on this instance, so this bookmarklet carries no token. If the
+      server at the endpoint above asks for one, log in there and drag the bookmarklet from its own
+      Capture page.</p>
+    {% endif %}
+    {% else %}
+    <p>Log in to get your personal capture bookmarklet (it carries your access token).</p>
+    <p><a class="btn ghost" href="{{ login_href }}">Log in &rarr;</a></p>
+    {% endif %}
   </div>
 
   <div class="panel">
     <h3>2 &middot; Browser extension</h3>
     <p>For repeated capture, install the bundled extension in <span class="mono">extension/</span>
       (load it unpacked). Set its endpoint on the extension's <b>Options</b> page — default is the
-      Railway hub, so it captures cross-device out of the box.</p>
+      Railway hub, so it captures cross-device out of the box.
+      {% if auth_enabled %}Paste the access token there too (Options &rarr; <b>Access token</b>);
+      without it the server refuses captures.{% endif %}</p>
   </div>
 
   <div class="panel">

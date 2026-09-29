@@ -40,6 +40,9 @@
   // the same rendered page.
   var sentUrls = new Set();
 
+  // G15.3: show the "needs your access token" toast at most once per tab.
+  var authWarned = false;
+
   var DEBOUNCE_MS = 700;
   var debounceTimer = null;
 
@@ -151,7 +154,7 @@
             el.remove();
           }
         }, 220);
-      }, 2200);
+      }, isError ? 6000 : 2200); // an error the user must act on stays long enough to read
     } catch (e) {
       // Toast is best-effort only.
     }
@@ -213,6 +216,12 @@
           sentUrls.delete(url);
           var msg = resp && resp.error ? resp.error : "server unreachable";
           console.debug("[Nest] capture not stored:", msg);
+          // G15.3: a missing/wrong access token is the one failure the user must act on, so
+          // it is NOT quiet — an error toast says what to do (once per tab, never a nag).
+          if (resp && resp.auth && !authWarned) {
+            authWarned = true;
+            showToast(msg, true);
+          }
         }
       });
     } catch (e) {

@@ -17,6 +17,12 @@
   </form>
   <p class="fine">{{ total }} listing(s) here now · export cursor at id <span class="mono">{{ last_sync_id }}</span>
     (the highest hub id already pulled).</p>
+  {# G15.3: the hub locks /export when it has an access token; say (set / not set, never the value)
+     whether this instance will present one. #}
+  <p class="fine">Hub access token:
+    {% if hub_token_set %}<b>set</b> &mdash; <span class="mono">NEST_HUB_TOKEN</span> is sent to the hub with each pull.
+    {% else %}<b>not set</b> &mdash; if the hub has <span class="mono">NEST_ACCESS_TOKEN</span>, set
+      <span class="mono">NEST_HUB_TOKEN</span> to the same value on this machine and restart, or the pull is refused.{% endif %}</p>
   <label class="chk"><input type="checkbox" id="autosync"> Auto-sync every 3 minutes
     <span class="hint">— while this page stays open (a light client-side poll; close the page to stop).</span></label>
 </section>

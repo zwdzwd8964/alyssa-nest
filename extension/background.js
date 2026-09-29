@@ -14,10 +14,17 @@
 // We NEVER fetch StreetEasy from code — a human loaded the page. This worker only
 // forwards the already-rendered DOM the content script handed it.
 //
+// G15.3: a Nest server with an access token (NEST_ACCESS_TOKEN) refuses captures that
+// do not carry it. The token is set on the Options page, kept in chrome.storage.local
+// (never synced), and sent as the X-Nest-Token header. A 401 is reported back to the
+// content script with auth:true so it can tell the user what to do.
+//
 // IMPORTANT (MV3): this service worker can be torn down at any time. We keep no
-// important state in globals; every message is handled statelessly.
+// important state in globals; every message is handled statelessly (the endpoint and
+// token are re-read from storage for each capture).
 
 var DEFAULT_ENDPOINT = "https://nest-production-10b7.up.railway.app/capture";
+var AUTH_HELP = "Nest needs your access token — open the Nest Capture extension Options and paste it.";
 
 function getEndpoint() {
   return new Promise(function (resolve) {
@@ -27,6 +34,18 @@ function getEndpoint() {
       });
     } catch (e) {
       resolve(DEFAULT_ENDPOINT);
+    }
+  });
+}
+
+function getToken() {
+  return new Promise(function (resolve) {
+    try {
+      chrome.storage.local.get({ accessToken: "" }, function (items) {
+        resolve(((items && items.accessToken) || "").trim());
+      });
+    } catch (e) {
+      resolve("");
     }
   });
 }
@@ -57,15 +76,35 @@ function postCapture(payload) {
     return Promise.resolve({ ok: false, error: "payload not serializable" });
   }
 
-  return getEndpoint().then(function (endpoint) {
+  return Promise.all([getEndpoint(), getToken()]).then(function (cfg) {
+    var endpoint = cfg[0];
+    var token = cfg[1];
+    var headers = { "Content-Type": "application/json" };
+    if (token) {
+      headers["X-Nest-Token"] = token;
+    }
     return fetch(endpoint, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: headers,
       body: body
     })
       .then(function (resp) {
         if (!resp.ok) {
-          return { ok: false, error: "server HTTP " + resp.status };
+          // Read the server's own message (e.g. the 401 'needs your access token') when it sent one.
+          return resp
+            .json()
+            .catch(function () { return null; })
+            .then(function (data) {
+              var serverMsg = data && typeof data.error === "string" ? data.error : "";
+              if (resp.status === 401) {
+                return {
+                  ok: false,
+                  auth: true,
+                  error: token ? "Nest rejected the saved access token — open the Nest Capture extension Options and paste the current one." : (serverMsg || AUTH_HELP)
+                };
+              }
+              return { ok: false, error: serverMsg ? ("server HTTP " + resp.status + ": " + serverMsg) : ("server HTTP " + resp.status) };
+            });
         }
         return resp
           .json()
