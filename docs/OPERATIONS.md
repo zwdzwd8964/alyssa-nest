@@ -141,6 +141,12 @@ pass-through and everything behaves exactly as before G15.3.
 - **Brute force:** `POST /login` is limited to 10 tries a minute and wrong header tokens to 20 a minute
   per client address (in memory, one worker). Behind Railway's proxy that address may be shared, which
   only makes the limit stricter.
+- **Google routing has a daily budget.** The map, compare and the commute anchor stay open, so an
+  anonymous visitor could otherwise keep moving the anchor and bill Google on every reload. The one
+  routing choke point (`nest/sources/routing.py`) refuses to send once today's (UTC) metered Google
+  calls in `api_usage` reach `NEST_GOOGLE_DAILY_CALL_CAP` (default 100). Past it, new commute lookups
+  use the labelled offline estimate (not cached, so live numbers return after midnight UTC) and the
+  map's status line says the budget is used up. Raise the variable if real use ever meets it.
 - **Open pages never offer a locked button.** A logged-out viewer sees no maker controls on an open
   page (the duplicate confirm/split/merge/dismiss buttons, running a search, the API-key form, the
   empty-list sample loader) — a quiet "Log in" link instead, or nothing where a link would be noise.

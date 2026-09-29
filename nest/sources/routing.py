@@ -16,15 +16,24 @@ The server key (via get_secret) goes into the request URL only and is NEVER echo
 into a response. Graceful degrade: ``available()`` is False without a key, so the
 caller uses the offline subway-graph estimate; a network error is caught by the
 caller. Nest never crashes on this path.
+
+G15.3 — a hard daily budget. The map, compare and the commute anchor are public (the
+Human's decision), so an anonymous visitor who keeps moving the anchor could otherwise
+make every commute_cache entry miss and bill Google without bound. The ONE choke point
+therefore refuses to send once today's (UTC) metered Google calls in the ``api_usage``
+ledger reach ``NEST_GOOGLE_DAILY_CALL_CAP`` (default ``DEFAULT_DAILY_CALL_CAP``). A
+refused call is never sent and never logged as sent; the caller falls back to the
+labelled offline estimate, and the map status line says why (I2).
 """
 from __future__ import annotations
 
+import os
 import urllib.parse
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from ..config import get_secret
-from ..models import DecisionLog
+from ..models import DecisionLog, utcnow_iso
 from . import _http
 
 ROUTING_KEY = "gmaps_routing_key"      # server-side key (geocoding + routing)
@@ -34,6 +43,42 @@ _GEOCODE_URL = "https://maps.googleapis.com/maps/api/geocode/json"
 _URLS = {"matrix": _MATRIX_URL, "directions": _DIRECTIONS_URL, "geocode": _GEOCODE_URL}
 _MATRIX_MAX_DESTS = 25
 DEPARTURE_LABEL = "weekday 7:30am ET"   # the morning-commute assumption, surfaced honestly
+
+DAILY_CAP_ENV = "NEST_GOOGLE_DAILY_CALL_CAP"
+# 100 calls a day: one fresh anchor across all three modes on a ~400-pin shortlist is ~50
+# matrix calls (25 destinations each), so ordinary use never meets it, while an abusive loop
+# is bounded to ~2,500 Distance Matrix elements a day.
+DEFAULT_DAILY_CALL_CAP = 100
+
+
+class GoogleBudgetReached(Exception):
+    """Today's Google call budget is spent: the request was NOT sent."""
+
+
+def daily_call_cap() -> int:
+    """The per-UTC-day cap on metered Google calls (env override; a bad value keeps the default)."""
+    raw = (os.environ.get(DAILY_CAP_ENV) or "").strip()
+    try:
+        return max(int(raw), 0) if raw else DEFAULT_DAILY_CALL_CAP
+    except ValueError:
+        return DEFAULT_DAILY_CALL_CAP
+
+
+def google_calls_today(repo) -> int:
+    """Google calls metered in the api_usage ledger since midnight UTC."""
+    conn = repo._conn()
+    try:
+        row = conn.execute(
+            "SELECT COALESCE(SUM(google_calls), 0) FROM api_usage "
+            "WHERE provider = 'google' AND substr(created_at, 1, 10) = ?",
+            (utcnow_iso()[:10],)).fetchone()
+        return int(row[0] or 0)
+    finally:
+        conn.close()
+
+
+def budget_reached(repo) -> bool:
+    return repo is not None and google_calls_today(repo) >= daily_call_cap()
 
 
 def next_weekday_departure(hour: int = 7, minute: int = 30) -> int:
@@ -92,12 +137,18 @@ class GoogleRoutingProvider(RoutingProvider):
 
     def __init__(self, settings=None):
         self._settings = settings or {}
+        self.budget_hit = False          # set when a call was refused by the daily budget
 
     def available(self, settings=None) -> bool:
         return get_secret(ROUTING_KEY, settings if settings is not None else self._settings) is not None
 
     # -- the ONE logged choke-point (all Google traffic passes through it) ----
     def _logged_get_json(self, repo, endpoint, params, mode, origin, dest_ids):
+        # G15.3: the hard daily budget, checked BEFORE the send-time log entry — a refused
+        # call never leaves the machine, so it is never recorded as sent.
+        if budget_reached(repo):
+            self.budget_hit = True
+            raise GoogleBudgetReached(f"today's Google call budget ({daily_call_cap()}) is used up")
         if endpoint == "geocode":
             summary = "Sent an address to Google geocoding."
         else:
@@ -135,6 +186,8 @@ class GoogleRoutingProvider(RoutingProvider):
             params = build_matrix_params(origin, [c for _, c in chunk], mode, dep)
             try:
                 data = self._logged_get_json(repo, "matrix", params, mode, origin, ids)
+            except GoogleBudgetReached:
+                break                                 # nothing was sent; caller falls back
             except Exception:
                 continue                              # the attempt was logged; caller falls back
             rows = (data or {}).get("rows") or []

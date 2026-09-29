@@ -399,7 +399,7 @@ def _commute_label(minutes, source, summary, created_at, mode="transit"):
 COMMUTE_MODES = ("transit", "driving", "walking")
 
 
-def commute_status(settings, mode="transit") -> str:
+def commute_status(settings, mode="transit", repo: Optional[Repository] = None) -> str:
     """One honest line for the map panel: is commute the live Google number, and if
     NOT, exactly why it fell back to the offline estimate (never degrade silently)."""
     from .sources import routing
@@ -411,6 +411,14 @@ def commute_status(settings, mode="transit") -> str:
         return f"Commute is the offline subway estimate — online routing is off. Turn it on for Google {mode} times."
     if not routing.get_provider(settings).available(settings):
         return f"Commute is the offline subway estimate — no routing key set. Add a routing key for live Google {mode} times."
+    try:
+        capped = routing.budget_reached(repo)
+    except Exception:
+        capped = False                       # a status line never breaks the map
+    if capped:
+        return (f"New commute lookups use the offline subway estimate — today's Google routing budget "
+                f"({routing.daily_call_cap()} calls) is used up. Live Google {mode} times resume after "
+                f"midnight UTC; times already fetched still show.")
     return f"Commute: Google {mode}, {DEPARTURE_LABEL}. Each outbound call is logged."
 
 
@@ -449,13 +457,16 @@ def commute_for_rows(repo: Repository, rows: list, settings=None, mode="transit"
             for (row, _coord), m in zip(pending, provider.matrix(repo, anchor, dests, mode)):
                 if m is not None:
                     online[row["listing"].id] = m
+        # G15.3: a fallback forced by the daily Google budget is shown but NOT cached, so the
+        # anchor gets its live Google number once the budget resets (not a sticky estimate).
+        capped = bool(getattr(provider, "budget_hit", False))
         for row, coord in pending:
             est = subway_graph.estimate(anchor, coord)     # always computed → I5 derivation
             if row["listing"].id in online:
                 minutes, source, summary = online[row["listing"].id], "google", est["detail"]
             else:
                 minutes, source, summary = est["minutes"], est["source"], est["detail"]
-            if minutes is not None:
+            if minutes is not None and not (capped and source != "google"):
                 repo.set_commute(row["listing"].id, akey, mode, minutes, source, summary)
             row["commute"] = _commute_label(minutes, source, summary, None, mode)
     return rows
@@ -532,7 +543,7 @@ def map_rows(repo: Repository, statuses=None, filters=None, mode="transit") -> d
         best["best"] = True
     return {"pins": pins, "no_coords": no_coords, "anchor": anchor_coords(settings),
             "online_enabled": bool(settings.get("map_online_enabled")),
-            "mode": mode, "commute_status": commute_status(settings, mode)}
+            "mode": mode, "commute_status": commute_status(settings, mode, repo)}
 
 
 def ranked(repo: Repository, statuses: Optional[list] = None, filters: Optional[dict] = None) -> list:
