@@ -416,3 +416,77 @@ def test_hub_401_says_to_set_the_hub_token(client, monkeypatch):
     logged = [d.summary for d in Repository().list_decisions() if d.event_type == "sync"]
     assert any("failed" in s and "NEST_HUB_TOKEN" in s for s in logged)
     assert "the hub needs an access token" in client.get("/develop/sync").text   # the message reaches the page
+
+
+# ---------------------------------------------------------------------------
+# The Import fix — derive the StreetEasy address from the saved file
+# ---------------------------------------------------------------------------
+def test_derive_url_from_chrome_saved_from_comment():
+    from nest.sources.se_url import derive_streeteasy_url
+
+    page = ("<!DOCTYPE html>\n<!-- saved from url=(0084)https://streeteasy.com/building/"
+            "130-bay-ridge-parkway-brooklyn/5a?from_map=1 -->\n<html><head></head><body>x</body></html>")
+    assert derive_streeteasy_url(page) == \
+        "https://streeteasy.com/building/130-bay-ridge-parkway-brooklyn/5a?from_map=1"
+    # the saved-from comment wins over a canonical link
+    both = page.replace("<head>", '<head><link rel="canonical" href="https://streeteasy.com/building/other/1">')
+    assert derive_streeteasy_url(both).startswith("https://streeteasy.com/building/130-bay-ridge-parkway")
+
+
+def test_derive_url_from_canonical_og_and_ldjson():
+    from nest.sources.se_url import derive_streeteasy_url
+
+    assert derive_streeteasy_url(DETAIL_HEAD) == \
+        "https://streeteasy.com/building/1210-bergenline-avenue-union_city/12"
+    swapped = ('<head><link href="https://www.streeteasy.com/rental/4712345?a=1&amp;b=2" '
+               "rel='canonical'></head>")
+    assert derive_streeteasy_url(swapped) == "https://www.streeteasy.com/rental/4712345?a=1&b=2"
+    og = '<head><meta content="https://streeteasy.com/building/45_11-43-avenue-sunnyside/2l" property="og:url"></head>'
+    assert derive_streeteasy_url(og) == "https://streeteasy.com/building/45_11-43-avenue-sunnyside/2l"
+    # StreetEasy's real detail ld+json: the Organization url is the bare site root (ignored); the
+    # ItemPage names the unit as about.offers.url; 'similar' listings follow in an ItemList.
+    ld = ('<script type="application/ld+json">{"@context":"https://schema.org","@graph":['
+          '{"@type":"Organization","url":"https://streeteasy.com"},'
+          '{"@type":"ItemPage","about":{"@type":"Apartment","offers":{"url":'
+          '"https://streeteasy.com/building/378-linden-boulevard-brooklyn/3"}}},'
+          '{"@type":"ItemList","itemListElement":[{"item":{"url":'
+          '"https://streeteasy.com/building/3320-avenue-h-brooklyn/6f?similarHDP2=1"}}]}]}</script>')
+    assert derive_streeteasy_url(ld) == "https://streeteasy.com/building/378-linden-boulevard-brooklyn/3"
+
+
+def test_derive_url_never_guesses():
+    from nest.sources.se_url import derive_streeteasy_url, is_streeteasy_url
+
+    # a real search page has no canonical/og and its ld+json lists MANY listings: ambiguous -> None
+    search_ld = ('<script type="application/ld+json">{"@graph":['
+                 '{"@type":"Organization","url":"https://streeteasy.com"},'
+                 '{"@type":"WebSite","url":"https://streeteasy.com"},'
+                 '{"@type":"Apartment","url":"https://streeteasy.com/building/a-brooklyn/1"},'
+                 '{"@type":"Apartment","url":"https://streeteasy.com/building/b-brooklyn/2"}]}</script>')
+    assert derive_streeteasy_url(search_ld) is None
+    assert derive_streeteasy_url('<link rel="canonical" href="https://streeteasy.com/">') is None   # site root
+    for bad in ("https://streeteasy.com.evil.com/building/x/1", "https://evil.com/streeteasy.com/x",
+                "http://streeteasy.com/building/x/1", "https://user@evil.com/building/x/1",
+                "https://streeteasy.com:8443/building/x/1", "//streeteasy.com/building/x/1"):
+        assert not is_streeteasy_url(bad), bad
+        assert derive_streeteasy_url(f'<link rel="canonical" href="{bad}">') is None, bad
+    assert derive_streeteasy_url("") is None and derive_streeteasy_url("<html></html>") is None
+    assert is_streeteasy_url("https://www.streeteasy.com/rental/1")
+
+
+def test_import_with_an_empty_url_now_succeeds(client):
+    r = client.post("/capture", json={"url": "", "title": "saved.html", "kind": "auto", "html": DETAIL_HEAD})
+    assert r.status_code == 200 and r.json()["ok"] is True
+    nothing = client.post("/capture", json={"url": "", "title": "x.html", "kind": "auto",
+                                            "html": "<html><body>no address here</body></html>"})
+    assert nothing.status_code == 400
+    assert "Couldn't find the StreetEasy address inside this file" in nothing.json()["error"]
+    # the page shows the server's own message and a log-in path on 401
+    page = client.get("/import").text
+    assert "j.error" in page and "/login?next=/import" in page
+
+
+def test_same_origin_import_works_with_the_session_cookie(locked):
+    _login(locked)
+    r = locked.post("/capture", json={"url": "", "title": "saved.html", "kind": "auto", "html": DETAIL_HEAD})
+    assert r.status_code == 200 and r.json()["ok"] is True

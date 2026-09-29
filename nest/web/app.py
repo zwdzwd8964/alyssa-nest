@@ -164,12 +164,30 @@ def _rate_ok(ip: str) -> bool:
     return True
 
 
-def _looks_like_streeteasy_capture(data: dict) -> bool:
-    """Shape guard for the open endpoint: a plausible StreetEasy capture is a
-    streeteasy.com url with non-empty page html. Rejects random junk before ingest."""
-    url = (data.get("url") or "").lower()
+def _capture_url(data: dict):
+    """Shape guard for /capture: a plausible StreetEasy capture is a streeteasy.com url with
+    non-empty page html. Returns (url, error) — exactly one is None.
+
+    G15.3 (the Import fix): the Save-As import posts ``url: ''`` (a browser cannot know where a
+    saved file came from), which this guard used to reject EVERY time. When the posted url is
+    empty or not a StreetEasy address, the page's own address is DERIVED from the html (Chrome's
+    'saved from url' comment, the canonical link, og:url, an ld+json url) — read from the file,
+    never guessed — and only a https://(www.)streeteasy.com address is ever accepted."""
+    from ..sources import se_url
+
+    url = str(data.get("url") or "").strip()
     html = data.get("html") or ""
-    return "streeteasy.com" in url and bool(str(html).strip())
+    if not str(html).strip():
+        return None, "not a StreetEasy capture (need a streeteasy.com url + page html)"
+    if se_url.is_streeteasy_url(url):
+        return url, None
+    derived = se_url.derive_streeteasy_url(str(html))
+    if derived:
+        return derived, None
+    if not url:
+        return None, ("Couldn't find the StreetEasy address inside this file — re-save the page "
+                      "with 'Webpage, Complete' or use the extension.")
+    return None, "not a StreetEasy capture (need a streeteasy.com url + page html)"
 
 
 def _apply_capture_cors(response, request, preflight=False):
@@ -1018,12 +1036,13 @@ async def capture(request: Request):
             data = {}
     else:
         data = dict(await request.form())
-    if not _looks_like_streeteasy_capture(data):
-        return _apply_capture_cors(
-            JSONResponse({"ok": False, "error": "not a StreetEasy capture (need a streeteasy.com url + page html)"},
-                         status_code=400), request)
+    if not isinstance(data, dict):
+        data = {}
+    url, error = _capture_url(data)
+    if error:
+        return _apply_capture_cors(JSONResponse({"ok": False, "error": error}, status_code=400), request)
     result = services.ingest_capture(
-        repo(), data.get("url", ""), data.get("title", ""),
+        repo(), url, data.get("title", ""),
         data.get("kind", "auto"), data.get("html", ""),
     )
     resp = JSONResponse({
