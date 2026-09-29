@@ -1245,11 +1245,14 @@ def _upfront_view(listing, score) -> dict:
     ``complete`` is True only when the scorer says nothing is missing AND the rent itself is
     known (a total without the first month is partial too). A score stored before the scorer
     recorded completeness is re-derived from the listing (nyc_rules), never assumed complete.
-    Returns {total, complete, missing, hint}."""
+    Returns {total, complete, missing, named, hint} (``named``: the missing parts in words).
+
+    The ONE completeness rule for every place a move-in total is shown: compare, the list
+    cards and the listing page reach it through the ``upfront_view`` template global."""
     m = (score.metrics or {}) if score else {}
     total = m.get("upfront_cost")
     if not total:
-        return {"total": None, "complete": False, "missing": [], "hint": ""}
+        return {"total": None, "complete": False, "missing": [], "named": [], "hint": ""}
     breakdown = m.get("upfront_breakdown") or {}
     complete = m.get("upfront_complete")
     missing = list(breakdown.get("unknown_components") or [])
@@ -1261,12 +1264,15 @@ def _upfront_view(listing, score) -> dict:
         complete = False
         missing.insert(0, "rent")
     complete = bool(complete)
+    named = [] if complete else [_UPFRONT_PART_LABELS.get(k, k.replace("_", " ")) for k in missing]
     hint = ""
     if not complete:
-        named = [_UPFRONT_PART_LABELS.get(k, k.replace("_", " ")) for k in missing]
         hint = ("Partial: " + (", ".join(named) if named else "some fees") + " unknown, so the real "
                 "move-in may be higher than this. It can't win until those are known.")
-    return {"total": total, "complete": complete, "missing": missing, "hint": hint}
+    return {"total": total, "complete": complete, "missing": missing, "named": named, "hint": hint}
+
+
+templates.env.globals["upfront_view"] = _upfront_view
 
 
 def _cmp_cat_win(good_idxs, n):

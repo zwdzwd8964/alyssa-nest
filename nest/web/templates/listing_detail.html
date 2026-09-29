@@ -122,7 +122,10 @@
     <h3>The real numbers</h3>
     {% set u = score.metrics.get('upfront_breakdown', {}) %}
     <div class="cost-grid">
-      <div class="cost big"><span class="k">Move-in (upfront)</span><span class="v">{{ score.metrics.get('upfront_cost')|money }}{% if not score.metrics.get('upfront_complete', True) %}<sup class="unverified" title="Some fees or the deposit aren't confirmed yet — capture the listing to complete this">+?</sup>{% endif %}</span></div>
+      {# G15.3: the shared completeness rule (app._upfront_view) — a score stored before the scorer
+         recorded completeness is re-derived, never assumed complete. #}
+      {% set up = upfront_view(listing, score) %}
+      <div class="cost big"><span class="k">Move-in (upfront)</span><span class="v">{{ up.total|money }}{% if up.total and not up.complete %}<sup class="unverified" title="Some costs unknown{% if up.named %} ({{ up.named|join(', ') }}){% endif %} — may be higher. Capture the listing to complete this">+?</sup>{% endif %}</span></div>
       <div class="cost"><span class="k">First month</span><span class="v">{{ u.get('first_month')|money }}</span></div>
       <div class="cost"><span class="k">Security deposit</span><span class="v">{{ u.get('security_deposit')|money }}</span></div>
       <div class="cost"><span class="k">Application fee</span><span class="v">{{ u.get('application_fee')|money }}</span></div>

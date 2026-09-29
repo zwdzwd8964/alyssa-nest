@@ -194,8 +194,11 @@
             {% endfor %}
           </div>
           {% endif %}
-          {% if s and s.metrics.get('upfront_cost') %}
-            <div class="lupfront">Move-in &asymp; {{ s.metrics.get('upfront_cost')|money }}</div>{% endif %}
+          {# G15.3 honesty: the total sums only the KNOWN parts, so a partial one is marked "+?"
+             (the same completeness rule compare uses — app._upfront_view). #}
+          {% set up = upfront_view(l, s) %}
+          {% if up.total %}
+            <div class="lupfront{{ ' partial' if not up.complete }}"{% if not up.complete %} title="some costs unknown — may be higher{% if up.named %} ({{ up.named|join(', ') }} unknown){% endif %}"{% endif %}>Move-in &asymp; {{ up.total|money }}{% if not up.complete %} <sup class="unverified">+?</sup>{% endif %}</div>{% endif %}
           {% if s and s.flags %}
             {% set reds = s.flags|selectattr('level', 'equalto', 'red')|list %}
             {% if reds %}<div class="lredflag">&#9888; {{ reds[0].message }}</div>{% endif %}
