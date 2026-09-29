@@ -263,9 +263,13 @@ def ingest_capture(repo: Repository, url, title, kind, html) -> dict:
     valid = {f.name for f in dataclasses.fields(Listing)}
     parsed = parse_and_map(html or "", url or "", kind or "auto")
 
+    from .sources.se_parser import is_search_url
+
     added = enriched = 0
     for fields in parsed:
         u = (fields.get("url") or "").strip()
+        if is_search_url(u):
+            continue                  # G15.3: a search page's own address is never a place (I2)
         existing = repo.get_listing_by_url(u) if u else None
         if existing is not None:
             merged, changed = _merge_enrich(existing, fields)
@@ -314,9 +318,14 @@ def _is_detail_capture(kind, url, html) -> bool:
     The URL gate is authoritative and takes precedence over ``kind``: the G9 parser
     tournament verified that StreetEasy detail pages can arrive tagged ``kind='search'``,
     so trusting ``kind`` alone would silently drop real detail captures. An explicit
-    ``kind='detail'`` still forces the detail path (for synthetic/legacy captures)."""
+    ``kind='detail'`` still forces the detail path (for synthetic/legacy captures) — but never
+    for a StreetEasy search address (G15.3: that page lists places; it is not one)."""
     import re
 
+    from .sources.se_parser import is_search_url
+
+    if is_search_url(url):
+        return False
     if re.search(r"/building/[^/?#]+/[^/?#]+|/rental/\d+", (url or "").split("?")[0]):
         return True
     return (kind or "").lower() == "detail"

@@ -358,3 +358,43 @@ def test_a_no_fee_card_never_understates_a_listed_fee_schedule(client):
     assert [c["win"] for c in move["cells"]] == [False, True]
     page = client.get(f"/listings/{lid}").text
     assert "Other listed fees" in page and "$520" in page
+
+
+# ---------------------------------------------------------------------------
+# A StreetEasy search page never becomes a "place"
+# ---------------------------------------------------------------------------
+WIDE_MAP = ('<!DOCTYPE html>\n<!-- saved from url=(0056)https://streeteasy.com/for-rent/hoboken/'
+            'price:1000-2000 -->\n<html><head><title>Hoboken rentals</title></head><body>'
+            '<div data-testid="srp_wide_map"></div><h1>7 Laidlaw Avenue</h1></body></html>')
+
+
+def test_is_search_url():
+    from nest.sources.se_parser import is_search_url
+
+    for u in ("https://streeteasy.com/for-rent/hoboken/price:1000-2000", "https://www.streeteasy.com/for-rent",
+              "/for-sale/nyc?page=2", "https://streeteasy.com/FOR-RENT/nyc"):
+        assert is_search_url(u), u
+    for u in ("https://streeteasy.com/building/x/1", "https://streeteasy.com/rental/4712345",
+              "https://streeteasy.com/for-rentals/x", "", None):
+        assert not is_search_url(u), u
+
+
+def test_a_card_less_search_page_adds_no_listing(client):
+    import glob
+    import json
+
+    from nest.sources import se_parser
+
+    assert se_parser.parse_page(WIDE_MAP, "https://streeteasy.com/for-rent/hoboken/price:1000-2000", "auto") == []
+    # the Save-As import (url '' + kind 'auto'), the bookmarklet (kind 'auto') and a forced 'detail'
+    for url, kind in (("", "auto"), ("https://streeteasy.com/for-rent/hoboken/price:1000-2000", "auto"),
+                      ("https://streeteasy.com/for-rent/hoboken/price:1000-2000", "detail")):
+        r = client.post("/capture", json={"url": url, "title": "hoboken.html", "kind": kind, "html": WIDE_MAP})
+        assert r.status_code == 200 and r.json()["added"] == 0, (url, kind)
+    assert Repository().count_listings() == 0
+    for path in sorted(glob.glob("data_test/captures/raw-00486-*.json")):     # the real wide-map capture
+        cap = json.load(open(path, encoding="utf-8"))
+        r = client.post("/capture", json={"url": cap["url"], "title": cap["title"], "kind": "auto",
+                                          "html": cap["html"]})
+        assert r.json()["added"] == 0
+        assert not any(se_parser.is_search_url(l.url) for l in Repository().list_listings())

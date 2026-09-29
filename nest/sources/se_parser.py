@@ -473,12 +473,26 @@ def _parse_detail(html, page_url, capture_kind):
 # --------------------------------------------------------------------------- #
 #  Public: parse_page                                                          #
 # --------------------------------------------------------------------------- #
+# A StreetEasy SEARCH address (/for-rent/..., /for-sale/...) is never ONE listing.
+_SEARCH_PATH = re.compile(r"^/(for-rent|for-sale)(/|[?#]|$)", re.I)
+
+
+def is_search_url(url) -> bool:
+    """True for a StreetEasy search address — the page lists places, it is not one."""
+    return bool(_SEARCH_PATH.match(re.sub(r"^https?://[^/]+", "", str(url or "").strip(), flags=re.I)))
+
+
 def parse_page(html, url, kind="auto"):
     """Parse captured StreetEasy HTML into a list of Nest-shaped listing dicts.
 
     SEARCH page -> many listings.  DETAIL page -> exactly one.
     Selection is content-driven; `kind` ("search"/"detail"/"auto") is an override
     hint. Never raises on malformed input -> returns [] instead.
+
+    G15.3: in auto mode a search address never goes to the detail parser, even when
+    the page has no listing cards (the wide-map view): that used to invent one "place"
+    whose url is the search page, whose address is some featured building and whose
+    rent is unknown (stored as 0), which then ranked as a strong, within-budget match (I2).
     """
     try:
         html = html or ""
@@ -491,7 +505,7 @@ def parse_page(html, url, kind="auto"):
         elif k == "detail":
             go_detail = True
         else:  # auto
-            go_detail = not has_cards
+            go_detail = not has_cards and not is_search_url(url)
 
         if go_detail:
             return _parse_detail(html, url, capture_kind="detail")
