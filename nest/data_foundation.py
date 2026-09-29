@@ -12,6 +12,11 @@ DB-side operations the data sub-charter (§4) defines:
   * ``write_snapshot`` — persist a capture's extracted payload with ``content_hash``
     dedup over the normalized projection; fail-soft to ``raw_only``.
   * ``coverage`` — the honest before/after numbers §4 reports (never inflated).
+  * G15.3 ``derive_fills`` / ``apply_derived_signals`` / ``run_g15_3_migration`` —
+    turn evidence the store ALREADY holds (the amenity list, the building's nearest
+    subway station, the application fee parked in attributes) into the scorer's
+    signals, fill-only, with provenance; plus the one-time re-link of listings filed
+    under a fake "rental" unit.
 
 Honesty (I2): a field is linked/promoted only when grounded in the source; unknown
 stays NULL, and an unresolvable (building, unit) is left unlinked (an honest gap,
@@ -21,6 +26,9 @@ English-only (I8).
 from __future__ import annotations
 
 import json
+import math
+import re
+from fractions import Fraction
 
 from . import normalize
 from .models import utcnow_iso
@@ -224,8 +232,11 @@ def coverage(conn):
 #  Archive backfill — parse the captured detail pages into the live store      #
 # --------------------------------------------------------------------------- #
 # NULLABLE listing columns filled only when currently NULL (never clobbered, I2).
+# G15.3: application_fee joins them — the move-in cost (nyc_rules.upfront_cost) reads
+# the COLUMN, which detail ingest used to leave NULL while parking the grounded value
+# in attributes only. It stays in _ATTR_KEYS too, for readers of the attribute.
 _FILL_IF_NULL = ("is_no_fee", "tenant_broker_fee", "security_deposit",
-                 "is_rent_stabilized", "sqft", "floor")
+                 "is_rent_stabilized", "sqft", "floor", "application_fee")
 # NOT-NULL columns filled only when the stored value is empty/zero and the parse
 # supplies a grounded positive value (upgrade a missing stub, never override truth).
 _FILL_IF_EMPTY = ("rent", "bedrooms", "neighborhood", "unit_type")
@@ -354,6 +365,10 @@ def ingest_detail(conn, url, html, listing_id=None):
 
     changed = _apply_fills(conn, row, parsed)
     added = _seed_blocks(conn, lid, building_id, unit_id, parsed.get("_blocks") or {})
+    # G15.3: now that the amenities / fee are filled and the building's transit rows
+    # exist, derive the scorer's signals for THIS listing (fill-only, with provenance).
+    # Reported apart from ``changed`` (those are parsed fields; these are derived ones).
+    derived = apply_derived_signals(conn, lid)
 
     payload = {k: v for k, v in parsed.items() if not k.startswith("_")}
     payload["_blocks"] = parsed.get("_blocks")
@@ -361,6 +376,7 @@ def ingest_detail(conn, url, html, listing_id=None):
                           parse_status=parsed.get("_parse_status") or "parsed")
 
     return {"listing_id": lid, "created": created, "changed": changed,
+            "derived": derived,
             "raw_only": parsed.get("_parse_status") == "raw_only",
             "snapshot": snap["action"], "blocks": added}
 
@@ -376,7 +392,8 @@ def backfill_from_archive(conn, capture_files):
     detail_re = _re.compile(r"/building/[^/?#]+/[^/?#]+|/rental/\d+")
     tally = {"pages": 0, "detail": 0, "matched": 0, "created": 0, "filled": 0,
              "raw_only": 0, "snapshots_new": 0, "snapshots_dup": 0,
-             "history": 0, "transit": 0, "media": 0, "fields_filled": {}}
+             "history": 0, "transit": 0, "media": 0, "fields_filled": {},
+             "signals_derived": {}}
 
     for path in capture_files:
         tally["pages"] += 1
@@ -397,6 +414,8 @@ def backfill_from_archive(conn, capture_files):
             tally["filled"] += 1
             for k in res["changed"]:
                 tally["fields_filled"][k] = tally["fields_filled"].get(k, 0) + 1
+        for k in res.get("derived") or []:
+            tally["signals_derived"][k] = tally["signals_derived"].get(k, 0) + 1
         tally["snapshots_new" if res["snapshot"] == "inserted" else "snapshots_dup"] += 1
         for b in ("history", "transit", "media"):
             tally[b] += res["blocks"][b]
@@ -407,3 +426,403 @@ def backfill_from_archive(conn, capture_files):
          f"{tally['snapshots_new']} snapshots.", payload=tally)
     conn.commit()
     return tally
+
+
+# --------------------------------------------------------------------------- #
+#  G15.3 — scoring signals from evidence the store ALREADY holds               #
+# --------------------------------------------------------------------------- #
+# 615 of 619 listings knew only 1 of 9 scoring factors (within-budget), yet detail
+# captures had already stored the amenity list, the building's nearest subway
+# stations and the application fee — none of it reached the scorer. The rules below
+# are the Human's decision (2026-09-29): POSITIVE evidence only, FILL-ONLY (a known
+# value is never overwritten, I2), and every fill leaves an auditable provenance
+# entry under attributes['derived'] (I5). The rules are PURE functions so they are
+# unit-testable; ``apply_derived_signals`` is the one DB path shared by the startup
+# migration and detail ingest.
+
+# The gate marker for the one-time startup pass (mirrors _NO_FEE_MARKER above).
+G15_3_MARKER = "g15_3_signals_derived"
+# Written (in the SAME transaction) when the pass changed anything; the caller clears
+# it only once the follow-up rescore succeeded, so a crash between the two retries the
+# rescore on the next start instead of leaving stale scores behind.
+G15_3_RESCORE_PENDING = "g15_3_rescore_pending"
+
+# Walking model for the STRAIGHT-LINE station distance StreetEasy publishes: 3 mph
+# (264 ft/min) with a 1.25 street-grid detour factor, rounded UP — so 10 min is
+# exactly 2112 straight-line feet. An ESTIMATE, and labelled as one wherever shown.
+WALK_FT_PER_MIN = 264
+WALK_DETOUR = Fraction(5, 4)
+WALK_RULE = "ceil(ft*1.25/264)"
+
+# Every target a derivation may fill (the report keys, in a stable order).
+DERIVED_TARGETS = ("walkup_or_elevator", "laundry", "dishwasher", "subway_walk_min",
+                   "nearest_subway", "subway_lines", "application_fee")
+
+
+def _amenity_token(label):
+    """'Washer/Dryer' / 'washer-dryer' / 'washer_dryer' -> 'washer_dryer'."""
+    return re.sub(r"[^a-z0-9]+", "_", str(label).strip().lower()).strip("_")
+
+
+def amenity_signals(amenities):
+    """PURE: map a StreetEasy amenity list to the scorer signals it POSITIVELY evidences.
+
+    Returns ``{target: (value, evidence_slug)}``:
+      elevator      -> walkup_or_elevator = 'elevator'
+      washer_dryer  -> laundry = 'in_unit'      (wins over the building-level slug)
+      laundry       -> laundry = 'in_building'
+      dishwasher    -> dishwasher = True
+    Exact slugs only (never a substring, so no 'no_elevator' can ever read as one).
+    The ABSENCE of a slug yields nothing — an amenity list can be partial, so a missing
+    'elevator' is unknown, never 'walkup' (I2)."""
+    if not isinstance(amenities, (list, tuple)):
+        return {}
+    toks = {_amenity_token(a) for a in amenities if isinstance(a, str)}
+    out = {}
+    if "elevator" in toks:
+        out["walkup_or_elevator"] = ("elevator", "elevator")
+    if "washer_dryer" in toks:
+        out["laundry"] = ("in_unit", "washer_dryer")
+    elif "laundry" in toks:
+        out["laundry"] = ("in_building", "laundry")
+    if "dishwasher" in toks:
+        out["dishwasher"] = (True, "dishwasher")
+    return out
+
+
+def walk_minutes(distance_feet):
+    """PURE: estimated walk minutes for a straight-line station distance in feet,
+    ``ceil(ft * 1.25 / 264)``, computed in exact rational arithmetic so the 10-minute
+    boundary is exact (2112 ft -> 10, 2113 ft -> 11; no float drift). None for a
+    missing, boolean, non-numeric, non-finite or negative distance — never a guess."""
+    if distance_feet is None or isinstance(distance_feet, bool):
+        return None
+    try:
+        ft = Fraction(str(distance_feet).strip())
+    except (ValueError, ZeroDivisionError):
+        return None
+    if ft < 0:
+        return None
+    return math.ceil(ft * WALK_DETOUR / WALK_FT_PER_MIN)
+
+
+def _unknown_cat(val):
+    """The unknown sentinel for the walkup/laundry category columns."""
+    return val is None or str(val).strip() in ("", "unknown")
+
+
+def _blank(val):
+    return val is None or (isinstance(val, str) and val.strip() == "")
+
+
+def _fee_number(val):
+    """A grounded, non-negative money amount from the attributes bag, else None."""
+    if val is None or isinstance(val, bool):
+        return None
+    try:
+        num = float(val)
+    except (TypeError, ValueError):
+        return None
+    return num if math.isfinite(num) and num >= 0 else None
+
+
+def derive_fills(cols, attrs, station=None):
+    """PURE: decide the fill-only updates for ONE listing.
+
+    ``cols`` holds the listing's current columns (walkup_or_elevator, laundry,
+    nearest_subway, subway_lines, application_fee); ``attrs`` is its attributes bag;
+    ``station`` is its building's NEAREST transit row ``{station, lines,
+    distance_feet}`` or None. Returns ``(col_sets, attr_sets, provenance)``. Only a
+    currently-UNKNOWN target is filled — a known value (including a known negative
+    such as 'walkup' or dishwasher=False) is never overwritten (I2) — and every fill
+    has a provenance entry, keyed by target, for attributes['derived'] (I5)."""
+    attrs = attrs if isinstance(attrs, dict) else {}
+    col_sets, attr_sets, prov = {}, {}, {}
+
+    amen = amenity_signals(attrs.get("amenities"))
+    for col in ("walkup_or_elevator", "laundry"):
+        if col in amen and _unknown_cat(cols.get(col)):
+            value, evidence = amen[col]
+            col_sets[col] = value
+            prov[col] = {"from": "amenities", "evidence": evidence, "value": value}
+    if "dishwasher" in amen and attrs.get("dishwasher") is None:
+        attr_sets["dishwasher"] = True
+        prov["dishwasher"] = {"from": "amenities", "evidence": "dishwasher", "value": True}
+
+    minutes = walk_minutes((station or {}).get("distance_feet"))
+    if station and minutes is not None:
+        name = (station.get("station") or "").strip()
+        lines = (station.get("lines") or "").strip()
+        basis = {"from": "transit_proximity", "station": name, "lines": lines,
+                 "distance_feet": station.get("distance_feet")}
+        if _blank(attrs.get("subway_walk_min")):
+            attr_sets["subway_walk_min"] = minutes
+            prov["subway_walk_min"] = {**basis, "rule": WALK_RULE, "value": minutes,
+                                       "estimate": True}
+        # The station name + its lines are one fact: fill them as a coherent pair, and a
+        # lone blank half only when the known half already names this same station.
+        cur_name = (cols.get("nearest_subway") or "").strip()
+        cur_lines = (cols.get("subway_lines") or "").strip()
+        if name and not cur_name and (not cur_lines or cur_lines == lines):
+            col_sets["nearest_subway"] = name
+            prov["nearest_subway"] = {**basis, "value": name}
+        if lines and not cur_lines and (not cur_name or cur_name == name):
+            col_sets["subway_lines"] = lines
+            prov["subway_lines"] = {**basis, "value": lines}
+
+    fee = _fee_number(attrs.get("application_fee"))
+    if fee is not None and cols.get("application_fee") is None:
+        col_sets["application_fee"] = fee
+        prov["application_fee"] = {"from": "attributes.application_fee", "value": fee,
+                                   "estimate": False}
+    return col_sets, attr_sets, prov
+
+
+def _load_attrs(raw):
+    """Parse an attributes JSON cell; None when it is not a JSON object (so a caller
+    never rewrites — and thereby destroys — a bag it could not read)."""
+    try:
+        val = json.loads(raw or "{}")
+    except (TypeError, ValueError):
+        return None
+    return val if isinstance(val, dict) else None
+
+
+def nearest_station(conn, unit_id):
+    """The NEAREST transit row (by straight-line feet) of the building a unit sits in,
+    as ``{station, lines, distance_feet}``; None when the unit/building has no transit
+    row with a distance. Ties break deterministically (station, lines, id)."""
+    if unit_id is None:
+        return None
+    row = conn.execute(
+        "SELECT t.station, t.lines, t.distance_feet FROM transit_proximity t "
+        "JOIN units u ON u.building_id = t.building_id "
+        "WHERE u.id = ? AND t.distance_feet IS NOT NULL "
+        "ORDER BY t.distance_feet ASC, t.station ASC, t.lines ASC, t.id ASC LIMIT 1",
+        (unit_id,),
+    ).fetchone()
+    return dict(row) if row is not None else None
+
+
+def apply_derived_signals(conn, listing_id):
+    """Apply ``derive_fills`` to ONE stored listing — the single DB path shared by the
+    startup migration and detail ingest. The building comes from listings.unit_id ->
+    units.building_id. Writes only when something is filled (merging provenance into
+    attributes['derived']) and returns the sorted filled targets; ``[]`` means nothing
+    to do, which is what makes every caller idempotent. A listing whose attributes
+    cell is unreadable is skipped rather than rewritten."""
+    row = conn.execute(
+        "SELECT id, unit_id, walkup_or_elevator, laundry, nearest_subway, subway_lines, "
+        "application_fee, attributes FROM listings WHERE id = ?", (listing_id,),
+    ).fetchone()
+    if row is None:
+        return []
+    attrs = _load_attrs(row["attributes"])
+    if attrs is None:
+        return []
+    col_sets, attr_sets, prov = derive_fills(dict(row), attrs,
+                                             nearest_station(conn, row["unit_id"]))
+    if not prov:
+        return []
+    new_attrs = dict(attrs)
+    new_attrs.update(attr_sets)
+    derived = dict(attrs["derived"]) if isinstance(attrs.get("derived"), dict) else {}
+    derived.update(prov)                     # a re-derived target replaces its stale entry
+    new_attrs["derived"] = derived
+    sets = dict(col_sets)
+    sets["attributes"] = json.dumps(new_attrs, ensure_ascii=False)
+    cols = ", ".join(f"{k} = ?" for k in sets)
+    conn.execute(f"UPDATE listings SET {cols} WHERE id = ?",
+                 list(sets.values()) + [listing_id])
+    return sorted(prov)
+
+
+def _history_key(ev):
+    """Normalized identity of a property-history event (the UNIQUE columns)."""
+    price = ev.get("price")
+    try:
+        price = None if price is None else float(price)
+    except (TypeError, ValueError):
+        pass
+    return (ev.get("event_date"), ev.get("event_type") or "", price,
+            ev.get("source_listing_ref") or "")
+
+
+def _snapshot_history_keys(conn, listing_id):
+    """The property-history events a listing's OWN captures seeded (read back from its
+    immutable snapshots' ``_blocks``) — the grounded attribution of a history row."""
+    keys = set()
+    for (raw,) in conn.execute(
+            "SELECT raw_json FROM listing_snapshots WHERE listing_id = ?", (listing_id,)):
+        try:
+            blocks = (json.loads(raw or "{}") or {}).get("_blocks") or {}
+        except (TypeError, ValueError, AttributeError):
+            continue
+        for ev in (blocks.get("property_history") or []) if isinstance(blocks, dict) else []:
+            if isinstance(ev, dict):
+                keys.add(_history_key(ev))
+    return keys
+
+
+def _copy_history_row(conn, unit_id, ev):
+    """COPY one history row onto ``unit_id`` unless an identical row is already there.
+    NULL-safe (``IS``): SQLite's UNIQUE treats NULLs as distinct, so a bare INSERT OR
+    IGNORE could duplicate a row with a NULL date/price. Returns 1 if inserted."""
+    exists = conn.execute(
+        "SELECT 1 FROM property_history WHERE unit_id = ? AND event_date IS ? AND "
+        "event_type IS ? AND price IS ? AND source_listing_ref IS ? LIMIT 1",
+        (unit_id, ev["event_date"], ev["event_type"], ev["price"], ev["source_listing_ref"]),
+    ).fetchone()
+    if exists is not None:
+        return 0
+    cur = conn.execute(
+        "INSERT OR IGNORE INTO property_history (unit_id, event_date, event_type, price, "
+        "source_listing_ref, created_at) VALUES (?,?,?,?,?,?)",
+        (unit_id, ev["event_date"], ev["event_type"], ev["price"], ev["source_listing_ref"],
+         utcnow_iso()),
+    )
+    return cur.rowcount
+
+
+def relink_route_keyword_units(conn):
+    """G15.3: move listings off the fake route-keyword units the old ``unit_number``
+    minted (``/building/<slug>/rental/<id>`` -> unit 'rental') onto their real unit.
+
+    The real unit is re-derived with the FIXED normalizer through the same
+    ``ensure_building_unit`` path every other listing took (the address '#4D' suffix,
+    else the building's '' whole-building unit). Append-only (I6): the fake unit rows
+    and their property history are KEPT; history is COPIED to the real unit — all of it
+    when every listing on the fake unit resolves to one real unit, otherwise only the
+    events a listing's own snapshots prove it seeded (an unattributable row stays put
+    and is counted). Returns ``{relinked, history_copied, history_unattributed}``."""
+    segs = sorted(normalize.ROUTE_SEGMENTS)
+    fakes = conn.execute(
+        f"SELECT id FROM units WHERE unit_number IN ({','.join('?' for _ in segs)}) "
+        "ORDER BY id", segs,
+    ).fetchall()
+    relinked, copied, unattributed = [], 0, 0
+    for fake in fakes:
+        fid = int(fake["id"])
+        members = conn.execute(
+            "SELECT id, url, address, neighborhood, attributes FROM listings "
+            "WHERE unit_id = ? ORDER BY id", (fid,)).fetchall()
+        target = {}
+        for m in members:
+            attrs = _load_attrs(m["attributes"]) or {}
+            _, uid = ensure_building_unit(conn, m["url"], m["address"],
+                                          neighborhood=m["neighborhood"],
+                                          lat=attrs.get("lat"), lng=attrs.get("lng"))
+            if uid is None or uid == fid:
+                continue                     # cannot re-key honestly — leave it, never guess
+            conn.execute("UPDATE listings SET unit_id = ? WHERE id = ?", (uid, m["id"]))
+            target[int(m["id"])] = uid
+            relinked.append({"listing_id": int(m["id"]), "from_unit": fid, "to_unit": uid})
+        history = [dict(r) for r in conn.execute(
+            "SELECT event_date, event_type, price, source_listing_ref FROM property_history "
+            "WHERE unit_id = ? ORDER BY id", (fid,))]
+        if not history or not target:
+            continue
+        if len(set(target.values())) == 1 and len(target) == len(members):
+            dest = next(iter(target.values()))
+            for ev in history:
+                copied += _copy_history_row(conn, dest, ev)
+            continue
+        placed = set()
+        for lid, uid in target.items():
+            mine = _snapshot_history_keys(conn, lid)
+            for i, ev in enumerate(history):
+                if _history_key(ev) in mine:
+                    copied += _copy_history_row(conn, uid, ev)
+                    placed.add(i)
+        unattributed += len(history) - len(placed)
+    return {"relinked": relinked, "history_copied": copied,
+            "history_unattributed": unattributed}
+
+
+def fix_route_unit_attributes(conn):
+    """G15.3: a detail parse through the old normalizer also stored the route keyword
+    as ``attributes['unit']`` ('rental') — and dedup reads two equal unit tokens as
+    POSITIVE same-apartment evidence, so 'rental' == 'rental' could fold two different
+    apartments. That value was fabricated by a bug, so it is CORRECTED rather than kept
+    as 'known': re-derived with the fixed normalizer, or removed when the page expresses
+    no unit. The old value stays in attributes['derived']['unit'] and in the decision
+    log (I6). Returns the corrected listing ids."""
+    fixed = []
+    for r in conn.execute(
+            "SELECT id, url, address, attributes FROM listings "
+            "WHERE attributes LIKE '%\"unit\"%' ORDER BY id").fetchall():
+        attrs = _load_attrs(r["attributes"])
+        if attrs is None:
+            continue
+        old = attrs.get("unit")
+        if not isinstance(old, str) or old.strip().lower() not in normalize.ROUTE_SEGMENTS:
+            continue
+        new = normalize.unit_number(r["url"], r["address"])
+        if new:
+            attrs["unit"] = new
+        else:
+            attrs.pop("unit", None)
+        derived = dict(attrs["derived"]) if isinstance(attrs.get("derived"), dict) else {}
+        derived["unit"] = {"from": "url/address", "rule": "a route keyword is not a unit",
+                           "corrected_from": old, "value": new}
+        attrs["derived"] = derived
+        conn.execute("UPDATE listings SET attributes = ? WHERE id = ?",
+                     (json.dumps(attrs, ensure_ascii=False), r["id"]))
+        fixed.append(int(r["id"]))
+    return fixed
+
+
+def run_g15_3_migration(conn, force=False):
+    """G15.3 — the ONE-TIME startup pass, gated by a settings marker (the
+    ``_NO_FEE_MARKER`` pattern): (1) re-link listings off fake route-keyword units and
+    copy their history, (2) correct a fabricated route-keyword unit attribute, (3)
+    derive the scorer's signals for every listing. Fill-only and idempotent (a forced
+    re-run changes nothing); ONE transaction — a failure rolls back and leaves the
+    marker unset, so the next start retries. Logs one decision_log 'migration' entry
+    with the counts and sets G15_3_RESCORE_PENDING when anything changed (the caller
+    rescores). Returns a report dict; ``{"gated": True, ...}`` once already applied."""
+    marker = conn.execute("SELECT value FROM settings WHERE key = ?",
+                          (G15_3_MARKER,)).fetchone()
+    if marker is not None and not force:
+        return {"gated": True, "changed": 0}
+    try:
+        relink = relink_route_keyword_units(conn)
+        unit_attr_fixed = fix_route_unit_attributes(conn)
+        signals = {t: [] for t in DERIVED_TARGETS}
+        touched = set()
+        for (lid,) in conn.execute("SELECT id FROM listings ORDER BY id").fetchall():
+            for target in apply_derived_signals(conn, lid):
+                signals.setdefault(target, []).append(lid)
+                touched.add(lid)
+        counts = {t: len(ids) for t, ids in signals.items()}
+        changed = len(relink["relinked"]) + len(unit_attr_fixed) + len(touched)
+
+        conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)",
+                     (G15_3_MARKER, json.dumps(utcnow_iso())))
+        if changed:
+            conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)",
+                         (G15_3_RESCORE_PENDING, json.dumps(True)))
+        _log(conn, "migration",
+             f"G15.3 derived signals: {len(touched)} listings gained data (elevator "
+             f"{counts['walkup_or_elevator']}, laundry {counts['laundry']}, dishwasher "
+             f"{counts['dishwasher']}, subway walk {counts['subway_walk_min']} "
+             f"[estimate, {WALK_RULE}], application fee {counts['application_fee']}); "
+             f"re-linked {len(relink['relinked'])} listings off fake route-keyword units "
+             f"(copied {relink['history_copied']} history rows); corrected "
+             f"{len(unit_attr_fixed)} fabricated unit attributes. Fill-only (I2).",
+             payload={"counts": counts, "listings_changed": len(touched),
+                      "listing_ids": {t: ids for t, ids in signals.items() if ids},
+                      "relinked": relink["relinked"],
+                      "history_copied": relink["history_copied"],
+                      "history_unattributed": relink["history_unattributed"],
+                      "unit_attr_fixed": unit_attr_fixed,
+                      "walk_rule": WALK_RULE, "forced": bool(force)})
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    return {"gated": False, "changed": changed, "counts": counts,
+            "listings_changed": len(touched), "relinked": relink["relinked"],
+            "history_copied": relink["history_copied"],
+            "history_unattributed": relink["history_unattributed"],
+            "unit_attr_fixed": unit_attr_fixed}
