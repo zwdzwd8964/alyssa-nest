@@ -92,6 +92,8 @@ def test_conftest_overrides_a_hostile_environment_in_a_fresh_process(tmp_path):
     env = {k: v for k, v in os.environ.items() if not k.upper().startswith("NEST_")}
     env.update({"NEST_DATA_DIR": str(real_dir), "NEST_DB_PATH": str(sentinel),
                 "NEST_GMAPS_ROUTING_KEY": "dummy", "NEST_OPENAI_API_KEY": "dummy"})
+    # the child's own nest_test_* dir lands in pytest's managed tmp_path, not the system temp
+    env.update({"TEMP": str(tmp_path), "TMP": str(tmp_path), "TMPDIR": str(tmp_path)})
     code = (
         "import os, sys; sys.path.insert(0, 'tests'); import conftest; "
         "from nest import config; "
@@ -107,6 +109,25 @@ def test_conftest_overrides_a_hostile_environment_in_a_fresh_process(tmp_path):
     assert "nest_test_" in db_line
     assert env_line == "['NEST_DATA_DIR', 'NEST_DB_PATH']"
     assert sentinel.read_bytes() == b"alyssa's real listings"   # the "real" DB survived
+
+
+def test_conftest_aborts_when_nest_was_imported_first(tmp_path):
+    """The session-abort guard: if nest is imported BEFORE conftest could isolate it (a plugin, a
+    -p import), its paths point at the real data, so conftest must refuse to run at all — the one
+    backstop for every fixture that deletes the DB."""
+    real_dir = tmp_path / "real_data"
+    real_dir.mkdir()
+    sentinel = real_dir / "nest.db"
+    sentinel.write_bytes(b"real")
+    env = {k: v for k, v in os.environ.items() if not k.upper().startswith("NEST_")}
+    env.update({"NEST_DATA_DIR": str(real_dir), "NEST_DB_PATH": str(sentinel),
+                "TEMP": str(tmp_path), "TMP": str(tmp_path), "TMPDIR": str(tmp_path)})
+    code = "import sys; import nest.config; sys.path.insert(0, 'tests'); import conftest"
+    out = subprocess.run([sys.executable, "-c", code], cwd=ROOT, env=env,
+                         capture_output=True, text=True, timeout=120)
+    assert out.returncode != 0
+    assert "refusing to run tests" in out.stderr
+    assert sentinel.read_bytes() == b"real"
 
 
 # --- 2) Data page: no literal HTML entity -------------------------------------------

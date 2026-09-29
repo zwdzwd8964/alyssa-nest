@@ -8,8 +8,8 @@ from nest import config
 @pytest.fixture
 def client():
     """A TestClient on a fresh DB; the context manager fires the startup seed."""
-    if config.DB_PATH.exists():
-        config.DB_PATH.unlink()
+    from conftest import safe_unlink_db
+    safe_unlink_db(config.DB_PATH)
     from nest.web.app import app
 
     with TestClient(app) as c:

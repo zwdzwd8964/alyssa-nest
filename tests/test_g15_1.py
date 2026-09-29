@@ -18,8 +18,8 @@ from nest.seed import default_preferences
 
 @pytest.fixture
 def client():
-    if config.DB_PATH.exists():
-        config.DB_PATH.unlink()
+    from conftest import safe_unlink_db
+    safe_unlink_db(config.DB_PATH)
     from nest.web.app import app
     with TestClient(app) as c:
         yield c

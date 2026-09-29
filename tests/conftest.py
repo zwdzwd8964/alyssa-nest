@@ -9,6 +9,7 @@ two storage paths are always ASSIGNED to a fresh temp dir, every other ``NEST_*`
 machine secret, and a fixture refuses to delete any database outside that temp dir.
 """
 import os
+import shutil
 import tempfile
 from pathlib import Path
 
@@ -63,3 +64,11 @@ def repo():
     """A Repository backed by a fresh, empty database for each test."""
     safe_unlink_db(config.DB_PATH)
     return Repository()
+
+
+def pytest_sessionfinish(session, exitstatus):
+    """Remove this session's throwaway data dir — its DB and the G15.3 safety backups the app
+    lifespan takes on each fresh start — so runs don't pile up copies in the system temp dir.
+    Only ever the directory this conftest created."""
+    if TEST_DATA_DIR.name.startswith("nest_test_") and is_test_path(TEST_DATA_DIR):
+        shutil.rmtree(TEST_DATA_DIR, ignore_errors=True)
