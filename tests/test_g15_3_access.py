@@ -490,3 +490,58 @@ def test_same_origin_import_works_with_the_session_cookie(locked):
     _login(locked)
     r = locked.post("/capture", json={"url": "", "title": "saved.html", "kind": "auto", "html": DETAIL_HEAD})
     assert r.status_code == 200 and r.json()["ok"] is True
+
+
+# ---------------------------------------------------------------------------
+# Compare — a partial move-in total never wins
+# ---------------------------------------------------------------------------
+def _row(listing_id):
+    r = Repository()
+    return {"listing": r.get_listing(listing_id), "score": r.latest_score(listing_id), "commute": {}}
+
+
+def test_partial_move_in_never_wins(repo):
+    from nest.web.app import _compare_view
+
+    a = _add(repo, "Complete A", 3000, security_deposit=3000, application_fee=20, tenant_broker_fee=0)
+    b = _add(repo, "Partial B", 2000, application_fee=20, tenant_broker_fee=0)       # deposit unknown
+    c = _add(repo, "Complete C", 2800, security_deposit=2800, application_fee=20, tenant_broker_fee=0)
+    view = _compare_view([_row(a), _row(b), _row(c)])
+    move = next(d for d in view["dims"] if d["label"] == "Move-in cost")
+    ca, cb, cc = move["cells"]
+    assert cb["text"] == "$2,020" and cb["partial"] is True and cb["win"] is False
+    assert "deposit" in cb["hint"]
+    assert cc["win"] is True and ca["win"] is False and not ca["partial"] and not cc["partial"]
+
+
+def test_partial_vs_one_complete_marks_no_winner(repo):
+    from nest.web.app import _compare_view
+
+    a = _add(repo, "Complete A", 3000, security_deposit=3000, application_fee=20, tenant_broker_fee=0)
+    b = _add(repo, "Partial B", 2000)                                                 # fees unknown
+    move = next(d for d in _compare_view([_row(a), _row(b)])["dims"] if d["label"] == "Move-in cost")
+    assert [c["win"] for c in move["cells"]] == [False, False]      # one complete value: no contest
+    assert move["cells"][1]["partial"] is True
+
+
+def test_upfront_view_is_strict_on_old_scores_and_unknown_rent():
+    from nest.scoring.base import ScoreResult
+    from nest.web.app import _upfront_view
+
+    old = ScoreResult(total=60, blocked=False, metrics={"upfront_cost": 2000})   # pre-completeness score
+    v = _upfront_view(Listing(rent=2000, application_fee=20, tenant_broker_fee=0), old)
+    assert v["complete"] is False and "security_deposit" in v["missing"]
+    full = ScoreResult(total=60, blocked=False,
+                       metrics={"upfront_cost": 4000, "upfront_complete": True,
+                                "upfront_breakdown": {"unknown_components": []}})
+    assert _upfront_view(Listing(rent=2000), full)["complete"] is True
+    assert _upfront_view(Listing(rent=None), full)["complete"] is False              # no first month
+    assert _upfront_view(Listing(rent=2000), None)["total"] is None
+
+
+def test_compare_page_renders_partial_visibly(client):
+    r = Repository()
+    a = _add(r, "Complete A", 3000, security_deposit=3000, application_fee=20, tenant_broker_fee=0)
+    b = _add(r, "Partial B", 2000, application_fee=20, tenant_broker_fee=0)
+    html = client.get(f"/compare?ids={a},{b}").text
+    assert "+?</sup>" in html and "some costs unknown" in html and "Partial:" in html

@@ -1,6 +1,14 @@
 {% extends "base.html" %}
 {% block title %}Compare{% endblock %}
 {% block content %}
+{# G15.3: a PARTIAL value (e.g. a move-in total with some fees unknown) is marked "+?" with a
+   visible note — it never wins its row and never reads as the full number. #}
+{% macro partial_mark(cell) -%}
+  {%- if cell.partial -%}
+  <sup class="unverified" title="{{ cell.hint }}">+?</sup>
+  <small class="cmppartial" style="display:block;color:var(--muted);font-size:.72rem" title="{{ cell.hint }}">partial &middot; some costs unknown</small>
+  {%- endif -%}
+{%- endmacro %}
 <a class="back" href="/">&larr; all places</a>
 <div class="cmphead">
   <h1>Side by side</h1>
@@ -28,7 +36,7 @@
     <td class="cmpdim">{{ d.label }}</td>
     {% for cell in d.cells %}
       <td class="{{ 'win' if cell.win }}{{ ' unk' if cell.unknown }}">
-        <span class="cval">{{ cell.text }}</span>
+        <span class="cval">{{ cell.text }}</span>{{ partial_mark(cell) }}
         {% if cell.win and d.reason %}<span class="wintag">&#9650; {{ d.reason }}</span>{% endif %}
       </td>
     {% endfor %}
@@ -52,7 +60,7 @@
       <div class="cmpdlrow">
         <dt>{{ d.label }}</dt>
         <dd class="{{ 'win' if cell.win }}{{ ' unk' if cell.unknown }}">
-          <span class="cval">{{ cell.text }}</span>
+          <span class="cval">{{ cell.text }}</span>{{ partial_mark(cell) }}
           {% if cell.win and d.reason %}<span class="wintag">&#9650; {{ d.reason }}</span>{% endif %}
         </dd>
       </div>

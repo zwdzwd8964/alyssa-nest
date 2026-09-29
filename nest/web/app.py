@@ -1225,6 +1225,41 @@ def _cmp_win(pairs, mode):
     return {i for i, v in pairs if v == best}
 
 
+_UPFRONT_PART_LABELS = {"rent": "first month's rent", "security_deposit": "deposit",
+                        "application_fee": "application fee", "broker_fee": "broker fee"}
+
+
+def _upfront_view(listing, score) -> dict:
+    """G15.3: a listing's move-in total for compare, with its completeness made explicit.
+
+    ``total`` is the scorer's upfront_cost (the KNOWN components only; None/0 = unknown).
+    ``complete`` is True only when the scorer says nothing is missing AND the rent itself is
+    known (a total without the first month is partial too). A score stored before the scorer
+    recorded completeness is re-derived from the listing (nyc_rules), never assumed complete.
+    Returns {total, complete, missing, hint}."""
+    m = (score.metrics or {}) if score else {}
+    total = m.get("upfront_cost")
+    if not total:
+        return {"total": None, "complete": False, "missing": [], "hint": ""}
+    breakdown = m.get("upfront_breakdown") or {}
+    complete = m.get("upfront_complete")
+    missing = list(breakdown.get("unknown_components") or [])
+    if complete is None:
+        from ..domain.nyc_rules import upfront_cost
+        derived = upfront_cost(listing)
+        complete, missing = derived["complete"], list(derived["unknown_components"])
+    if not (listing.rent and listing.rent > 0):
+        complete = False
+        missing.insert(0, "rent")
+    complete = bool(complete)
+    hint = ""
+    if not complete:
+        named = [_UPFRONT_PART_LABELS.get(k, k.replace("_", " ")) for k in missing]
+        hint = ("Partial: " + (", ".join(named) if named else "some fees") + " unknown, so the real "
+                "move-in may be higher than this. It can't win until those are known.")
+    return {"total": total, "complete": complete, "missing": missing, "hint": hint}
+
+
 def _cmp_cat_win(good_idxs, n):
     """Categorical winner (verified / no-fee / stabilized): the 'good' ones win, but
     only if there's a distinction (not all good, not all bad)."""
@@ -1246,8 +1281,8 @@ def _compare_view(rows: list) -> dict:
         except (TypeError, ValueError):
             return "—"
 
-    def cell(text, unknown=False, win=False):
-        return {"text": text, "unknown": unknown, "win": win}
+    def cell(text, unknown=False, win=False, partial=False, hint=""):
+        return {"text": text, "unknown": unknown, "win": win, "partial": partial, "hint": hint}
 
     dims = []
 
@@ -1262,11 +1297,16 @@ def _compare_view(rows: list) -> dict:
         cell(_m(L[i].rent) if (L[i].rent and L[i].rent > 0) else "unknown",
              unknown=not (L[i].rent and L[i].rent > 0), win=(i in rw)) for i in range(n)]})
 
-    ups = [(i, S[i].metrics.get("upfront_cost")) for i in range(n) if S[i] and S[i].metrics.get("upfront_cost")]
+    # G15.3 honesty: only a COMPLETE move-in total may win "lowest move-in". A partial total sums
+    # only the KNOWN parts (an unknown deposit / fee is left out, not counted as $0), so it reads
+    # falsely cheap — it is shown as "$X +?" with a hint naming what is missing, and never wins.
+    U = [_upfront_view(L[i], S[i]) for i in range(n)]
+    ups = [(i, U[i]["total"]) for i in range(n) if U[i]["total"] and U[i]["complete"]]
     uw = _cmp_win(ups, "min")
     dims.append({"label": "Move-in cost", "reason": "lowest move-in", "cells": [
-        cell(_m(S[i].metrics.get("upfront_cost")) if (S[i] and S[i].metrics.get("upfront_cost")) else "unknown",
-             unknown=not (S[i] and S[i].metrics.get("upfront_cost")), win=(i in uw)) for i in range(n)]})
+        cell(_m(U[i]["total"]) if U[i]["total"] else "unknown", unknown=not U[i]["total"],
+             win=(i in uw), partial=bool(U[i]["total"]) and not U[i]["complete"], hint=U[i]["hint"])
+        for i in range(n)]})
 
     beds = [(i, L[i].bedrooms) for i in range(n) if not L[i].attributes.get("beds_unknown")]
     bw = _cmp_win(beds, "max")
