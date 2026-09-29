@@ -14,12 +14,14 @@
   <div class="compare-wrap">
   <table class="evaltable">
     <tr><th>Signal</th><th>Have it</th><th>Share</th><th>What it feeds</th></tr>
+    {#- G15.3: macro args are plain text and autoescaped on output — write a literal "—", never an
+        HTML entity like &mdash; (it would render verbatim as "&mdash;" on the page). -#}
     {% macro row(label, count, feeds) -%}
     <tr><td>{{ label }}</td><td class="mono">{{ count }} / {{ cov.listings }}</td>
       <td>{{ '%.0f%%'|format(100 * count / cov.listings) if cov.listings else '—' }}</td>
       <td class="hint">{{ feeds }}</td></tr>
     {%- endmacro %}
-    {{ row('Description (About prose)', cov.descriptions, 'the LLM brain &mdash; its #1 input') }}
+    {{ row('Description (About prose)', cov.descriptions, 'the LLM brain — its #1 input') }}
     {{ row('Fee status known (is_no_fee)', cov.is_no_fee_known, 'the FARE-Act / true-upfront honesty') }}
     {{ row('Security deposit', cov.deposit, 'true move-in cost') }}
     {{ row('Broker fee amount', cov.broker_fee, 'true move-in cost') }}

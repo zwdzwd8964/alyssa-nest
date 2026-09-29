@@ -24,7 +24,7 @@ from datetime import datetime, timezone
 from . import services
 from .scoring.weighted_rule_scorer import MIN_CONFIDENT
 
-RECOMMEND_FLOOR = 55.0     # a picks surface excludes the over-budget ~30s (still on /listings)
+RECOMMEND_FLOOR = 55.0     # a picks surface keeps only fits >= this (the over-budget ~30s land below; still on /listings)
 N_DEFAULT = 12
 B_MAX = 5.0                # the behavior boost is hard-capped -> only reshuffles near-ties
 DIVERSIFY_EPS = 2.0        # spread facets only within this shrunk-fit window (never distorts rank)
@@ -134,10 +134,14 @@ def _pick_row(listing, score, rank):
 
 
 def top_picks(repo, n=N_DEFAULT, sort="smart"):
-    """Return ``{picks, excluded, eligible}``. ``sort='fit'`` is the honest pure-fit toggle
-    (no diversify nudge); ``'smart'`` is trust-first + diversified near-ties."""
+    """Return ``{picks, excluded, eligible, floor}``. ``sort='fit'`` is the honest pure-fit toggle
+    (no diversify nudge); ``'smart'`` is trust-first + diversified near-ties.
+
+    G15.3: the fit-floor counter is ``below_floor`` (was ``over_budget``) — it counts every
+    listing whose shrunk fit is under ``RECOMMEND_FLOOR``, for ANY reason. Over-budget places
+    are today's usual cause, but the page must not claim a reason the counter doesn't check."""
     pairs = services.ranked(repo, statuses=["active", "liked", "saved", "undecided"])
-    excluded = {"blocked": 0, "rejected": 0, "muted": 0, "over_budget": 0, "unmet_must": 0}
+    excluded = {"blocked": 0, "rejected": 0, "muted": 0, "below_floor": 0, "unmet_must": 0}
     eligible = []
     for listing, score in pairs:
         if score is None or score.blocked:
@@ -151,7 +155,7 @@ def top_picks(repo, n=N_DEFAULT, sort="smart"):
             excluded["muted"] += 1
             continue
         if score.total < RECOMMEND_FLOOR:
-            excluded["over_budget"] += 1
+            excluded["below_floor"] += 1
             continue
         _d, unmet, _dbu = _flags_split(score)
         if unmet:                                       # a failed MUST-have is never a top pick
@@ -171,7 +175,7 @@ def top_picks(repo, n=N_DEFAULT, sort="smart"):
     picks = rows[:n]
     for i, p in enumerate(picks, 1):
         p["rank"] = i
-    return {"picks": picks, "excluded": excluded, "eligible": len(rows)}
+    return {"picks": picks, "excluded": excluded, "eligible": len(rows), "floor": RECOMMEND_FLOOR}
 
 
 def _diversify(rows):

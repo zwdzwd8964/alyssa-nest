@@ -22,6 +22,15 @@
  .tp-seen{font-size:.72rem;color:var(--muted);margin-top:1px}
  .tp-seen-mk{color:#8a5a2b}
  .tp-empty{padding:14px;color:var(--muted)}
+ /* G15.3: at phone width the photo stacks above the text, and the fit pill may drop under the
+    address — it used to be pushed off-screen (the page scrolled sideways at 390px). */
+ @media (max-width: 560px){
+  .tp-card{flex-wrap:wrap;gap:10px}
+  .tp-photo{flex:1 1 calc(100% - 40px);width:auto;height:180px}
+  .tp-body{flex:1 1 100%}
+  .tp-top{flex-wrap:wrap}
+  .tp-top > div:first-child{flex:1 1 180px;min-width:0}
+ }
 </style>
 <div class="page-head">
   <h1>Top Picks <small>&mdash; my early read, honest not hype</small></h1>
@@ -34,7 +43,10 @@
 <section class="panel">
   <div class="evalstate">
     <span><b>{{ data.picks|length }}</b> picks of {{ data.eligible }} eligible</span>
-    <span class="hint">excluded: {{ data.excluded.over_budget }} over budget · {{ data.excluded.blocked }} blocked ·
+    {# G15.3: this counter is every listing whose shrunk fit is under the floor (for ANY reason, not only
+        budget) — label it for what it counts, never "over budget". #}
+    {% set floor_txt = '%g'|format(data.floor) %}
+    <span class="hint">excluded: <span title="Places whose honest fit is under {{ floor_txt }} (for example, over your budget). Not hidden — they are all still on Listings.">{{ data.excluded.below_floor }} fit under {{ floor_txt }}</span> · {{ data.excluded.blocked }} blocked ·
       {{ data.excluded.unmet_must }} unmet must-have · {{ data.excluded.rejected }} rejected · {{ data.excluded.muted }} nothing-known</span>
     <span>sort:
       <a href="/top-picks" class="{{ 'mono' if sort != 'fit' }}">{{ '▸' if sort != 'fit' }} smart</a> ·

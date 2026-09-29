@@ -101,7 +101,14 @@
   {% endif %}
 
   {% if fb == 'ok' %}
-  <div class="toast">Thanks — your feedback updated the preference model and re-ranked everything.
+  {# G15.3 (I2): the old toast promised "updated the preference model and re-ranked everything" on
+     EVERY reaction — but only Like/Reject nudge weights (feedback.apply_feedback), a nudge can be zero,
+     and while most places know ~1 of 9 factors a nudge rarely moves the order. Say what actually ran. #}
+  <div class="toast">Thanks — noted.
+    {% if listing.status in ('liked', 'rejected') %}Nest nudged any matching preference weights and re-scored
+    everything. While places are only partly known, the order often won't change yet.
+    {%- else %}Save and Undecided just record your reaction; only Like and Reject adjust preference
+    weights.{% endif %}
     See <a href="/memory">Memory</a> for exactly what changed.</div>
   {% endif %}
 
@@ -194,8 +201,8 @@
         <button name="kind" value="undecided" class="btn undecided">? Undecided</button>
         <button name="kind" value="reject" class="btn reject">✕ Reject</button>
       </div>
-      <p class="hint">Your reason teaches {{ app_name }}: name a feature and it weighs that more.
-        Rejections are kept as fossils, never deleted.</p>
+      <p class="hint">With Like or Reject, naming one of your preferences in the reason (say, laundry or
+        elevator) makes {{ app_name }} weigh it a little more. Rejections are kept as fossils, never deleted.</p>
     </form>
     {% if reject_reason %}
     <p class="fossil-note">Last rejected because: “{{ reject_reason }}” —
