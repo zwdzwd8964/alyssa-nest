@@ -254,11 +254,110 @@ def test_fake_unit_relink_copies_history_and_keeps_originals(repo):
     assert conn.execute("SELECT COUNT(*) FROM property_history WHERE unit_id = ?", (fake,)).fetchone()[0] == 2
     assert conn.execute("SELECT COUNT(*) FROM property_history WHERE unit_id = ?", (real["id"],)).fetchone()[0] == 2
     assert rep["history_copied"] == 2
-    # a forced re-run neither re-links nor duplicates history (NULL price included)
+    # a forced re-run is idempotent (it finds nothing left on the fake unit to re-link)
     again = _migrate(force=True)
     assert again["relinked"] == [] and again["history_copied"] == 0
     assert conn.execute("SELECT COUNT(*) FROM property_history WHERE unit_id = ?", (real["id"],)).fetchone()[0] == 2
     conn.close()
+
+
+def test_history_copy_never_duplicates_a_null_bearing_event(repo):
+    """The same apartment captured under both /building/x/1 and /building/x/rental/<id> puts the
+    identical event on the real unit already. SQLite's UNIQUE treats NULLs as distinct, so only
+    the NULL-safe (IS) lookup stops a NULL-date / NULL-price duplicate."""
+    conn = db.connect()
+    bid, fake = _legacy_fake_unit(conn, "7005-broadway")
+    _history(conn, fake, "2025-01-01", 2400.0, "111")
+    _history(conn, fake, None, None, "")
+    real_id = conn.execute("INSERT INTO units (building_id, unit_number, created_at) VALUES (?,?,?)",
+                           (bid, "1", utcnow_iso())).lastrowid
+    _history(conn, real_id, None, None, "")                          # already on the real unit
+    conn.commit()
+    lid = _add(repo, score=False, address="7005 Broadway #1",
+               url="https://streeteasy.com/building/7005-broadway/rental/1", rent=2400)
+    conn.execute("UPDATE listings SET unit_id = ? WHERE id = ?", (fake, lid))
+    conn.commit()
+    rep = _migrate()
+    assert conn.execute("SELECT unit_id FROM listings WHERE id = ?", (lid,)).fetchone()[0] == real_id
+    assert rep["history_copied"] == 1                                # only the dated event is new
+    assert conn.execute("SELECT COUNT(*) FROM property_history WHERE unit_id = ?", (real_id,)).fetchone()[0] == 2
+    assert conn.execute("SELECT COUNT(*) FROM property_history WHERE unit_id = ?", (fake,)).fetchone()[0] == 2
+    conn.close()
+
+
+def test_a_member_that_cannot_be_rekeyed_keeps_the_history_where_it_is(repo):
+    """If one listing on a fake unit cannot be re-keyed honestly, its history is not handed to the
+    other member's apartment wholesale: only snapshot-attributed events move (none here)."""
+    conn = db.connect()
+    bid, fake = _legacy_fake_unit(conn, "7006-broadway")
+    _history(conn, fake, "2025-01-01", 2400.0, "111")
+    _history(conn, fake, "2025-02-01", 2500.0, "222")
+    conn.commit()
+    a = _add(repo, score=False, address="7006 Broadway #1",
+             url="https://streeteasy.com/building/7006-broadway/rental/1", rent=2400)
+    b = _add(repo, score=False, address="7006 Broadway #rental",       # no honest unit: stays put
+             url="https://streeteasy.com/building/7006-broadway/rental/2", rent=2500)
+    conn.execute(f"UPDATE listings SET unit_id = ? WHERE id IN ({a}, {b})", (fake,))
+    conn.commit()
+    rep = _migrate()
+    assert [r["listing_id"] for r in rep["relinked"]] == [a]
+    assert conn.execute("SELECT unit_id FROM listings WHERE id = ?", (b,)).fetchone()[0] == fake
+    assert rep["history_copied"] == 0 and rep["history_unattributed"] == 2
+    conn.close()
+
+
+def test_plural_route_keywords_are_never_units_either():
+    assert normalize.unit_number("https://streeteasy.com/building/x/rentals/1") is None
+    assert normalize.unit_number("https://streeteasy.com/building/x/sales/1") is None
+    assert normalize.unit_number("https://streeteasy.com/building/x/rentals/1", "1 X St #3A") == "3a"
+
+
+def test_an_unreadable_attributes_cell_is_skipped_not_rewritten(repo):
+    lid = _add(repo, score=False, address="9 Broken Street", rent=2500)
+    conn = db.connect()
+    _link_with_transit(conn, lid, "https://streeteasy.com/building/9-broken-street/1", "9 Broken Street #1",
+                       [("Near Av", "L", 1000)])
+    conn.execute("UPDATE listings SET attributes = ? WHERE id = ?", ("{not json", lid))
+    conn.commit()
+    _migrate()
+    assert conn.execute("SELECT attributes FROM listings WHERE id = ?", (lid,)).fetchone()[0] == "{not json"
+    conn.close()
+
+
+def test_a_mid_migration_failure_rolls_back_every_step(repo, monkeypatch):
+    """ONE transaction: a failure after the re-link and the unit-attribute fix leaves no trace of
+    either, the marker and the rescore flag unset, and no success entry — the next start retries."""
+    import pytest
+
+    conn = db.connect()
+    bid, fake = _legacy_fake_unit(conn, "7007-broadway")
+    _history(conn, fake, "2025-01-01", 2400.0, "111")
+    conn.commit()
+    lid = _add(repo, score=False, address="7007 Broadway #1",
+               url="https://streeteasy.com/building/7007-broadway/rental/1", rent=2400,
+               attributes={"unit": "rental", "amenities": ["elevator"]})
+    conn.execute("UPDATE listings SET unit_id = ? WHERE id = ?", (fake, lid))
+    conn.commit()
+    units = conn.execute("SELECT COUNT(*) FROM units").fetchone()[0]
+    hist = conn.execute("SELECT COUNT(*) FROM property_history").fetchone()[0]
+    conn.close()
+    before = repo.get_listing(lid)
+
+    def boom(conn, listing_id):
+        raise RuntimeError("synthetic failure after the relink + unit-attribute steps")
+    monkeypatch.setattr(df, "apply_derived_signals", boom)
+    with pytest.raises(RuntimeError):
+        _migrate()
+
+    conn = db.connect()
+    assert conn.execute("SELECT unit_id FROM listings WHERE id = ?", (lid,)).fetchone()[0] == fake
+    assert conn.execute("SELECT COUNT(*) FROM units").fetchone()[0] == units
+    assert conn.execute("SELECT COUNT(*) FROM property_history").fetchone()[0] == hist
+    conn.close()
+    assert repo.get_listing(lid) == before                           # the unit-attribute fix too
+    s = repo.get_settings()
+    assert df.G15_3_MARKER not in s and df.G15_3_RESCORE_PENDING not in s
+    assert not [d for d in repo.list_decisions() if d.event_type == "migration" and "G15.3" in d.summary]
 
 
 def test_fake_unit_with_two_real_units_copies_only_attributed_history(repo):
@@ -293,7 +392,8 @@ def test_fabricated_rental_unit_attribute_is_corrected_and_the_false_fold_unfold
     apartments. After the correction the pair is a (flag-only) suggestion, not a fold."""
     _seed(repo)
     kw = dict(address="55 Fold Street", rent=2500, bedrooms=1)
-    a = _add(repo, url="https://streeteasy.com/building/55-fold-street/rental/1", attributes={"unit": "rental"}, **kw)
+    a = _add(repo, url="https://streeteasy.com/building/55-fold-street/rental/1",
+             attributes={"unit": "rental", "amenities": ["elevator"]}, **kw)
     b = _add(repo, url="https://streeteasy.com/building/55-fold-street/rental/2", attributes={"unit": "rental"}, **kw)
     keep = _add(repo, url="https://streeteasy.com/building/55-fold-street/4d", address="55 Fold Street #4D",
                 rent=2500, bedrooms=1, attributes={"unit": "4d"})
@@ -304,6 +404,7 @@ def test_fabricated_rental_unit_attribute_is_corrected_and_the_false_fold_unfold
     la = repo.get_listing(a)
     assert "unit" not in la.attributes                                   # no unit expressed -> honest unknown
     assert la.attributes["derived"]["unit"]["corrected_from"] == "rental"
+    assert "walkup_or_elevator" in la.attributes["derived"]              # provenance MERGED, not replaced
     assert repo.get_listing(keep).attributes["unit"] == "4d"             # a real unit is untouched
     assert services.compute_dedup(repo)["folds"] == []                   # un-folded (after)
 

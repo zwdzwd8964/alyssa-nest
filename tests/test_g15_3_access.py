@@ -33,8 +33,8 @@ SE_ORIGIN = "https://streeteasy.com"
 def client(monkeypatch):
     monkeypatch.delenv("NEST_ACCESS_TOKEN", raising=False)
     monkeypatch.delenv("NEST_HUB_TOKEN", raising=False)
-    if config.DB_PATH.exists():
-        config.DB_PATH.unlink()
+    from conftest import safe_unlink_db
+    safe_unlink_db(config.DB_PATH)
     from nest.web import app as appmod
     from nest.web import auth
 
@@ -194,6 +194,43 @@ def test_unsafe_next_is_neutralized(locked):
     # the form 'next' of an ordinary open route is sanitized too (no open redirect via Alyssa's pages)
     r = locked.post("/map/mode", data={"mode": "transit", "next": "//evil.com"}, follow_redirects=False)
     assert r.status_code == 303 and r.headers["location"] == "/map"
+
+
+# Every handler that follows a form 'next' (the ack is open; the rest are locked, so the maker's
+# header token is sent): an off-site target always falls back to the route's own default.
+FORM_NEXT_ROUTES = [
+    ("/develop/inbox/1/ack", "/", {}),
+    ("/develop/inbox/1/status", "/develop/inbox", {"status": "read"}),
+    ("/develop/inbox/1/ship", "/develop/inbox", {}),
+    ("/map/anchor", "/map", {"lat": "40.7", "lng": "-73.9"}),
+    ("/map/toggle", "/map", {}),
+    ("/map/mode", "/map", {"mode": "walking"}),
+    ("/duplicates/dismiss", "/duplicates", {}),
+    ("/duplicates/merge", "/duplicates", {}),
+    ("/duplicates/split", "/duplicates", {}),
+    ("/duplicates/confirm", "/duplicates", {}),
+    ("/develop/vision/stop", "/develop/vision", {}),
+]
+
+
+@pytest.mark.parametrize("path,default,extra", FORM_NEXT_ROUTES)
+def test_every_form_next_is_same_site(locked, path, default, extra):
+    for bad in ("//evil.com", "/\\evil.com", "https://evil.com", "/\t/evil.com", "javascript:alert(1)"):
+        r = locked.post(path, data={**extra, "next": bad}, headers={"X-Nest-Token": TOKEN},
+                        follow_redirects=False)
+        assert r.status_code == 303 and r.headers["location"] == default, (path, bad)
+    r = locked.post(path, data={**extra, "next": "/top-picks?x=1"}, headers={"X-Nest-Token": TOKEN},
+                    follow_redirects=False)
+    assert r.headers["location"] == "/top-picks?x=1", path
+
+
+def test_no_handler_follows_a_raw_form_next():
+    """A static backstop for routes added later: every form 'next' goes through auth.safe_next."""
+    from pathlib import Path
+
+    src = (Path(__file__).resolve().parent.parent / "nest" / "web" / "app.py").read_text(encoding="utf-8")
+    assert not re.search(r"RedirectResponse\(\s*form\.get\(\s*[\"']next", src)
+    assert not re.search(r"form\.get\(\s*[\"']next[\"']\s*\)\s*or", src)
 
 
 def test_login_is_rate_limited(locked):

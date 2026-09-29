@@ -171,3 +171,69 @@ def test_a_half_written_backup_is_removed(repo, data_dir):
     assert _backups(data_dir) == []
 
 
+
+
+def _fake_free(monkeypatch, free):
+    import shutil
+    from collections import namedtuple
+
+    usage = namedtuple("usage", "total used free")
+    monkeypatch.setattr(shutil, "disk_usage", lambda p: usage(10**12, 0, free))
+
+
+def _db_bytes():
+    conn = db.connect()
+    try:
+        return (int(conn.execute("PRAGMA page_size").fetchone()[0])
+                * int(conn.execute("PRAGMA page_count").fetchone()[0]))
+    finally:
+        conn.close()
+
+
+def test_the_free_space_reserve_boundary(repo, data_dir, monkeypatch):
+    """Room for the copy is not enough: max(DB size, 32 MiB) must REMAIN after it, so a migration
+    that keeps failing can never fill the volume with retry copies."""
+    _seed_pre_migration(repo)
+    exp = _db_bytes()
+    reserve = max(exp, services.BACKUP_MIN_RESERVE)
+    _fake_free(monkeypatch, exp + reserve - 1)                 # the copy fits; the reserve does not
+    rep = services.run_g15_3_startup(repo)
+    assert rep["deferred"] is True and _backups(data_dir) == []
+    assert df.G15_3_MARKER not in repo.get_settings()
+    _fake_free(monkeypatch, exp + reserve)                     # exactly enough
+    rep = services.run_g15_3_startup(repo)
+    assert "deferred" not in rep and rep["backup"] and len(_backups(data_dir)) == 1
+
+
+def test_the_reserve_grows_with_the_database(repo, data_dir, monkeypatch):
+    _seed_pre_migration(repo)
+    monkeypatch.setattr(services, "BACKUP_MIN_RESERVE", 1)    # so the DB-size side of max() decides
+    exp = _db_bytes()
+    _fake_free(monkeypatch, 2 * exp - 1)
+    assert services.run_g15_3_startup(repo)["deferred"] is True
+    assert _backups(data_dir) == []
+
+
+def test_a_copy_that_does_not_hold_every_listing_is_refused_and_removed(repo, data_dir):
+    _seed_pre_migration(repo)
+
+    class Lossy:
+        """The real connection, except the copy silently loses the listings."""
+        def __init__(self, real):
+            self.real = real
+
+        def execute(self, *a):
+            return self.real.execute(*a)
+
+        def backup(self, target):
+            self.real.backup(target)
+            target.execute("DELETE FROM listings")
+            target.commit()
+
+    conn = db.connect()
+    try:
+        with pytest.raises(Exception, match="mismatch"):
+            services.backup_database(Lossy(conn), "g15.3")
+    finally:
+        conn.close()
+    assert _backups(data_dir) == []
