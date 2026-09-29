@@ -34,6 +34,7 @@ async def lifespan(app: FastAPI):
     # Seed default preferences + NYC placeholder settings on first run (never
     # clobbers Alyssa's edits). No samples — her data stays clean.
     ensure_seeded(Repository())
+    auth.warn_if_weak_token()
     # G15.3: the one-time, marker-gated derivation of scoring signals the store already
     # holds (+ the fake 'rental' unit re-link), then a rescore. A no-op after its first
     # run; it swallows + logs its own failures, and this guard makes sure no failure
@@ -221,8 +222,10 @@ async def access_gate(request: Request, call_next):
     """Classify every request (auth.classify) and, when NEST_ACCESS_TOKEN is set, refuse a
     locked one that carries no valid credential: an HTML GET/HEAD is sent to /login (and back
     after), anything else gets a 401 JSON; POST /capture's 401 carries CORS headers so the
-    bookmarklet / extension can show why. Repeated wrong header tokens from one client are
-    throttled (429). With no token configured this is a pass-through — everything is open —
+    bookmarklet / extension can show why. Repeated WRONG header tokens from one client address
+    are throttled (429); a valid credential is checked first and never throttled, so strangers
+    sharing a proxy address cannot lock the maker out. With no token configured this is a
+    pass-through — everything is open —
     except that a maker-tool POST sent by ANOTHER site is refused (403) whether or not access
     control is on: a local instance runs open, so a cross-site form could otherwise make it
     spend money, write keys, or send NEST_HUB_TOKEN to a hub URL the form names."""
@@ -233,18 +236,13 @@ async def access_gate(request: Request, call_next):
         return JSONResponse({"ok": False, "error": "cross-site request refused"}, status_code=403)
     if not auth.auth_enabled():
         return await call_next(request)
-    if policy == auth.PUBLIC:
+    if policy == auth.PUBLIC or auth.verify(request):
         return await call_next(request)
-    ip = auth.client_key(request)
     presented = auth.presented_token(request)
-    if presented is not None and auth.TOKEN_FAIL_LIMIT.blocked(ip):
+    if presented is not None and not auth.TOKEN_FAIL_LIMIT.hit(auth.client_key(request)):
         resp = JSONResponse({"ok": False, "error": "too many wrong access tokens — wait a minute"},
                             status_code=429)
-    elif auth.verify(request):
-        return await call_next(request)
     else:
-        if presented is not None:
-            auth.TOKEN_FAIL_LIMIT.hit(ip)
         if policy == auth.CAPTURE:
             resp = JSONResponse({"ok": False, "error": auth.CAPTURE_401_MESSAGE}, status_code=401)
         elif request.method in ("GET", "HEAD") and auth.wants_html(request):
@@ -1086,18 +1084,20 @@ def login_page(request: Request, next_: str = Query("/", alias="next")):
 async def login_submit(request: Request):
     """Verify the token (constant-time) and set the session cookie: HMAC(token, a fixed
     message), never the token itself; HttpOnly, SameSite=Lax, Secure over https (Railway's
-    proxy says so via X-Forwarded-Proto). Rate-limited per client; a wrong token re-renders
-    the page with a plain error. Only a same-site ``next`` is ever followed."""
+    proxy says so via X-Forwarded-Proto). WRONG tokens are rate-limited per client address
+    (the right one is checked first and never refused, so a shared proxy address cannot be
+    used to lock the maker out); a wrong token re-renders the page with a plain error. Only a
+    same-site ``next`` is ever followed."""
     form = await request.form()
     nxt = auth.safe_next(form.get("next"))
     token = auth.access_token()
     if token is None:                                    # access control is off — nothing to log in to
         return RedirectResponse(nxt, status_code=303)
-    if not auth.LOGIN_LIMIT.hit(auth.client_key(request)):
-        return templates.TemplateResponse(request, "login.html", _ctx(
-            request, next=nxt, error="Too many attempts — wait a minute, then try again."),
-            status_code=429)
     if not auth.token_matches(str(form.get("token") or "")):
+        if not auth.LOGIN_LIMIT.hit(auth.client_key(request)):
+            return templates.TemplateResponse(request, "login.html", _ctx(
+                request, next=nxt, error="Too many attempts — wait a minute, then try again."),
+                status_code=429)
         return templates.TemplateResponse(request, "login.html", _ctx(
             request, next=nxt, error="That access token isn't right."), status_code=401)
     resp = RedirectResponse(nxt, status_code=303)

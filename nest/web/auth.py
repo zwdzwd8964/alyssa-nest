@@ -254,30 +254,45 @@ def safe_next(nxt, default: str = "/") -> str:
 
 
 # ---------------------------------------------------------------------------
-# In-memory rate limiting (one worker, like app._rate_ok) — slows token guessing.
-# Keyed on the connection's client address; behind Railway's proxy that address may be
-# shared, which makes the limit stricter, never looser (a spoofable header is not used).
+# In-memory rate limiting (one worker, like app._rate_ok) — slows noise from wrong tokens.
+# Keyed on the connection's client address (a spoofable header is not used). Behind
+# Railway's proxy that address may be SHARED by every visitor, so only FAILURES are counted
+# and a valid credential is always checked first and never refused: a stranger's wrong
+# guesses must never lock the maker's extension, bookmarklet, hub sync or log-in out. The
+# token's length is what resists guessing (see warn_if_weak_token).
 # ---------------------------------------------------------------------------
 class RateLimiter:
+    _SWEEP_OVER = 1024          # keys kept before idle ones are swept (bounds memory)
+
     def __init__(self, max_hits: int, window: float = 60.0):
         self.max_hits = max_hits
         self.window = window
         self._hits: dict = {}
 
-    def _live(self, key: str) -> list:
-        q = self._hits.setdefault(key or "?", [])
+    def _prune(self, q: list) -> list:
         cutoff = time.time() - self.window
         while q and q[0] < cutoff:
             q.pop(0)
         return q
 
     def blocked(self, key: str) -> bool:
-        """At or over budget (does not record a hit)."""
-        return len(self._live(key)) >= self.max_hits
+        """At or over budget (does not record a hit, and never adds a key)."""
+        key = key or "?"
+        q = self._hits.get(key)
+        if q is None:
+            return False
+        if not self._prune(q):
+            del self._hits[key]                        # an idle key is dropped, not kept forever
+            return False
+        return len(q) >= self.max_hits
 
     def hit(self, key: str) -> bool:
         """Record one hit; False if the budget was already spent (the hit is not recorded)."""
-        q = self._live(key)
+        key = key or "?"
+        if len(self._hits) > self._SWEEP_OVER:
+            for k in [k for k, q in self._hits.items() if not self._prune(q)]:
+                del self._hits[k]
+        q = self._prune(self._hits.setdefault(key, []))
         if len(q) >= self.max_hits:
             return False
         q.append(time.time())
@@ -293,3 +308,21 @@ TOKEN_FAIL_LIMIT = RateLimiter(20, 60.0)     # wrong X-Nest-Token / Bearer token
 
 def client_key(request) -> str:
     return request.client.host if request.client else "?"
+
+
+MIN_TOKEN_LENGTH = 24
+
+
+def warn_if_weak_token() -> bool:
+    """Log a warning at startup when the configured token is short: wrong guesses are only
+    throttled, and a valid token is never refused, so a guessable token is the real weakness.
+    Returns True when it warned."""
+    token = access_token()
+    if token is None or len(token) >= MIN_TOKEN_LENGTH:
+        return False
+    import logging
+
+    logging.getLogger("nest").warning(
+        "NEST_ACCESS_TOKEN is only %d characters; use a long random value "
+        "(python -c 'import secrets; print(secrets.token_urlsafe(32))').", len(token))
+    return True

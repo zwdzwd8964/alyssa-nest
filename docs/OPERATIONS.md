@@ -143,9 +143,12 @@ pass-through and everything behaves exactly as before G15.3.
 - **Rotate:** change `NEST_ACCESS_TOKEN` on Railway and redeploy/restart. Every browser session ends
   (the cookie is derived from the token); re-paste the token in the extension, re-drag the bookmarklet,
   and update `NEST_HUB_TOKEN` locally.
-- **Brute force:** `POST /login` is limited to 10 tries a minute and wrong header tokens to 20 a minute
-  per client address (in memory, one worker). Behind Railway's proxy that address may be shared, which
-  only makes the limit stricter.
+- **Brute force:** WRONG tokens are limited per client address — 10 wrong `POST /login` tries and 20
+  wrong header tokens a minute (in memory, one worker). The right token (or a session cookie) is checked
+  first and is never refused: behind Railway's proxy every visitor may share one address, and a
+  "block everyone" limit would let any stranger lock the extension, bookmarklet, hub sync and log-in
+  out. What resists guessing is the token's length — use the 32-byte value above; the app logs a
+  warning at startup if `NEST_ACCESS_TOKEN` is shorter than 24 characters.
 - **Google routing has a daily budget.** The map, compare and the commute anchor stay open, so an
   anonymous visitor could otherwise keep moving the anchor and bill Google on every reload. The one
   routing choke point (`nest/sources/routing.py`) refuses to send once today's (UTC) metered Google

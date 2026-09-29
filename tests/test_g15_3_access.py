@@ -199,15 +199,66 @@ def test_unsafe_next_is_neutralized(locked):
 def test_login_is_rate_limited(locked):
     for _ in range(10):
         assert _login(locked, token="wrong").status_code == 401
-    r = _login(locked)                                   # even the right token waits out the window
+    r = _login(locked, token="wrong")                    # the 11th wrong try in a minute waits
     assert r.status_code == 429 and "set-cookie" not in r.headers
+    # ... but the RIGHT token is never refused: behind Railway's proxy every visitor may share
+    # one client address, so a stranger's misses must not lock the maker out of logging in
+    r = _login(locked)
+    assert r.status_code == 303 and "set-cookie" in r.headers
 
 
 def test_wrong_header_tokens_are_throttled(locked):
     for _ in range(20):
         assert locked.get("/export", headers={"X-Nest-Token": "guess"}).status_code == 401
-    assert locked.get("/export", headers={"X-Nest-Token": TOKEN}).status_code == 429
+    assert locked.get("/export", headers={"X-Nest-Token": "guess"}).status_code == 429
+    assert locked.get("/export", headers={"Authorization": "Bearer guess"}).status_code == 429
     assert locked.get("/", headers=HTML).status_code == 200   # Alyssa's pages are unaffected
+
+
+def test_a_strangers_wrong_tokens_never_lock_out_the_right_one(locked):
+    """Every TestClient request shares one client address — exactly what every visitor looks
+    like behind a proxy whose forwarded address is not trusted."""
+    for _ in range(25):
+        locked.get("/export", headers={"X-Nest-Token": "stranger-guess"})
+    for _ in range(12):
+        _login(locked, token="stranger-guess")
+    body = {"url": "https://streeteasy.com/building/x/2a", "html": "<html><body>hi</body></html>",
+            "kind": "search"}
+    assert locked.get("/export", headers={"X-Nest-Token": TOKEN}).status_code == 200     # hub sync
+    assert locked.get("/export", headers={"Authorization": "Bearer " + TOKEN}).status_code == 200
+    ok = locked.post("/capture", json=body, headers={"Origin": SE_ORIGIN, "X-Nest-Token": TOKEN})
+    assert ok.status_code == 200                                                          # extension
+    assert _login(locked).status_code == 303                                              # log-in
+    assert locked.get("/export", headers={"X-Nest-Token": TOKEN}).status_code == 200     # cookie + header
+
+
+def test_the_rate_limiter_forgets_idle_client_addresses(monkeypatch):
+    from nest.web import auth
+
+    lim = auth.RateLimiter(2, window=60.0)
+    for i in range(5000):
+        assert lim.blocked(f"10.0.{i // 256}.{i % 256}") is False
+    assert lim._hits == {}                                   # a read-only check never adds a key
+    now = [1000.0]
+    monkeypatch.setattr(auth.time, "time", lambda: now[0])
+    for i in range(lim._SWEEP_OVER + 10):
+        lim.hit(f"k{i}")
+    now[0] += 61                                             # every hit is now outside the window
+    assert lim.blocked("k0") is False and "k0" not in lim._hits
+    lim.hit("fresh")                                          # the next hit sweeps the idle keys
+    assert set(lim._hits) == {"fresh"}
+    assert lim.hit("fresh") and not lim.hit("fresh")          # the budget itself still holds
+
+
+def test_a_short_token_is_warned_about(monkeypatch, caplog):
+    from nest.web import auth
+
+    monkeypatch.setenv("NEST_ACCESS_TOKEN", "tiny-Tok")
+    with caplog.at_level("WARNING", logger="nest"):
+        assert auth.warn_if_weak_token() is True
+    assert "only 8 characters" in caplog.text and "tiny-Tok" not in caplog.text   # never logs the token
+    monkeypatch.setenv("NEST_ACCESS_TOKEN", "x" * auth.MIN_TOKEN_LENGTH)
+    assert auth.warn_if_weak_token() is False
 
 
 def test_logout_ends_the_session(locked):
