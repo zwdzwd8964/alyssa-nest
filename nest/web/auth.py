@@ -209,6 +209,27 @@ def verify(request) -> bool:
     return bool(cookie) and _same(cookie, session_value(token))
 
 
+def same_origin(request) -> bool:
+    """False when the browser says this request was sent by ANOTHER site (a cross-site form
+    POST — CSRF). Sec-Fetch-Site, which every current browser sends, decides when present:
+    only 'same-origin' and 'none' (typed / bookmarked) pass. Without it an Origin header must
+    name this host ('null' never does). A request with neither header (curl, a script, the
+    test client) is not a browser-driven forgery and passes."""
+    from urllib.parse import urlsplit
+
+    site = (request.headers.get("sec-fetch-site") or "").strip().lower()
+    if site:
+        return site in ("same-origin", "none")
+    origin = request.headers.get("origin")
+    if origin is None:
+        return True
+    try:
+        netloc = (urlsplit(origin.strip()).netloc or "").lower()
+    except ValueError:
+        return False
+    return bool(netloc) and netloc == (request.headers.get("host") or "").strip().lower()
+
+
 def wants_html(request) -> bool:
     return "text/html" in (request.headers.get("accept") or "").lower()
 

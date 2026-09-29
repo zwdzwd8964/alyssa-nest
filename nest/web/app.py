@@ -222,11 +222,17 @@ async def access_gate(request: Request, call_next):
     locked one that carries no valid credential: an HTML GET/HEAD is sent to /login (and back
     after), anything else gets a 401 JSON; POST /capture's 401 carries CORS headers so the
     bookmarklet / extension can show why. Repeated wrong header tokens from one client are
-    throttled (429). With no token configured this is a pass-through — everything is open."""
-    if not auth.auth_enabled():
-        return await call_next(request)
+    throttled (429). With no token configured this is a pass-through — everything is open —
+    except that a maker-tool POST sent by ANOTHER site is refused (403) whether or not access
+    control is on: a local instance runs open, so a cross-site form could otherwise make it
+    spend money, write keys, or send NEST_HUB_TOKEN to a hub URL the form names."""
     path = request.scope.get("path") or "/"
     policy = auth.classify(request.method, path)
+    if (policy == auth.ADMIN and request.method not in ("GET", "HEAD", "OPTIONS")
+            and not auth.same_origin(request)):
+        return JSONResponse({"ok": False, "error": "cross-site request refused"}, status_code=403)
+    if not auth.auth_enabled():
+        return await call_next(request)
     if policy == auth.PUBLIC:
         return await call_next(request)
     ip = auth.client_key(request)

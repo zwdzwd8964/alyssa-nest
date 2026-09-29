@@ -135,6 +135,11 @@ pass-through and everything behaves exactly as before G15.3.
 - **Local sync from the hub:** set `NEST_HUB_TOKEN` (= the hub's `NEST_ACCESS_TOKEN`) on the local
   machine before launching; Develop → Sync sends it as `X-Nest-Token`. A refusal is logged on the Sync
   page ("the hub needs an access token ...") and nothing changes locally.
+- **Cross-site forms are refused, even locally.** A maker-tool POST (any locked route) that the browser
+  marks as sent by another site (`Sec-Fetch-Site`, else an `Origin` that is not this host) gets a 403
+  whether or not `NEST_ACCESS_TOKEN` is set — otherwise any web page could make an open local instance
+  POST to `/develop/sync` with its own hub URL and receive `NEST_HUB_TOKEN`. A hub redirect to another
+  host never carries the token either (`nest/sources/_http.py`).
 - **Rotate:** change `NEST_ACCESS_TOKEN` on Railway and redeploy/restart. Every browser session ends
   (the cookie is derived from the token); re-paste the token in the extension, re-drag the bookmarklet,
   and update `NEST_HUB_TOKEN` locally.

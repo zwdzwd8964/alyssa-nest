@@ -4,6 +4,9 @@ Guarantees:
 - Google routing has a hard daily budget: an anonymous loop over the PUBLIC map routes (move the
   anchor, reload the map data) can never make more metered Google calls than the cap; a refused
   call is never sent or logged as sent, the fallback is labelled, and the map says why.
+- A maker-tool POST sent by another site is refused (403) even with access control OFF, so a
+  cross-site form can never make an open local instance send NEST_HUB_TOKEN to a hub URL it names
+  (nor spend money or write keys); a redirect to another host never carries the hub token along.
 """
 import urllib.parse
 
@@ -115,3 +118,112 @@ def test_the_budget_counts_only_todays_google_calls(repo, monkeypatch):
     assert routing.budget_reached(repo)
     monkeypatch.setenv(routing.DAILY_CAP_ENV, "not-a-number")
     assert routing.daily_call_cap() == routing.DEFAULT_DAILY_CALL_CAP
+
+
+# ---------------------------------------------------------------------------
+# Cross-site POSTs to the maker tools, and the hub token on redirects
+# ---------------------------------------------------------------------------
+CROSS_SITE = (
+    {"Sec-Fetch-Site": "cross-site", "Origin": "https://evil.example"},
+    {"Sec-Fetch-Site": "same-site"},
+    {"Origin": "https://evil.example"},
+    {"Origin": "null"},
+)
+
+
+def test_a_cross_site_sync_never_sends_the_hub_token(client, monkeypatch):
+    import nest.sources._http as http
+
+    seen = []
+    monkeypatch.setattr(http, "get_json", lambda url, headers=None, timeout=12:
+                        seen.append((url, headers)) or {"listings": []})
+    monkeypatch.setenv("NEST_HUB_TOKEN", "HUB-MASTER-token")
+    before = Repository().get_settings().get("sync_hub_url")
+    for hdrs in CROSS_SITE:                              # access control is OFF here
+        r = client.post("/develop/sync", data={"hub_url": "https://evil.example"}, headers=hdrs,
+                        follow_redirects=False)
+        assert r.status_code == 403, hdrs
+    assert seen == []                                    # nothing left the machine
+    assert Repository().get_settings().get("sync_hub_url") == before   # nor was the URL stored
+    # the maker's own Sync button (same-origin, or a script with no browser headers) still works
+    for hdrs in ({"Sec-Fetch-Site": "same-origin"}, {"Origin": "http://testserver"}, {}):
+        r = client.post("/develop/sync", data={"hub_url": "https://hub.example"}, headers=hdrs,
+                        follow_redirects=False)
+        assert r.status_code == 303, hdrs
+    assert len(seen) == 3 and all(h == {"X-Nest-Token": "HUB-MASTER-token"} for _u, h in seen)
+
+
+def test_cross_site_posts_to_every_maker_tool_are_refused(client):
+    for path in ("/search/keys", "/develop/vision/mine", "/develop/enrich", "/capture/endpoint",
+                 "/duplicates/merge", "/dev/load-samples"):
+        r = client.post(path, data={}, headers={"Sec-Fetch-Site": "cross-site"}, follow_redirects=False)
+        assert r.status_code == 403, path
+    # Alyssa's own open forms and the cross-site capture ingest are not affected
+    assert client.post("/map/mode", data={"mode": "walking"}, headers={"Sec-Fetch-Site": "cross-site"},
+                       follow_redirects=False).status_code == 303
+    r = client.post("/capture", json={"url": "https://example.com/x", "html": "<html>x</html>"},
+                    headers={"Sec-Fetch-Site": "cross-site", "Origin": "https://streeteasy.com"})
+    assert r.status_code == 400                          # the shape guard, not a CSRF refusal
+
+
+def test_a_redirect_to_another_host_drops_the_token_header():
+    import urllib.request
+
+    from nest.sources import _http
+
+    h = _http._SameHostRedirect()
+    req = urllib.request.Request("https://hub.example/export?since=0", headers={"X-Nest-Token": "t"})
+    other = h.redirect_request(req, None, 302, "Found", {}, "https://evil.example/export")
+    assert other is not None and "X-nest-token" not in other.headers and not other.headers
+    downgrade = h.redirect_request(req, None, 302, "Found", {}, "http://hub.example/export")
+    assert not downgrade.headers
+    same = h.redirect_request(req, None, 302, "Found", {}, "https://hub.example/export?since=1")
+    assert same.headers.get("X-nest-token") == "t"
+
+
+def test_get_json_does_not_carry_the_token_across_a_real_redirect():
+    import http.server
+    import threading
+
+    from nest.sources import _http
+
+    seen = []
+
+    class Final(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            seen.append(("final", self.headers.get("X-Nest-Token")))
+            body = b'{"listings": []}'
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *a):
+            pass
+
+    final = http.server.HTTPServer(("127.0.0.1", 0), Final)
+
+    class Hub(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            seen.append(("hub", self.headers.get("X-Nest-Token")))
+            self.send_response(302)
+            # "localhost" is another host than "127.0.0.1" to the redirect rule
+            self.send_header("Location", f"http://localhost:{final.server_port}/export")
+            self.end_headers()
+
+        def log_message(self, *a):
+            pass
+
+    hub = http.server.HTTPServer(("127.0.0.1", 0), Hub)
+    threads = [threading.Thread(target=s.handle_request, daemon=True) for s in (hub, final)]
+    for t in threads:
+        t.start()
+    try:
+        out = _http.get_json(f"http://127.0.0.1:{hub.server_port}/export", headers={"X-Nest-Token": "t"},
+                             timeout=5)
+    finally:
+        hub.server_close()
+        final.server_close()
+    assert out == {"listings": []}
+    assert seen == [("hub", "t"), ("final", None)]
