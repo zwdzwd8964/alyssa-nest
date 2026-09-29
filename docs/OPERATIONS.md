@@ -128,8 +128,13 @@ pass-through and everything behaves exactly as before G15.3.
   `/login` and returns afterwards; a locked API call gets `401 {"ok": false, ...}`.
 - **Scripts / curl:** send `X-Nest-Token: <token>` or `Authorization: Bearer <token>`.
 - **Extension:** Options → **Access token** (stored in `chrome.storage.local`, sent as `X-Nest-Token`).
-  Without it every capture gets a 401 and the extension shows a red toast saying so. Reload the unpacked
-  extension after pulling (manifest 1.2.0).
+  **Rollout order:** on *every* device that captures (the maker's and Alyssa's), pull, reload the unpacked
+  extension so `chrome://extensions` shows **1.2.0**, and paste the token — all *before* setting
+  `NEST_ACCESS_TOKEN` on Railway. A 1.2.0 extension that sends a token works against a hub that has none
+  yet, so this order is safe. From 1.2.0 on, a missing or wrong token gets a 401 and a red toast (once per
+  tab; saving the token in Options then re-captures the page). **A 1.1.x extension shows nothing:** it
+  drops every refused capture silently (console only), and the server cannot make it show an error — so
+  a device left on 1.1.x just stops capturing.
 - **Bookmarklet:** only a logged-in viewer of `/capture` or `/intake` gets one. It carries a
   **capture-only key** derived from the token (`auth.capture_value`, HMAC of the token), never the token:
   it runs inside the StreetEasy page and syncs with the browser's bookmarks, so it can add captures and
