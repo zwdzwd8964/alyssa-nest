@@ -141,6 +141,12 @@ pass-through and everything behaves exactly as before G15.3.
 - **Brute force:** `POST /login` is limited to 10 tries a minute and wrong header tokens to 20 a minute
   per client address (in memory, one worker). Behind Railway's proxy that address may be shared, which
   only makes the limit stricter.
+- **Open pages never offer a locked button.** A logged-out viewer sees no maker controls on an open
+  page (the duplicate confirm/split/merge/dismiss buttons, running a search, the API-key form, the
+  empty-list sample loader) — a quiet "Log in" link instead, or nothing where a link would be noise.
+  Everything they act on (fold members, conflicts, duplicate pairs, the sources) stays visible.
+  `tests/test_g15_3_open_pages.py` renders every open page logged out and fails on any form / hx-* /
+  fetch target that `auth.classify` locks (Import's `POST /capture` is the one allowed, hinted case).
 
 ---
 

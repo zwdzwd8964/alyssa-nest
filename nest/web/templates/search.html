@@ -8,6 +8,10 @@
     feedback, income, or notes.</p>
 </section>
 
+{# G15.3: running a search calls paid discovery sources and saving keys writes secrets —
+   both POSTs are locked. A logged-out viewer sees which sources exist (and which are off),
+   plus a quiet log-in link, instead of forms that could only answer 401. #}
+{% if is_admin %}
 <section class="panel">
   <form method="post" action="/search" class="search-form">
     <div class="grid3">
@@ -34,6 +38,20 @@
       are shown as links to open and capture.</p>
   </form>
 </section>
+{% else %}
+<section class="panel">
+  <h3>Sources</h3>
+  <ul>
+    {% for p in providers %}
+    <li>{{ p.label }} <span class="tier tier-{{ p.cost_tier }}">{{ p.cost_tier.replace('_', ' ') }}</span>
+      {% if not p.saves_listings %}<em class="fine">— leads only, opens for capture</em>{% endif %}
+      {% if not p.available %}<em class="fine">— off (no API key set)</em>{% endif %}</li>
+    {% endfor %}
+  </ul>
+  <p class="fine">Running a search calls paid discovery sources, so it is a maker tool &mdash;
+    <a href="{{ login_href }}">log in to search or manage the API keys</a>.</p>
+</section>
+{% endif %}
 
 {% if result %}
 <section class="panel result">
@@ -56,6 +74,7 @@
 </section>
 {% endif %}
 
+{% if is_admin %}
 <section class="panel">
   <h3>API keys <small>— stored locally on this machine, never committed or shared</small></h3>
   <form method="post" action="/search/keys" class="keys-form">
@@ -70,4 +89,5 @@
       instead — either way, keys live only here and are git-ignored.</p>
   </form>
 </section>
+{% endif %}
 {% endblock %}

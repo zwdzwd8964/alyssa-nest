@@ -20,9 +20,13 @@
     <p>No places here yet.</p>
     <p>
       <a class="btn" href="/intake">Add the first place</a>
+      {# G15.3: the sample loader is a maker tool (POST /dev/load-samples is locked) — never
+         hand a logged-out viewer a button that can only answer 401. #}
+      {% if is_admin %}
       <form method="post" action="/dev/load-samples" style="display:inline">
         <button class="btn ghost" type="submit">Load 3 sample listings</button>
       </form>
+      {% endif %}
     </p>
   </div>
 {% else %}
@@ -207,11 +211,14 @@
               <li><a href="/listings/{{ mm.listing.id }}">{{ mm.listing.address or mm.listing.title or ('listing ' ~ mm.listing.id) }}</a>{% if mm.listing.rent and mm.listing.rent > 0 %} · {{ mm.listing.rent|money }}{% endif %}{% if mm.listing.url %} · <a href="{{ mm.listing.url }}" target="_blank" rel="noopener">source &#8599;</a>{% endif %}</li>
               {% endfor %}
             </ul>
-            <form method="post" action="/duplicates/split" class="foldctl">
-              <input type="hidden" name="next" value="/">
-              {% for mm in row.fold.members %}<input type="hidden" name="member" value="{{ mm.listing.id }}">{% endfor %}
-              <button class="link" type="submit">split — these aren't the same</button>
-            </form>
+            {# G15.3: splitting is a maker action (POST /duplicates/split is locked); a logged-out
+               viewer still sees every member and conflict above — only the button is hidden.
+               The button submits its own form (rendered after #cmp below): a <form> nested in
+               the compare form is dropped by the HTML parser, so the button used to submit
+               the compare form instead. #}
+            {% if is_admin %}
+            <div class="foldctl"><button class="link" type="submit" form="split-{{ l.id }}">split — these aren't the same</button></div>
+            {% endif %}
           </details>
           {% elif row.suggestions %}
           <div class="dupsug">&#8905; {{ row.suggestions|length }} possible duplicate{{ 's' if row.suggestions|length != 1 else '' }} in this building — <a href="/duplicates">review</a></div>
@@ -235,6 +242,12 @@
     <div class="cmp-bar"><button class="btn" type="submit">Compare selected</button></div>
     {% endif %}
     </form>
+    {% if is_admin %}{% for row in rows if row.fold %}
+    <form id="split-{{ row.listing.id }}" method="post" action="/duplicates/split" hidden>
+      <input type="hidden" name="next" value="/">
+      {% for mm in row.fold.members %}<input type="hidden" name="member" value="{{ mm.listing.id }}">{% endfor %}
+    </form>
+    {% endfor %}{% endif %}
 
     {% include "_pager.html" %}
   </div>
