@@ -1246,7 +1246,8 @@ def _cmp_win(pairs, mode):
 
 
 _UPFRONT_PART_LABELS = {"rent": "first month's rent", "security_deposit": "deposit",
-                        "application_fee": "application fee", "broker_fee": "broker fee"}
+                        "application_fee": "application fee", "broker_fee": "broker fee",
+                        "other_listed_fees": "other listed fees"}
 
 
 def _upfront_view(listing, score) -> dict:

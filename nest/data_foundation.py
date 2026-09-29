@@ -240,9 +240,11 @@ _FILL_IF_NULL = ("is_no_fee", "tenant_broker_fee", "security_deposit",
 # NOT-NULL columns filled only when the stored value is empty/zero and the parse
 # supplies a grounded positive value (upgrade a missing stub, never override truth).
 _FILL_IF_EMPTY = ("rent", "bedrooms", "neighborhood", "unit_type")
-# Extra grounded scalars promoted into the flexible attributes bag.
+# Extra grounded scalars promoted into the flexible attributes bag. G15.3: plus the
+# schedule's other REQUIRED move-in lines (nyc_rules.upfront_cost counts them).
 _ATTR_KEYS = ("net_effective_rent", "months_free", "application_fee",
-              "days_on_market", "year_built", "listing_id", "on_market_at", "unit")
+              "days_on_market", "year_built", "listing_id", "on_market_at", "unit",
+              "other_move_in_fees")
 
 
 def _apply_fills(conn, row, parsed):

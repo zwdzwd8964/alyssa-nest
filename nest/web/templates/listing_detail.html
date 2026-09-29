@@ -129,6 +129,7 @@
       <div class="cost"><span class="k">First month</span><span class="v">{{ u.get('first_month')|money }}</span></div>
       <div class="cost"><span class="k">Security deposit</span><span class="v">{{ u.get('security_deposit')|money }}</span></div>
       <div class="cost"><span class="k">Application fee</span><span class="v">{{ u.get('application_fee')|money }}</span></div>
+      {% if u.get('other_listed_fee_labels') %}<div class="cost"><span class="k" title="{{ u.get('other_listed_fee_labels')|join(', ') }}">Other listed fees</span><span class="v">{{ u.get('other_listed_fees')|money }}{% if 'other_listed_fees' in (u.get('unknown_components') or []) %}<sup class="unverified" title="At least one listed fee has no flat dollar amount (e.g. it is charged per applicant)">+?</sup>{% endif %}</span></div>{% endif %}
       {% if u.get('legitimate_broker_fee') %}<div class="cost"><span class="k">Broker fee (you hired)</span><span class="v">{{ u.get('legitimate_broker_fee')|money }}</span></div>{% endif %}
       {% if u.get('contested_broker_fee') %}<div class="cost warn"><span class="k">Contested broker fee</span><span class="v">{{ u.get('contested_broker_fee')|money }}</span></div>{% endif %}
     </div>

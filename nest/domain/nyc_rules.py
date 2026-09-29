@@ -73,6 +73,22 @@ def legitimate_broker_fee(listing) -> float:
     return 0.0
 
 
+def other_move_in_fees(listing) -> list:
+    """The listing's OTHER required move-in lines from its captured fee schedule
+    (attributes.other_move_in_fees, written by the detail parser): [{label, amount, refundable}]
+    with ``amount`` None when the schedule gives no flat dollar figure. [] when none are known."""
+    raw = (getattr(listing, "attributes", None) or {}).get("other_move_in_fees")
+    out = []
+    for fee in raw if isinstance(raw, list) else []:
+        if not isinstance(fee, dict):
+            continue
+        amt = fee.get("amount")
+        amt = float(amt) if isinstance(amt, (int, float)) and not isinstance(amt, bool) else None
+        out.append({"label": str(fee.get("label") or "fee"), "amount": amt,
+                    "refundable": bool(fee.get("refundable"))})
+    return out
+
+
 def upfront_cost(listing) -> dict:
     """The real barrier to moving in: first month + deposit + legitimate fees.
 
@@ -83,6 +99,10 @@ def upfront_cost(listing) -> dict:
     $0 — that would understate the move-in cost of an unverified stub and make it
     look falsely cheap. ``total`` sums only the KNOWN components; ``complete`` says
     whether anything is still missing, and ``unknown_components`` lists what.
+
+    G15.3: the schedule's other required lines (a move-in fee or deposit, a credit check,
+    an administration fee) are counted too, as ``other_listed_fees``; one without a flat
+    dollar amount leaves the total incomplete ("other_listed_fees" is unknown).
     """
     first_month = float(listing.rent or 0)
     deposit = listing.security_deposit
@@ -105,12 +125,19 @@ def upfront_cost(listing) -> dict:
     else:
         total += legit_broker
     contested = 0.0 if broker_fee is None else float(broker_fee) - legit_broker
+    other = other_move_in_fees(listing)
+    other_known = sum(f["amount"] for f in other if f["amount"] is not None)
+    total += other_known
+    if any(f["amount"] is None for f in other):
+        unknown.append("other_listed_fees")
 
     return {
         "first_month": first_month,
         "security_deposit": None if deposit is None else float(deposit),
         "application_fee": None if app_fee is None else float(app_fee),
         "legitimate_broker_fee": legit_broker,
+        "other_listed_fees": round(other_known, 2) if other else None,
+        "other_listed_fee_labels": [f["label"] for f in other],
         "total": round(total, 2),
         "contested_broker_fee": round(contested, 2),
         "complete": len(unknown) == 0,
@@ -124,7 +151,9 @@ def total_cost_over_lease(listing) -> dict:
     it is reported but not folded into the rent total."""
     months = listing.lease_length_months or 12
     rent_total = float(listing.rent or 0) * months
-    nonrefundable = float(listing.application_fee or 0) + legitimate_broker_fee(listing)
+    nonrefundable = (float(listing.application_fee or 0) + legitimate_broker_fee(listing)
+                     + sum(f["amount"] for f in other_move_in_fees(listing)
+                           if f["amount"] is not None and not f["refundable"]))
     return {
         "months": months,
         "rent_total": round(rent_total, 2),

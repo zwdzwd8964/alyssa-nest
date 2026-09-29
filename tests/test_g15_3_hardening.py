@@ -277,3 +277,84 @@ def test_the_map_popup_never_lets_a_listing_url_break_out_of_its_href(client, tm
     assert 'onmouseover="' not in evil_html and "&quot; onmouseover=&quot;" in evil_html
     assert "javascript:" not in js_html and "source" not in js_html      # only http(s) is linked
     assert 'href="https://streeteasy.com/building/ok/2"' in ok_html
+
+
+# ---------------------------------------------------------------------------
+# Every required move-in line is counted (not just deposit / application / broker)
+# ---------------------------------------------------------------------------
+def _fee(label, amount, calc="FLAT_FEE", requirement="REQUIRED", refundable=False):
+    return {"typeLabel": label, "requirement": requirement,
+            "refundability": {"type": "REFUNDABLE" if refundable else "NON_REFUNDABLE"},
+            "calculation": {"calculationType": calc, "feeQuantifier": amount}}
+
+
+def test_parse_pricing_keeps_the_other_required_move_in_lines():
+    from nest.sources.se_detail import parse_pricing
+
+    out = parse_pricing({"price": 1800, "moveInFees": [
+        _fee("Application fee", 200), _fee("Security deposit", 1800, refundable=True),
+        _fee("Move-in deposit", 450, refundable=True), _fee("Move-in fee", 50),
+        _fee("Credit check", 20, calc="PER_ITEM_FIXED"), _fee("Pet fee", 300, requirement="OPTIONAL")]})
+    assert out["application_fee"] == 200 and out["security_deposit"] == 1800
+    assert out["other_move_in_fees"] == [
+        {"label": "Move-in deposit", "amount": 450.0, "refundable": True},
+        {"label": "Move-in fee", "amount": 50.0, "refundable": False},
+        {"label": "Credit check", "amount": None, "refundable": False},   # per applicant: not a flat figure
+    ]                                                                    # an OPTIONAL line is not a charge
+    plain = parse_pricing({"price": 2000, "moveInFees": [_fee("Application fee", 20)]})
+    assert plain["other_move_in_fees"] is None
+
+
+def test_other_listed_fees_count_and_an_unpriced_one_keeps_the_total_partial():
+    from nest.domain.nyc_rules import total_cost_over_lease, upfront_cost
+
+    base = dict(rent=1800, security_deposit=1800, application_fee=200, tenant_broker_fee=0.0, is_no_fee=True)
+    known = Listing(**base, attributes={"other_move_in_fees": [
+        {"label": "Move-in deposit", "amount": 450, "refundable": True},
+        {"label": "Move-in fee", "amount": 50, "refundable": False}]})
+    u = upfront_cost(known)
+    assert u["total"] == 1800 + 1800 + 200 + 450 + 50 and u["complete"] is True
+    assert u["other_listed_fees"] == 500 and u["other_listed_fee_labels"] == ["Move-in deposit", "Move-in fee"]
+    assert total_cost_over_lease(known)["nonrefundable_fees"] == 200 + 50      # the refundable deposit is not
+    unpriced = Listing(**base, attributes={"other_move_in_fees": [
+        {"label": "Move-in fee", "amount": 50, "refundable": False},
+        {"label": "Credit check", "amount": None, "refundable": False}]})
+    u = upfront_cost(unpriced)
+    assert u["total"] == 1800 + 1800 + 200 + 50
+    assert u["complete"] is False and u["unknown_components"] == ["other_listed_fees"]
+    assert upfront_cost(Listing(**base))["complete"] is True                     # nothing else listed
+
+
+def test_a_no_fee_card_never_understates_a_listed_fee_schedule(client):
+    """Listing 420 of the real corpus lists a $450 move-in deposit, a $50 move-in fee and a $20
+    credit check besides rent, deposit and application fee. Once a NO FEE search card says the
+    broker fee is 0 the total is complete, so it must count those lines: $4,320, not $3,800
+    (at $3,800 it used to beat a real $4,010 total for "lowest move-in")."""
+    import glob
+    import json
+
+    from nest.web.app import _compare_view, _upfront_view
+
+    caps = [json.load(open(p, encoding="utf-8"))
+            for p in sorted(glob.glob("data_test/captures/raw-00412-*.json"))]
+    if not caps:
+        pytest.skip("the real 2104 Holland Ave capture is not on disk")
+    r = Repository()
+    cap = caps[0]
+    services.ingest_capture(r, cap["url"], cap["title"], cap["kind"], cap["html"])
+    lid = next(l.id for l in r.list_listings() if "2104-holland-avenue-bronx/1d" in (l.url or ""))
+    fees = r.get_listing(lid).attributes.get("other_move_in_fees")
+    assert [(f["label"], f["amount"]) for f in fees] == [
+        ("Move-in deposit", 450.0), ("Move-in fee", 50.0), ("Credit check", 20.0)]
+    merged, _changed = services._merge_enrich(r.get_listing(lid), {"is_no_fee": True, "tenant_broker_fee": 0.0})
+    r.update_listing(merged)
+    services.score_and_store(r, merged, log=False)
+    view = _upfront_view(r.get_listing(lid), r.latest_score(lid))
+    assert view["complete"] is True and view["total"] == 4320
+    rival = _add(r, "Complete Rival", rent=2000, security_deposit=1990, application_fee=20,
+                 tenant_broker_fee=0.0)                                   # $4,010
+    rows = [{"listing": r.get_listing(i), "score": r.latest_score(i), "commute": {}} for i in (lid, rival)]
+    move = next(d for d in _compare_view(rows)["dims"] if d["label"] == "Move-in cost")
+    assert [c["win"] for c in move["cells"]] == [False, True]
+    page = client.get(f"/listings/{lid}").text
+    assert "Other listed fees" in page and "$520" in page

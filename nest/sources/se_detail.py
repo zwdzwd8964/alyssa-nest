@@ -195,10 +195,16 @@ def parse_pricing(pricing):
     fee fall back to the typed ``moveInFees`` breakdown when the scalar is null
     (the real pages leave ``securityDeposit`` null but list it under moveInFees).
     ``is_no_fee`` is DERIVED honestly: an explicit broker-fee line -> False; NO
-    broker-fee line is NOT proof of no-fee -> stays None (never fabricated)."""
+    broker-fee line is NOT proof of no-fee -> stays None (never fabricated).
+
+    G15.3: every OTHER required line (a credit check, a move-in fee or deposit, an
+    administration fee, ...) is kept in ``other_move_in_fees`` as {label, amount,
+    refundable} — ``amount`` is None when it is not a flat dollar figure (a per-applicant
+    credit check). Dropping them made a move-in total read as complete while charges
+    StreetEasy lists were never counted (I2). None when there are no such lines."""
     out = {"rent": None, "security_deposit": None, "net_effective_rent": None,
            "months_free": None, "application_fee": None, "tenant_broker_fee": None,
-           "is_no_fee": None, "lease_length_months": None}
+           "is_no_fee": None, "lease_length_months": None, "other_move_in_fees": None}
     if not isinstance(pricing, dict):
         return out
     price = pricing.get("price")
@@ -214,6 +220,7 @@ def parse_pricing(pricing):
 
     fees = pricing.get("moveInFees") or []
     saw_broker = False
+    other = []
     for fee in fees:
         label = str((fee or {}).get("typeLabel", "")).lower()
         amt = _fee_amount(fee)
@@ -221,10 +228,20 @@ def parse_pricing(pricing):
             saw_broker = True
             if amt is not None:
                 out["tenant_broker_fee"] = amt
-        elif "application" in label and out["application_fee"] is None and amt is not None:
-            out["application_fee"] = amt
-        elif "security" in label and out["security_deposit"] is None and amt is not None:
-            out["security_deposit"] = amt
+        elif "application" in label:
+            if out["application_fee"] is None and amt is not None:
+                out["application_fee"] = amt
+        elif "security" in label:
+            if out["security_deposit"] is None and amt is not None:
+                out["security_deposit"] = amt
+        elif isinstance(fee, dict) and str(fee.get("requirement") or "").upper() == "REQUIRED":
+            other.append({
+                "label": str(fee.get("typeLabel") or "").strip() or "fee",
+                "amount": amt,
+                "refundable": ((fee.get("refundability") or {}).get("type") == "REFUNDABLE"),
+            })
+    if other:
+        out["other_move_in_fees"] = other
     # is_no_fee, derived HONESTLY from the move-in fee schedule. An explicit broker-fee
     # line -> False (grounded, decisive). The G9 parser tournament's honesty finding:
     # a positive no-fee is UNTESTABLE from the RSC alone (0/67 corpus pages carry a
@@ -458,6 +475,7 @@ def parse_detail(html, url):
             "security_deposit": pricing["security_deposit"],
             "net_effective_rent": pricing["net_effective_rent"],
             "application_fee": pricing["application_fee"],
+            "other_move_in_fees": pricing["other_move_in_fees"],
             "months_free": pricing["months_free"],
             "lease_length_months": pricing["lease_length_months"],
             "description": description(nodes, blob),
