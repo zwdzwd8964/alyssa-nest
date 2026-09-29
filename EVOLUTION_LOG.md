@@ -1139,3 +1139,224 @@ Conventions:
 > `orchestra-dormant`, and its useful residue was kept: `docs/OPERATIONS.md` and the G14 tester verdict, which were
 > lifted out of the bylaw's artifact tree into `evolution/`. NORTH_STAR §8 (the four ecological niches) is once again
 > the operating model. Recorded here because §6/I6 apply to the system's own record, not only to product variants.
+
+---
+
+### G15 — See it & know it: list-page photos + honest tri-state chips (with G15.1 and G15.2)
+
+- **Generation ID:** G15, with its point releases **G15.1** (hover-rotate photos, design superseded) and
+  **G15.2** (the photo-forward card). The three landed together in one commit, so they share this entry.
+- **Parent version(s):** G14 (`68f2970`) + G14.1 (`6163e65`, the CDN render fix — a deploy prerequisite,
+  without which most cards have no gallery to show) → lineage `…→G14→G14.1→G15`. **Committed `545aec8`
+  on 2026-07-19** on `feat/g15-see-and-know`, at the Human's instruction.
+- **Child variants:**
+  - **G15** — Open / complement-leaf, no tournament. Design: `evolution/G15-see-and-know.md`.
+  - **G15.1** — two variants designed (V1 button / V2 hover); its interaction design (rotate the top 3
+    photos in the photo slot only) was **superseded by G15.2** on 2026-07-15. The doc is kept with a
+    banner (I6): `evolution/G15.1-hover-rotate-photos.md`.
+  - **G15.2** — build both, the Human Picks one: **V1** (a button toggle) vs **V2** (hover on desktop,
+    tap on touch). Design: `evolution/G15.2-photo-forward-card.md`.
+- **Mutation description (§5 UX + domain data, read-side only):**
+  - *G15 — R1:* list-card photo carousels with a truthful `n / N` count, swipe and lazy load; vision-
+    profiled listings reordered interior-first in two coarse buckets (order only — `room_type` is ~42%
+    noisy, so no finer ranking); a single-photo listing shows no fake arrows.
+  - *G15 — R3:* four **tri-state chips** — Elevator, Laundry, Pet, Rent-stabilized — each yes / no / "?"
+    (plus "unclear" for pet and "likely (building)" for rent-stab). A "?" is never shown as "no" (the G9
+    `is_no_fee=False` lesson). `nest/web/chips.py` is a pure view helper attached after the ranking is
+    frozen.
+  - *G15 — DHCR:* `nest/enrichment/rentstab.py` gets a $0 offline loader for the DHCR "Rent Stabilized
+    Building List", joined on the canonical street address, attaching a **building-level** signal with a
+    caveat and an as-of date. It **never** writes the unit-level `is_rent_stabilized` the scorer reads.
+    The tracked `nest/enrichment/dhcr_sample.csv` is an **illustrative sample** with no real buildings;
+    the real list is dropped in locally (gitignored) and rebuilt.
+  - *G15 — pet:* the chip reads the grounded `llm_features.pet_friendly` (value, confidence, verbatim
+    quote) the G8 pipeline stores; an ambiguous or low-confidence reading shows "mentioned, unclear",
+    never "No pets".
+  - *G15.2:* activating a card with at least 2 real photos re-proportions it **in place** to ~80/20
+    (photo / essentials strip; ~70/30 narrow). The strip always carries the honesty marker, rent, address,
+    area, the link and the `n / N` counter. The card rotates **all** photos interior-first, looping;
+    progressive load on activation; `prefers-reduced-motion` honored; no grid reflow. After the Pick, V2
+    became the unconditional default: the `?preview=` parameter, the try-each toggle and V1's `.rotbtn`
+    were removed.
+- **Mode:** G15 Open / leaf; G15.2 Open, build-both-Pick-one. North Star v1.4, no amendment.
+  **Boundary:** no fit-score or ranking change; vision still does not score.
+- **Scores (§4):** Gate **PASS**.
+  - *I2:* tri-state chips, a "?" never reads "no", a DHCR match is only "likely (building)" with a caveat;
+    fewer than 2 real photos never activates and no frame is fabricated; the red flag persists through
+    the photo-forward state (the Human's own correction).
+  - *I5:* chip evidence (pet quote, DHCR source and as-of) is shown.
+  - *Boundary:* `ScoreResult.metrics` and the `top_picks` order are unchanged.
+  - **No numeric tournament total is recorded** — the V1/V2 Pick was the Human's hands-on choice, not a
+    scored contest (not invented here, I2).
+- **Review record:**
+  - *Deploy gate (2026-07-17):* 78 tests green; the tree booted against an 82 MB read-only copy of the
+    live DB, 60 pages/routes with 0 non-200 and 0 tracebacks; a 6-agent adversarial diff review found 8
+    findings, 0 confirmed defects (perf nits: uncapped gallery fetch, an N+1 `room_by_media` query per
+    profiled home card).
+  - *Pre-commit review of the V2 bake-in:* 12 confirmed findings (1 refuted), all test-quality or
+    fossil-doc — removing `.rotbtn` had made several assertions vacuous, and the `<2`-photo I2 gate briefly
+    had no rendered coverage. All fixed before the commit.
+- **Selection result:** **G15 survived. G15.2 V2 survived** (the Human's Pick, 2026-07-16). **G15.2 V1
+  culled** (Picked against, not failed). Its pros/cons are archived: V1 is explicit, discoverable and
+  keyboard-trivial, but adds a control to every multi-photo card and makes the preview a deliberate click.
+- **Fossil status:** living.
+  - **Fossil — G15.2 V1:** it existed only in the uncommitted working tree at Pick time, so it is
+    preserved verbatim in `evolution/G15.2-fossil-V1-button.md`. No fossil branch exists; git never held
+    V1 as code.
+  - **Fossil — G15.1's slot-only top-3 design:** kept with its superseded banner.
+- **Deployed before it was committed (recorded honestly).** G15.2 **v1** went live first (Railway deploy
+  `024b0187`), then **G15.2 v2 on 2026-07-17** (deploy `2ac1c739`), both shipped by `railway up` from the
+  **uncommitted** working tree. For two days production ran code that no commit held; `545aec8`
+  (2026-07-19) then preserved "the landed work". The recorder has **not** verified that the deployed tree
+  and the committed tree are byte-identical.
+- **Dependencies / cost:** none new. No `db.py` or `requirements` change, no DB writes. DHCR is a $0
+  offline file. $0 read-side.
+- **Tests:** G15 family 43 pass (`tests/test_g15.py`, `test_g15_1.py`, `test_g15_2.py`). Full suite
+  **267 pass / 1 fail** — `test_routing::test_available_requires_key`, the known environmental leak
+  (fixed in G15.3).
+- **Honest coverage at ship (local DB copy, 619 listings):** elevator known on 4, laundry on 3, rent-stab
+  unit-level on 3, pet 0, DHCR building signals 0. The chips read "?" almost everywhere — the correct
+  reading of the data, and the gap G15.3 went after. Production coverage was not re-measured for this
+  record.
+- **Human notes:**
+  - *Origin:* Alyssa's **first maker-inbox note, 2026-07-14** — (R1) photo previews on the list cards
+    without clicking in, and (R3) at-a-glance elevator / laundry / pet / rent-stabilized. The G15 design
+    doc dates the review 2026-07-15; the note lives in the production inbox, so this record keeps both
+    dates rather than resolving the difference.
+  - *Parked:* R2 ("other sites to pull more apartments from") is a later, larger project.
+  - *G15 decisions:* tri-state always; DHCR in G15 as a building-level chip only; pet = grounded LLM
+    extraction; coarse photo reorder.
+  - *G15.2 decisions:* rotate **all** photos, not the top 3; activate at 2 or more; the Human
+    **overturned their own full-card takeover** so a pretty photo can never cover the red flag; the 80/20
+    ratio was delegated to the architect.
+  - *Pick:* V2 on 2026-07-16, then "bake V2 as the default now".
+  - *Landing (2026-09-29):* the Human had G15 pushed, `main` fast-forwarded to `545aec8`, and GitHub's
+    default branch switched to `main`.
+- **Next-generation recommendation:** the chips and photos are honest gap markers; the lever is depth.
+  First derive what the store already holds (→ G15.3), then broaden detail capture (it fills both chips
+  and galleries), then preference elicitation on the richer data.
+
+---
+
+### G15.3 — Hygiene patch: lock the maker's tools, feed stored evidence to the scorer, hermetic tests
+
+- **Generation ID:** G15.3 (a point-release on G15: hygiene across the existing product, no new surface)
+- **Parent version(s):** G15 (`545aec8`) → lineage `…→G14.1→G15→G15.3`. Branch `fix/g15.3-hygiene`
+  (lanes `03bda23` / `8cea9fe` / `ac5018e`, integration `394ce63`–`d19cfbd`, review fixes
+  `0d770d7`–`9d1c689`).
+- **Child variants:** none competing — a **complement-type** patch, no tournament (§5 v1.3: complements
+  accumulate). Three parallel lanes in separate worktrees, then an integration pass, an adversarial review
+  and a fixer pass:
+  - **A** — access control, import, compare;
+  - **B** — derived signals, the unit fix, the startup migration;
+  - **C** — hermetic tests and honest polish.
+  - Design/record: `evolution/G15.3-hygiene.md`.
+- **Mutation description:**
+  - *Lane A (security + capture, M5/M6).*
+    - One shared `NEST_ACCESS_TOKEN` (`nest/web/auth.py`); unset → everything open as before.
+    - Locks only the maker/admin tools and money/key endpoints: `/develop/*` (except Alyssa's
+      `POST /develop/inbox/{sid}/ack`), `/dev/*`, `/export`, `POST /search`, `/search/keys`,
+      `POST /duplicates/*`, `/capture/endpoint`, `POST /capture`, and the API docs. Every route is listed
+      in `ROUTE_POLICY`, and a test holds every route to it.
+    - Credentials: an HMAC session cookie, `X-Nest-Token` or Bearer; `/login` + `/logout`.
+    - Extension 1.2.0 sends the token; `pull_sync` sends `NEST_HUB_TOKEN`.
+    - Import derives the StreetEasy address from the saved HTML (`nest/sources/se_url.py`).
+    - A partial move-in total never wins Compare, and reads "+?" on cards and the listing page too.
+  - *Lane B (data, M3/M1 inputs).*
+    - Fill-only derived signals from positive evidence, with provenance in `attributes.derived`:
+      amenities → elevator / laundry / dishwasher; transit distance → `subway_walk_min =
+      ceil(ft*1.25/264)` (labelled an estimate); `attributes.application_fee` → the column.
+    - `normalize.unit_number` no longer reads route keywords ("rental") as units; listings are re-linked
+      off the fake units.
+    - A one-time startup migration (`run_g15_3_migration`, gated by the settings marker
+      `g15_3_signals_derived`) runs from `services.run_g15_3_startup`. It first takes a verified safety
+      backup to `<DATA_DIR>/backups/nest.pre-g15.3-*.db`, defers itself if the backup fails, and is
+      followed by a rescore.
+  - *Lane C (tests + copy).*
+    - Hermetic `tests/conftest.py`: forces a temp `NEST_DATA_DIR`/`NEST_DB_PATH`, pops `NEST_*`, and
+      refuses to delete a DB outside the temp dir.
+    - Data page em dash; Top Picks "fit under 55" (key `over_budget` → `below_floor`); an honest feedback
+      toast; a one-line phone nav.
+  - *Review fixes:*
+    - a daily cap on Google routing calls;
+    - cross-site POSTs to locked routes refused;
+    - a valid credential never throttled;
+    - a capture-only bookmarklet key;
+    - an attribute-safe map-popup link;
+    - every required move-in fee line counted;
+    - a search page never becomes a listing;
+    - extension fixes, an I8 guard over the code tree, and tests pinning the unguarded guarantees.
+- **Mode:** Open / complement. North Star v1.4, no amendment. **Boundary:** the scorer's formula and
+  weights are unchanged. The fit moves only because stored evidence now reaches it where the target was
+  unknown. Vision still does not score.
+- **Scores (§4):** Gate **PASS**.
+  - *I2:* fill-only, so a known value (even a known "no") is never overwritten; a missing amenity is
+    unknown, never "no"; the walk is labelled an estimate; a partial move-in reads "+?" and never wins;
+    the over-claiming copy (toast, "over budget") now says what is true.
+  - *I5:* every fill has provenance; the reason text marks the derived walk.
+  - *I6:* no row deleted — the fake unit rows are kept, history is copied rather than moved, and the
+    migration and its backup are logged in `decision_log`.
+  - *I7:* nine items were sent to the Human rather than decided by an agent.
+  - *I8:* a CJK guard test over `nest/`, `extension/` and `tests/`.
+  - No numeric tournament total (there was no tournament).
+- **Measured (local DB copy, 619 listings; re-measured by the recorder at `9d1c689`):**
+  - `known_dims`: `{1:615, 2:1, 9:3}` → `{1:514, 2:57, 3:22, 4:17, 5:6, 9:3}`.
+  - Distinct fit values **6 → 18**; largest tie (fit 80) **477 → 377**.
+  - **102 listings** gained signals.
+  - **11 listings** re-linked off **7 fake units**.
+  - A verified 30 MB safety backup; a second start is a gated no-op.
+- **Selection result:** survived on `fix/g15.3-hygiene`. **Not yet merged to `main` and not yet
+  deployed** — both are the Human's call.
+- **Fossil status:** living.
+  - The lane branches `wip/g15.3-access`, `wip/g15.3-data` and `wip/g15.3-polish` are kept (I6).
+  - The first-build designs the review replaced are recorded in the design doc §10: the master token in
+    the bookmarklet, and a per-address limiter that throttled everyone.
+- **Dependencies / cost:** no new dependency, no schema change, $0 (no outbound call).
+  - New environment variables: `NEST_ACCESS_TOKEN`, `NEST_HUB_TOKEN`, and `NEST_GOOGLE_DAILY_CALL_CAP`
+    (default 100).
+  - The Human's token is a random value the agent generated, kept out of git.
+  - Extension **1.2.0**: a device still on 1.1.x stops capturing silently once the token is set.
+  - **Rollout order (OPERATIONS §7):** 1.2.0 + the token on every capturing device first, then the token
+    on Railway.
+- **Tests:**
+  - **267 pass + 1 environmental fail (≈254 s)** → **340 all green (≈56 s)** once machine secrets stopped
+    leaking into tests.
+  - 356 after the integration pass.
+  - **400 passed, 0 failed** after the review fixes (recorder's own run: 128 s, 1 deprecation warning).
+  - 132 G15.3 test items. The fixer's mutation checks (B2–B7, K1, K4, K5, the old extension, the pre-fix
+    CJK) each turned the suite red.
+- **Review:** 30 verified finding ids — 28 fixed (one forward-only), 2 sent to the Human. Full table in the
+  design doc §6.
+- **Incident (open):** a review agent deleted the main tree's local `data/nest.db`; it is now an empty DB
+  with the G15.3 marker set.
+  - Per the fixer, `data/nest.db.pre-g15.3.bak` matches the pristine copy (619 listings, no marker).
+  - Agents did not touch `data/`, so the restore is the Human's call.
+  - It came from an agent's command, not `pytest` — the hermetic conftest closes that path for the suite.
+- **Human notes (2026-09-29 questionnaire):**
+  - *Scope:* P0 + P1 at once, plus test isolation, a small bug batch and honest feedback copy.
+  - *Access:* lock only maker/admin + money/key endpoints; `/capture` requires the token when one is set.
+  - *Git:* G15 pushed, `main` fast-forwarded, GitHub default branch → `main`; this work goes on a new
+    branch, then merges to `main`.
+  - *Deploy:* deploy with a DB backup first.
+  - *Data:* a one-time startup migration; walk minutes = `ceil(ft*1.25/264)`; a code + data fix for the
+    fake units; the amenity mapping by conventional meaning.
+  - *Naming and token:* record as G15.3; a random token kept out of git.
+  - *Open for the Human (design doc §9):*
+    - restore the local DB;
+    - capture prompts for a logged-out viewer;
+    - the pre-existing reason-mention false attribution;
+    - rate-limit keying behind Railway's proxy;
+    - the Google budget and the public `POST /map/anchor`;
+    - pinning the hub token to one host;
+    - re-ingest of 4 listings' full move-in lines;
+    - the 15 junk `/for-rent/` rows;
+    - CJK text left under `docs/`;
+    - the merge and the deploy.
+- **Next-generation recommendation:**
+  - Land and deploy G15.3 in the rollout order above.
+  - Then **capture depth**: 514 listings still know one factor and 124 search stubs have no unit link,
+    and derivation has used up what the store holds.
+  - Then the standing arc: vision/transit into the fit's coverage via the G8 eval harness, then
+    preference elicitation (M2).
+  - Deliberately left for later: the roadmap's P2/P3 items, the pseudo `rental-<id>` buildings, and
+    proxy-header rate limiting.
