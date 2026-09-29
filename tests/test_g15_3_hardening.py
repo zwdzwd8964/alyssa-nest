@@ -227,3 +227,53 @@ def test_get_json_does_not_carry_the_token_across_a_real_redirect():
         final.server_close()
     assert out == {"listings": []}
     assert seen == [("hub", "t"), ("final", None)]
+
+
+# ---------------------------------------------------------------------------
+# The map popup's source link is attribute-safe
+# ---------------------------------------------------------------------------
+def _js_function(src, name):
+    """The full text of ``function name(...){...}`` in ``src`` (brace-matched)."""
+    start = src.index("function " + name + "(")
+    depth, i = 0, src.index("{", start)
+    while True:
+        c = src[i]
+        depth += c == "{"
+        depth -= c == "}"
+        if depth == 0:
+            return src[start:i + 1]
+        i += 1
+
+
+def test_the_map_popup_never_lets_a_listing_url_break_out_of_its_href(client, tmp_path):
+    import json
+    import re
+    import shutil
+    import subprocess
+
+    r = Repository()
+    evil = 'https://streeteasy.com/building/x/1" onmouseover="alert(1)'
+    _add(r, "1 Quote St", url=evil, attributes={"lat": 40.7, "lng": -73.9})
+    page = client.get("/map?status=all").text
+    assert "esc(p.url)" not in page                        # the old, quote-unsafe sink is gone
+    assert "attr(p.url)" in page and "/^https?:" in page
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not available to run the popup builder")
+    script = max(re.findall(r"<script>(.*?)</script>", page, re.S), key=len)
+    fns = "\n".join(_js_function(script, n) for n in ("esc", "attr", "money", "photoHTML", "popupHTML"))
+    pins = [{"id": 1, "title": "t", "url": evil, "photos": []},
+            {"id": 2, "title": "t", "url": "javascript:alert(1)", "photos": []},
+            {"id": 3, "title": "t", "url": "https://streeteasy.com/building/ok/2", "photos": []}]
+    prog = tmp_path / "popup.js"
+    prog.write_text(
+        "var document={createElement:function(){var t='';return {set textContent(v){t=v;},"
+        "get innerHTML(){return t.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');}};}};\n"
+        "var KEY='', anchor=null;\n" + fns + "\n"
+        "console.log(JSON.stringify(" + json.dumps(pins) + ".map(popupHTML)));\n", encoding="utf-8")
+    out = subprocess.run([node, str(prog)], capture_output=True, text=True, encoding="utf-8")
+    assert out.returncode == 0, out.stderr
+    evil_html, js_html, ok_html = json.loads(out.stdout)
+    assert 'onmouseover="' not in evil_html and "&quot; onmouseover=&quot;" in evil_html
+    assert "javascript:" not in js_html and "source" not in js_html      # only http(s) is linked
+    assert 'href="https://streeteasy.com/building/ok/2"' in ok_html

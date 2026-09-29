@@ -64,6 +64,7 @@
   var pins = DATA.pins || [], anchor = DATA.anchor, KEY = DATA.key, MAPID = DATA.mapId || 'DEMO_MAP_ID';
   var COLOR = { verified: '#6E8B74', unverified: '#C2673F', blocked: '#b3261e', none: '#8A8178' };
   function esc(s){ var d=document.createElement('div'); d.textContent=(s==null?'':String(s)); return d.innerHTML; }
+  function attr(s){ return esc(s).replace(/"/g,'&quot;'); }   // attribute-safe (esc() misses ")
   function money(n){ return (n==null)?'—':('$'+Math.round(n).toLocaleString()); }
   function moneyShort(n){ if(n==null) return '—'; if(n>=1000){ var k=n/1000; return '$'+(k%1===0?k.toFixed(0):k.toFixed(1))+'k'; } return '$'+Math.round(n); }
 
@@ -114,7 +115,7 @@
       + (p.fold_n>1 ? '<div class="pf">▤ '+p.fold_n+' folded sources</div>' : '')
       + '<div class="pc">'+esc(c.label || '—')+(c.detail?('<br><small>'+esc(c.detail)+'</small>'):'')+'</div>'
       + '<div class="pl"><a href="/listings/'+p.id+'">open in Nest →</a>'
-      + (p.url?(' · <a href="'+esc(p.url)+'" target="_blank" rel="noopener">source ↗</a>'):'')
+      + (/^https?:\/\//i.test(p.url||'') ? (' · <a href="'+attr(p.url)+'" target="_blank" rel="noopener">source ↗</a>') : '')
       + (KEY && anchor ? (' · <a href="#" data-sv="'+p.lat+','+p.lng+'">street view</a>') : '')
       + '</div></div>';
   }
