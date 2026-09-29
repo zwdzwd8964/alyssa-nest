@@ -33,6 +33,15 @@ async def lifespan(app: FastAPI):
     # Seed default preferences + NYC placeholder settings on first run (never
     # clobbers Alyssa's edits). No samples — her data stays clean.
     ensure_seeded(Repository())
+    # G15.3: the one-time, marker-gated derivation of scoring signals the store already
+    # holds (+ the fake 'rental' unit re-link), then a rescore. A no-op after its first
+    # run; it swallows + logs its own failures, and this guard makes sure no failure
+    # can ever keep the app from starting.
+    try:
+        services.run_g15_3_startup(Repository())
+    except Exception:
+        import logging
+        logging.getLogger("nest").exception("G15.3 startup step failed")
     yield
 
 

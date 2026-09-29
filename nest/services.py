@@ -700,3 +700,46 @@ def backfill_rentstab(repo) -> dict:
         repo.update_listing(listing)
         tally["matched"] += 1
     return tally
+
+
+# ---------------------------------------------------------------------------
+# G15.3 — the one-time startup derivation of scoring signals (never blocks boot)
+# ---------------------------------------------------------------------------
+def run_g15_3_startup(repo: Repository) -> dict:
+    """Run the marker-gated G15.3 migration (``data_foundation.run_g15_3_migration``)
+    and, when it changed anything, re-score every listing so the derived signals take
+    effect. Called from the web app's lifespan on every start: after the first run it
+    is a cheap no-op (the marker gate). The rescore is tracked by its own pending flag,
+    cleared only after it succeeds, so a crash in between retries it on the next start.
+
+    NEVER raises — a failure is logged (Python logging + a best-effort decision_log
+    'migration' entry, I6) and reported, and the app still starts. A failed migration
+    rolled back (data unchanged, retried next start); a failed rescore leaves the
+    committed fills in place with the rescore still pending (retried next start)."""
+    import logging
+
+    from . import data_foundation
+
+    report: dict = {}
+    try:
+        conn = repo._conn()
+        try:
+            report = data_foundation.run_g15_3_migration(conn)
+        finally:
+            conn.close()
+        if repo.get_settings().get(data_foundation.G15_3_RESCORE_PENDING):
+            report["rescored"] = rescore_all(repo, reason="G15.3 derived signals")
+            repo.set_setting(data_foundation.G15_3_RESCORE_PENDING, False)
+        return report
+    except Exception as exc:                          # boot must survive a bad migration
+        stage = "rescore" if report else "migration (rolled back)"
+        logging.getLogger("nest").exception("G15.3 startup %s failed", stage)
+        try:
+            repo.log_decision(DecisionLog(
+                event_type="migration",
+                summary=f"G15.3 startup {stage} FAILED — will retry on next start: {exc!r}"[:500],
+                payload={"error": repr(exc)[:500], "stage": stage, "partial": report},
+            ))
+        except Exception:
+            pass
+        return {"error": repr(exc), "stage": stage, **report}

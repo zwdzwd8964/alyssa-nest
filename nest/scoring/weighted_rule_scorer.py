@@ -66,6 +66,20 @@ def shrink_fit(earned, known_possible, known_dims):
                  / (known_possible + SHRINK_STRENGTH * w), 1)
 
 
+def _estimate_basis(listing, field, val):
+    """G15.3: when ``field``'s current value is a DERIVED estimate (its provenance under
+    attributes['derived'] says estimate=True and still matches the value — a later
+    human edit is not an estimate), return the short basis to show in the reason text;
+    else None. Presentation only — never changes a point."""
+    if not field or val is None:
+        return None
+    prov = (getattr(listing, "attributes", None) or {}).get("derived")
+    entry = prov.get(field) if isinstance(prov, dict) else None
+    if not isinstance(entry, dict) or not entry.get("estimate") or entry.get("value") != val:
+        return None
+    return "est. from station distance" if entry.get("from") == "transit_proximity" else "estimate"
+
+
 def confidence_tier(known_dims):
     """muted (we know nothing) / thin (we know a little) / confident (we know a majority)."""
     if known_dims < MIN_COVERAGE:
@@ -227,6 +241,9 @@ class WeightedRuleScorer(ScoringEngine):
         field = cond.get("field")
         val = get_field(listing, field) if field else None
         tag = f" ({field}={val})" if field else ""
+        basis = _estimate_basis(listing, field, val)
+        if basis:
+            tag = f" ({field}≈{val}, {basis})"      # G15.3: an estimate says it is one (I2)
         if res is None:
             return "unknown", None, f"not enough data to check{tag}"
         if res:
