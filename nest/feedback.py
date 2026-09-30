@@ -7,6 +7,10 @@ one-line reason), that feedback flows back into the preference model:
 - ``reject`` reinforces the preferences the listing FAILS (avoid more of these).
 - if her reason names a dimension, that dimension is nudged harder (she said so).
 
+"Names" is decided by a small, explicit keyword list per seeded preference (whole words
+only, case-insensitive), never by generic words: until G15.3 the matcher took every label
+word as a substring, so "laundry in the building" also credited "Elevator building".
+
 Every nudge is bounded, logged to the decision log (traceable), and followed by a
 full re-score so the updated model drives later ranking. One honest caveat: the fit
 score is normalized (earned / possible), so liking a listing that already satisfies
@@ -15,7 +19,8 @@ of this v0 ranker and a natural candidate for the first evolution round.
 """
 from __future__ import annotations
 
-from typing import Optional
+import re
+from typing import Iterable, Optional
 
 from . import services
 from .models import (
@@ -36,18 +41,68 @@ _WEIGHT_MIN = 0.5
 _WEIGHT_MAX = 12.0
 
 
-def _reason_mentions(reason_low: str, pref) -> bool:
-    """Did her reason text name this preference? Match on label words and key parts."""
-    if not reason_low:
-        return False
-    tokens = set()
-    for word in pref.label.lower().replace("/", " ").replace("-", " ").split():
-        if len(word) >= 4:
-            tokens.add(word)
-    for part in pref.key.lower().split("_"):
-        if len(part) >= 4:
-            tokens.add(part)
-    return any(tok in reason_low for tok in tokens)
+# What counts as her reason "mentioning" a seeded preference: explicit words and phrases,
+# kept short so every credit is explainable (I5). Plurals are listed where they matter.
+# A space or hyphen inside a phrase matches either ("rent stabilized" = "rent-stabilized").
+_SEEDED_TERMS = {
+    "no_broker_fee": ("broker", "brokers", "fee", "fees", "no-fee"),
+    "within_budget": ("budget", "price", "prices", "pricey", "expensive", "cheap", "afford",
+                      "affordable", "rent"),
+    "laundry": ("laundry", "washer", "dryer", "w/d"),
+    "near_subway": ("subway", "train", "trains", "station", "commute"),
+    "elevator": ("elevator", "elevators", "lift"),
+    "dishwasher": ("dishwasher",),
+    "natural_light": ("light", "sunny", "sunlight", "bright", "windows"),
+    "cat_friendly": ("cat", "cats", "pet", "pets"),
+    "rent_stabilized": ("rent-stabilized", "stabilized"),
+    # Deal-breakers are gates and are never nudged; listed so a mention is still named right.
+    "high_walkup": ("walk-up", "walkup", "stairs"),
+    "no_bedroom_window": ("window", "windowless"),
+    "ground_floor_busy_street": ("ground floor", "busy street", "street noise"),
+}
+
+# Words that describe any home or any sentence, never one preference. Only a custom
+# (non-seeded) preference falls back to its label words, and these are dropped from them.
+_GENERIC_WORDS = frozenset("""
+    a an and any are as at be but by can for from has have in into is it its near
+    no non not of on or per than that the this to too very with without
+    apartment apartments apt building buildings home place places room rooms space unit units
+    bad best better big friendly good great less more must nice small
+    max min minute minutes walk
+""".split())
+
+
+def _term_pattern(term: str) -> "re.Pattern":
+    """A whole-word, case-insensitive pattern: 'lift' matches 'lift', never 'uplifting'."""
+    body = r"[\s\-]+".join(re.escape(part) for part in re.split(r"[\s\-]+", term.lower()) if part)
+    return re.compile(r"(?<!\w)" + body + r"(?!\w)", re.IGNORECASE)
+
+
+def _mention_terms(pref) -> tuple:
+    """The words that name this preference: its explicit list if seeded, else the
+    distinctive words of its label (letters only, 3+ long, generic words dropped)."""
+    seeded = _SEEDED_TERMS.get(pref.key)
+    if seeded is not None:
+        return seeded
+    words = re.findall(r"[^\W\d_]{3,}", (pref.label or "").lower())
+    return tuple(dict.fromkeys(w for w in words if w not in _GENERIC_WORDS))
+
+
+def reason_mentions(reason: str, prefs: Iterable) -> set:
+    """The keys of the preferences her reason names. A match inside a longer match belongs
+    to the longer phrase: "rent stabilized" names rent stabilization, not the budget,
+    although it contains the word "rent"."""
+    text = (reason or "").lower()
+    if not text.strip():
+        return set()
+    hits = []                                   # (start, end, pref key)
+    for pref in prefs:
+        for term in _mention_terms(pref):
+            for m in _term_pattern(term).finditer(text):
+                hits.append((m.start(), m.end(), pref.key))
+    return {key for start, end, key in hits
+            if not any(s <= start and end <= e and (e - s) > (end - start)
+                       for s, e, _ in hits)}
 
 
 def apply_feedback(
@@ -86,7 +141,7 @@ def apply_feedback(
     if kind in ("like", "reject"):
         score = repo.latest_score(listing_id) or services.score_and_store(repo, listing, config)
         prefs_by_key = {p.key: p for p in repo.list_preferences()}
-        reason_low = reason.lower()
+        mentioned = reason_mentions(reason, prefs_by_key.values())
 
         for dim in score.breakdown:
             pref = prefs_by_key.get(dim.get("key"))
@@ -97,7 +152,7 @@ def apply_feedback(
                 continue
             satisfied = dim.get("state") in ("good", "ok")
             failed = dim.get("state") in ("bad", "triggered")
-            cited = _reason_mentions(reason_low, pref)
+            cited = pref.key in mentioned
 
             factor = 1.0
             if kind == "like" and satisfied:
