@@ -1243,7 +1243,7 @@ Conventions:
 - **Generation ID:** G15.3 (a point-release on G15: hygiene across the existing product, no new surface)
 - **Parent version(s):** G15 (`545aec8`) → lineage `…→G14.1→G15→G15.3`. Branch `fix/g15.3-hygiene`
   (lanes `03bda23` / `8cea9fe` / `ac5018e`, integration `394ce63`–`d19cfbd`, review fixes
-  `0d770d7`–`9d1c689`).
+  `0d770d7`–`9d1c689`, the Human's 2026-09-30 follow-ups `7bb6c01` and `5996dfe`).
 - **Child variants:** none competing — a **complement-type** patch, no tournament (§5 v1.3: complements
   accumulate). Three parallel lanes in separate worktrees, then an integration pass, an adversarial review
   and a fixer pass:
@@ -1286,6 +1286,14 @@ Conventions:
     - every required move-in fee line counted;
     - a search page never becomes a listing;
     - extension fixes, an I8 guard over the code tree, and tests pinning the unguarded guarantees.
+  - *The Human's 2026-09-30 follow-ups:*
+    - the daily Google call cap defaults to **1000** (was 100; ~777 production listings make one fresh
+      anchor ~31 matrix calls per travel mode); `NEST_GOOGLE_DAILY_CALL_CAP` still overrides it
+      (`7bb6c01`);
+    - the pre-existing (since G0) reason-mention false attribution is fixed (`5996dfe`): each seeded
+      preference has an explicit keyword list matched as whole words, generic words ("building", "unit",
+      "good", "no") never match, a custom preference falls back to its label's distinctive words, and the
+      multipliers are unchanged — "laundry in the building" no longer credits "Elevator building".
 - **Mode:** Open / complement. North Star v1.4, no amendment. **Boundary:** the scorer's formula and
   weights are unchanged. The fit moves only because stored evidence now reaches it where the target was
   unknown. Vision still does not score.
@@ -1296,7 +1304,9 @@ Conventions:
   - *I5:* every fill has provenance; the reason text marks the derived walk.
   - *I6:* no row deleted — the fake unit rows are kept, history is copied rather than moved, and the
     migration and its backup are logged in `decision_log`.
-  - *I7:* nine items were sent to the Human rather than decided by an agent.
+  - *I7:* nine items were sent to the Human rather than decided by an agent. On 2026-09-30 the Human
+    decided the capture prompts, the Google budget default and the reason-mention fix, and set the token
+    to be switched on at deploy time (see Human notes).
   - *I8:* a CJK guard test over `nest/`, `extension/` and `tests/`.
   - No numeric tournament total (there was no tournament).
 - **Measured (local DB copy, 619 listings; re-measured by the recorder at `9d1c689`):**
@@ -1313,7 +1323,7 @@ Conventions:
     the bookmarklet, and a per-address limiter that throttled everyone.
 - **Dependencies / cost:** no new dependency, no schema change, $0 (no outbound call).
   - New environment variables: `NEST_ACCESS_TOKEN`, `NEST_HUB_TOKEN`, and `NEST_GOOGLE_DAILY_CALL_CAP`
-    (default 100).
+    (default 1000, the Human's 2026-09-30 choice; 100 before `7bb6c01`).
   - The Human's token is a random value the agent generated, kept out of git.
   - Extension **1.2.0**: a device still on 1.1.x stops capturing silently once the token is set.
   - **Rollout order (OPERATIONS §7):** 1.2.0 + the token on every capturing device first, then the token
@@ -1323,15 +1333,21 @@ Conventions:
     leaking into tests.
   - 356 after the integration pass.
   - **400 passed, 0 failed** after the review fixes (recorder's own run: 128 s, 1 deprecation warning).
-  - 132 G15.3 test items. The fixer's mutation checks (B2–B7, K1, K4, K5, the old extension, the pre-fix
-    CJK) each turned the suite red.
-- **Review:** 30 verified finding ids — 28 fixed (one forward-only), 2 sent to the Human. Full table in the
-  design doc §6.
-- **Incident (open):** a review agent deleted the main tree's local `data/nest.db`; it is now an empty DB
-  with the G15.3 marker set.
-  - Per the fixer, `data/nest.db.pre-g15.3.bak` matches the pristine copy (619 listings, no marker).
-  - Agents did not touch `data/`, so the restore is the Human's call.
+  - **467 passed, 0 failed** after the Human's 2026-09-30 follow-ups (117 s, the same warning).
+  - 132 G15.3 test items at `9d1c689`, 199 after the follow-ups (`test_g15_3_feedback_reason.py` adds
+    66, `test_g15_3_hardening.py` one). The fixer's mutation checks (B2–B7, K1, K4, K5, the old
+    extension, the pre-fix CJK) each turned the suite red.
+- **Review:** 30 verified finding ids — 28 fixed (one forward-only), 2 sent to the Human, who decided both
+  on 2026-09-30: the capture prompts stay as they are; the reason-mention fix landed in this patch
+  (`5996dfe`). Full table in the design doc §6.
+- **Incident (closed 2026-09-30):** a review agent deleted the main tree's local `data/nest.db`; the path
+  then held an empty DB with the G15.3 marker set.
   - It came from an agent's command, not `pytest` — the hermetic conftest closes that path for the suite.
+  - The lead agent restored `data/nest.db` from `data/nest.db.pre-g15.3.bak` (sha256 prefix
+    `234c48d8e1c15124`, 619 listings; identical to the pristine copy).
+  - The empty file was kept aside as `data/nest.db.empty-incident-20260929`, not deleted (the
+    append-only spirit of I6).
+  - Two leftover review servers on ports 8971 and 8972 were stopped.
 - **Human notes (2026-09-29 questionnaire):**
   - *Scope:* P0 + P1 at once, plus test isolation, a small bug batch and honest feedback copy.
   - *Access:* lock only maker/admin + money/key endpoints; `/capture` requires the token when one is set.
@@ -1341,12 +1357,15 @@ Conventions:
   - *Data:* a one-time startup migration; walk minutes = `ceil(ft*1.25/264)`; a code + data fix for the
     fake units; the amenity mapping by conventional meaning.
   - *Naming and token:* record as G15.3; a random token kept out of git.
+- **Human notes (2026-09-30 final decisions):**
+  - *Capture prompts for a logged-out viewer:* stay as they are.
+  - *Google budget:* a default of 1000 calls/day (`7bb6c01`).
+  - *Reason-mention false attribution:* fixed in this patch (`5996dfe`).
+  - *Access token:* switched on at deploy time; Alyssa's 1.1.x extension must be updated to 1.2.0 with
+    the token (before the token is set on Railway, OPERATIONS §7).
   - *Open for the Human (design doc §9):*
-    - restore the local DB;
-    - capture prompts for a logged-out viewer;
-    - the pre-existing reason-mention false attribution;
     - rate-limit keying behind Railway's proxy;
-    - the Google budget and the public `POST /map/anchor`;
+    - whether to rate-limit the public `POST /map/anchor`;
     - pinning the hub token to one host;
     - re-ingest of 4 listings' full move-in lines;
     - the 15 junk `/for-rent/` rows;
