@@ -1379,3 +1379,28 @@ Conventions:
     preference elicitation (M2).
   - Deliberately left for later: the roadmap's P2/P3 items, the pseudo `rental-<id>` buildings, and
     proxy-header rate limiting.
+- **Erratum and review follow-up (2026-09-30, appended after `4a57b7a`; I6 — the lines above are not
+  rewritten):**
+  - *Erratum, Google budget:* "~777 production listings make one fresh anchor ~31 matrix calls per
+    travel mode" (the Human's 2026-09-30 follow-ups above) counted every listing. Only listings with
+    coordinates are routed: 390 of 778 in the 2026-09-30 production snapshot (375 not rejected), so one
+    fresh anchor is ~16 matrix calls per travel mode, ~48 across all three; the busiest Google day in the
+    production ledger is 15 calls. The 1000 default is unchanged; the comment, `.env.example` and
+    OPERATIONS §7 are corrected (`eb88ca0`).
+  - *Reason-mention follow-up (`be9beea`):* an independent review found that `5996dfe`'s keyword lists
+    added new false "(you mentioned it)" credits through bare words with other meanings ("amenity fee" →
+    broker fee, "gas station" → subway, "pet peeve" / "cat-calling" → cat, "lift-and-shift" → elevator,
+    "cheap finishes" → budget). Bare "fee", "station", "pet" and "cheap" are gone, a few idioms name
+    nothing, common inflections and "rent-stabilised" are listed, English words next to Chinese text
+    match again, the longest-match rule is an O(n log n) sweep (it was quadratic: ~10 s for an
+    80,000-character reason on the public route), and a reason is cut to 500 characters at a word
+    boundary before it is stored or read (the form carries the same `maxlength`). The tests now pin the
+    keyword table term for term: at `5996dfe`, 8 of 46 terms were untested although the record said
+    "every seeded keyword".
+  - *Tests:* **550 passed, 0 failed** (87 s, the same deprecation warning);
+    `test_g15_3_feedback_reason.py` 66 → 149 items.
+  - *Newly open for the Human (design doc §9, items 7–8):* a negated mention ("no elevator but I don't
+    mind the stairs") still credits the preference, as since G0; and an unrecorded 83 MB production DB
+    copy, `data/backups/nest.prod-pre-g15.3.20260930.db` (sha256 `edeb3eb29d504301...`), pulled
+    read-only over `railway ssh` just before `7bb6c01` — keep it as the off-box rollback copy or decide
+    otherwise. Agents have not moved or deleted it.
