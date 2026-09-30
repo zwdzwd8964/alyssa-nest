@@ -45,11 +45,13 @@ _MATRIX_MAX_DESTS = 25
 DEPARTURE_LABEL = "weekday 7:30am ET"   # the morning-commute assumption, surfaced honestly
 
 DAILY_CAP_ENV = "NEST_GOOGLE_DAILY_CALL_CAP"
-# 1000 calls a day (the Human's choice, 2026-09-30): production holds ~777 listings, so one
-# fresh anchor in one travel mode is ~31 matrix calls (25 destinations each). 1000 leaves room
-# for ordinary use (about ten fresh anchors across all three modes a day), while an abusive
-# loop is bounded to ~25,000 Distance Matrix elements a day. NEST_GOOGLE_DAILY_CALL_CAP
-# still overrides it.
+# 1000 calls a day (the Human's choice, 2026-09-30). Only listings with coordinates are routed
+# (services.commute_for_rows): production held ~390 of its ~778 listings with lat/lng on
+# 2026-09-30 (375 not rejected), so one fresh anchor in one travel mode is at most ~16 matrix
+# calls (25 destinations each), ~48 across all three modes. 1000 leaves room for ordinary use
+# (about twenty fresh anchors across all three modes a day; the busiest Google day so far was
+# 15 calls), while an abusive loop is bounded to ~25,000 Distance Matrix elements a day.
+# NEST_GOOGLE_DAILY_CALL_CAP still overrides it.
 DEFAULT_DAILY_CALL_CAP = 1000
 
 

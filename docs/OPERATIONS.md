@@ -161,7 +161,9 @@ pass-through and everything behaves exactly as before G15.3.
   anonymous visitor could otherwise keep moving the anchor and bill Google on every reload. The one
   routing choke point (`nest/sources/routing.py`) refuses to send once today's (UTC) metered Google
   calls in `api_usage` reach `NEST_GOOGLE_DAILY_CALL_CAP` (default 1000, the Human's choice on
-  2026-09-30: one fresh anchor on ~777 listings is ~31 matrix calls per travel mode). Past it, new
+  2026-09-30). Only listings with coordinates are routed: ~390 of production's ~778 on 2026-09-30,
+  so one fresh anchor is ~16 matrix calls per travel mode, ~48 across all three (the busiest Google
+  day so far was 15 calls). Past it, new
   commute lookups use the labelled offline estimate (not cached, so live numbers return after
   midnight UTC) and the map's status line says the budget is used up. Set the variable to change it.
 - **Open pages never offer a locked button.** A logged-out viewer sees no maker controls on an open

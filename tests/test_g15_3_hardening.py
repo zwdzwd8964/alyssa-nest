@@ -121,7 +121,8 @@ def test_the_budget_counts_only_todays_google_calls(repo, monkeypatch):
 
 
 def test_the_daily_google_budget_defaults_to_1000_and_the_env_overrides_it(monkeypatch):
-    # The Human's choice (2026-09-30): ~777 listings make one fresh anchor ~31 matrix calls.
+    # The Human's choice (2026-09-30). Only located listings are routed (~390 in production),
+    # so one fresh anchor is ~16 matrix calls per travel mode, ~48 across all three.
     from nest.sources import routing
 
     monkeypatch.delenv(routing.DAILY_CAP_ENV, raising=False)
