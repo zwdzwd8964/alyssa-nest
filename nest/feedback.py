@@ -20,6 +20,7 @@ of this v0 ranker and a natural candidate for the first evolution round.
 from __future__ import annotations
 
 import re
+from functools import lru_cache
 from typing import Iterable, Optional
 
 from . import services
@@ -42,24 +43,47 @@ _WEIGHT_MAX = 12.0
 
 
 # What counts as her reason "mentioning" a seeded preference: explicit words and phrases,
-# kept short so every credit is explainable (I5). Plurals are listed where they matter.
+# kept short so every credit is explainable (I5). Each inflection is listed on its own (no
+# automatic plural: "window" is the bedroom deal-breaker, "windows" is natural light).
 # A space or hyphen inside a phrase matches either ("rent stabilized" = "rent-stabilized").
+# A word with other everyday meanings is left out, or kept only inside a phrase: a bare
+# "fee" is an application, amenity or move-in fee as often as a broker's; "station" is a gas,
+# fire or police station as often as the subway's; "pet" is a pet peeve or a pet project;
+# "cheap" is cheap finishes as often as a cheap rent. A missed mention only costs the larger
+# nudge; a false one writes "(you mentioned it)" in Memory for something she never said (I2).
 _SEEDED_TERMS = {
-    "no_broker_fee": ("broker", "brokers", "fee", "fees", "no-fee"),
-    "within_budget": ("budget", "price", "prices", "pricey", "expensive", "cheap", "afford",
-                      "affordable", "rent"),
-    "laundry": ("laundry", "washer", "dryer", "w/d"),
-    "near_subway": ("subway", "train", "trains", "station", "commute"),
+    "no_broker_fee": ("broker", "brokers", "broker fee", "no-fee"),
+    "within_budget": ("budget", "budgets", "price", "prices", "priced", "overpriced", "pricey",
+                      "expensive", "cheaper", "afford", "affordable", "rent"),
+    "laundry": ("laundry", "washer", "washers", "dryer", "dryers", "w/d"),
+    "near_subway": ("subway", "subways", "subway station", "train", "trains", "train station",
+                    "commute", "commutes", "commuting"),
     "elevator": ("elevator", "elevators", "lift"),
-    "dishwasher": ("dishwasher",),
-    "natural_light": ("light", "sunny", "sunlight", "bright", "windows"),
-    "cat_friendly": ("cat", "cats", "pet", "pets"),
-    "rent_stabilized": ("rent-stabilized", "stabilized"),
+    "dishwasher": ("dishwasher", "dishwashers", "dish washer"),
+    "natural_light": ("light", "lighting", "natural lights", "sunny", "sunlight", "bright",
+                      "windows"),
+    "cat_friendly": ("cat", "cats", "pets", "cat-friendly", "pet-friendly", "pet policy",
+                     "pet fee", "pet rent", "pet deposit"),
+    "rent_stabilized": ("rent-stabilized", "rent-stabilised", "rent-stabilization",
+                        "rent-stabilisation", "stabilized", "stabilised", "stabilization",
+                        "stabilisation"),
     # Deal-breakers are gates and are never nudged; listed so a mention is still named right.
     "high_walkup": ("walk-up", "walkup", "stairs"),
     "no_bedroom_window": ("window", "windowless"),
     "ground_floor_busy_street": ("ground floor", "busy street", "street noise"),
 }
+
+# Idioms that contain a keyword but name no preference. They take part in the longest-match
+# rule below, so the keyword inside them is not a mention: "cat-calling" is not about cats,
+# a "lift-and-shift" or "face-lift" renovation is not about an elevator.
+_NAMES_NOTHING = ("cat-call", "cat-calls", "cat-called", "cat-calling",
+                  "lift-and-shift", "face-lift")
+
+# How much of a reason is kept and read. The field is one line (the form's input carries the
+# same limit); the longest reason in production on 2026-09-30 was 96 characters. A longer POST
+# is cut at a word boundary with "…" marking the cut, so one request can never make the
+# matcher, the store or Memory handle an unbounded text.
+REASON_MAX_CHARS = 500
 
 # Words that describe any home or any sentence, never one preference. Only a custom
 # (non-seeded) preference falls back to its label words, and these are dropped from them.
@@ -72,10 +96,26 @@ _GENERIC_WORDS = frozenset("""
 """.split())
 
 
+@lru_cache(maxsize=1024)
 def _term_pattern(term: str) -> "re.Pattern":
-    """A whole-word, case-insensitive pattern: 'lift' matches 'lift', never 'uplifting'."""
+    """A whole-word, case-insensitive pattern: 'lift' matches 'lift', never 'uplifting'.
+    A word ends at anything but an ASCII letter or digit, so an English word written flush
+    against Chinese text ("elevator" in a Chinese sentence) is still a whole word."""
     body = r"[\s\-]+".join(re.escape(part) for part in re.split(r"[\s\-]+", term.lower()) if part)
-    return re.compile(r"(?<!\w)" + body + r"(?!\w)", re.IGNORECASE)
+    return re.compile(r"(?<![A-Za-z0-9])" + body + r"(?![A-Za-z0-9])", re.IGNORECASE)
+
+
+def clip_reason(reason: str) -> str:
+    """Her reason, trimmed and at most REASON_MAX_CHARS long. A longer text is cut at a word
+    boundary (a half word could read as a different one: "catalog" cut to "cat") and ends in
+    "…", so what is stored and shown says it was cut (I2)."""
+    reason = (reason or "").strip()
+    if len(reason) <= REASON_MAX_CHARS:
+        return reason
+    head = reason[:REASON_MAX_CHARS - 1]
+    if re.match(r"[A-Za-z0-9]", reason[len(head)]):        # the cut falls inside a word
+        head = re.sub(r"[A-Za-z0-9]+$", "", head) or head
+    return head.rstrip() + "…"
 
 
 def _mention_terms(pref) -> tuple:
@@ -95,14 +135,25 @@ def reason_mentions(reason: str, prefs: Iterable) -> set:
     text = (reason or "").lower()
     if not text.strip():
         return set()
-    hits = []                                   # (start, end, pref key)
+    spans: dict = {}                            # (start, end) -> keys whose term matched there
     for pref in prefs:
         for term in _mention_terms(pref):
             for m in _term_pattern(term).finditer(text):
-                hits.append((m.start(), m.end(), pref.key))
-    return {key for start, end, key in hits
-            if not any(s <= start and end <= e and (e - s) > (end - start)
-                       for s, e, _ in hits)}
+                spans.setdefault((m.start(), m.end()), set()).add(pref.key)
+    for idiom in _NAMES_NOTHING:
+        for m in _term_pattern(idiom).finditer(text):
+            spans.setdefault((m.start(), m.end()), set())
+    # One sweep, left to right and longest first at each start: a span ending no later than
+    # the furthest end seen so far lies inside an earlier, longer match and belongs to it.
+    # (Sorting keeps this O(n log n); comparing every pair was quadratic in the reason length.)
+    mentioned: set = set()
+    reach = -1
+    for start, end in sorted(spans, key=lambda span: (span[0], -span[1])):
+        if end <= reach:
+            continue
+        mentioned |= spans[(start, end)]
+        reach = end
+    return mentioned
 
 
 def apply_feedback(
@@ -122,7 +173,7 @@ def apply_feedback(
     if config is None:
         config = services.get_config(repo)
 
-    reason = (reason or "").strip()
+    reason = clip_reason(reason)
     label = listing.title or listing.address or f"listing {listing_id}"
 
     # 1) Record the raw feedback event and update the listing's status.

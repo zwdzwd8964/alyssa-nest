@@ -198,7 +198,7 @@
   <section class="panel feedback">
     <h3>How do you feel about it?</h3>
     <form method="post" action="/listings/{{ listing.id }}/feedback">
-      <input class="reason" name="reason" placeholder="One line — what draws you in, or what puts you off? (optional)">
+      <input class="reason" name="reason" maxlength="{{ reason_max_chars }}" placeholder="One line — what draws you in, or what puts you off? (optional)">
       <div class="fb-buttons">
         <button name="kind" value="like" class="btn like">♥ Like</button>
         <button name="kind" value="save" class="btn save">☆ Save</button>

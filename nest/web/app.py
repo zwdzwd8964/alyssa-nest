@@ -22,7 +22,7 @@ from fastapi.templating import Jinja2Templates
 
 from .. import services, suggestions
 from ..config import APP_NAME, BASE_DIR, DATA_DIR, STATIC_DIR, TEMPLATES_DIR, get_secret
-from ..feedback import apply_feedback
+from ..feedback import REASON_MAX_CHARS, apply_feedback
 from ..models import FEEDBACK_KINDS, PREFERENCE_TIERS, SUGGESTION_TAGS, Listing, utcnow_iso
 from ..repository import Repository
 from ..seed import DEFAULT_SETTINGS, ensure_seeded, load_samples
@@ -69,6 +69,7 @@ def _money(value) -> str:
 templates.env.filters["money"] = _money
 templates.env.globals["app_name"] = APP_NAME
 templates.env.globals["tiers"] = PREFERENCE_TIERS
+templates.env.globals["reason_max_chars"] = REASON_MAX_CHARS   # the feedback reason's one-line limit
 
 # Fields the intake form exposes as select options.
 LAUNDRY_OPTIONS = ["unknown", "in_unit", "in_building", "none"]
