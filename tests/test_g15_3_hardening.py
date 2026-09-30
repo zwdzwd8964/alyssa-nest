@@ -120,6 +120,21 @@ def test_the_budget_counts_only_todays_google_calls(repo, monkeypatch):
     assert routing.daily_call_cap() == routing.DEFAULT_DAILY_CALL_CAP
 
 
+def test_the_daily_google_budget_defaults_to_1000_and_the_env_overrides_it(monkeypatch):
+    # The Human's choice (2026-09-30): ~777 listings make one fresh anchor ~31 matrix calls.
+    from nest.sources import routing
+
+    monkeypatch.delenv(routing.DAILY_CAP_ENV, raising=False)
+    assert routing.DEFAULT_DAILY_CALL_CAP == 1000
+    assert routing.daily_call_cap() == 1000
+    monkeypatch.setenv(routing.DAILY_CAP_ENV, "  ")
+    assert routing.daily_call_cap() == 1000
+    monkeypatch.setenv(routing.DAILY_CAP_ENV, "250")
+    assert routing.daily_call_cap() == 250
+    monkeypatch.setenv(routing.DAILY_CAP_ENV, "-5")
+    assert routing.daily_call_cap() == 0
+
+
 # ---------------------------------------------------------------------------
 # Cross-site POSTs to the maker tools, and the hub token on redirects
 # ---------------------------------------------------------------------------

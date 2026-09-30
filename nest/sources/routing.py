@@ -45,10 +45,12 @@ _MATRIX_MAX_DESTS = 25
 DEPARTURE_LABEL = "weekday 7:30am ET"   # the morning-commute assumption, surfaced honestly
 
 DAILY_CAP_ENV = "NEST_GOOGLE_DAILY_CALL_CAP"
-# 100 calls a day: one fresh anchor across all three modes on a ~400-pin shortlist is ~50
-# matrix calls (25 destinations each), so ordinary use never meets it, while an abusive loop
-# is bounded to ~2,500 Distance Matrix elements a day.
-DEFAULT_DAILY_CALL_CAP = 100
+# 1000 calls a day (the Human's choice, 2026-09-30): production holds ~777 listings, so one
+# fresh anchor in one travel mode is ~31 matrix calls (25 destinations each). 1000 leaves room
+# for ordinary use (about ten fresh anchors across all three modes a day), while an abusive
+# loop is bounded to ~25,000 Distance Matrix elements a day. NEST_GOOGLE_DAILY_CALL_CAP
+# still overrides it.
+DEFAULT_DAILY_CALL_CAP = 1000
 
 
 class GoogleBudgetReached(Exception):

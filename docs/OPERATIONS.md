@@ -160,9 +160,10 @@ pass-through and everything behaves exactly as before G15.3.
 - **Google routing has a daily budget.** The map, compare and the commute anchor stay open, so an
   anonymous visitor could otherwise keep moving the anchor and bill Google on every reload. The one
   routing choke point (`nest/sources/routing.py`) refuses to send once today's (UTC) metered Google
-  calls in `api_usage` reach `NEST_GOOGLE_DAILY_CALL_CAP` (default 100). Past it, new commute lookups
-  use the labelled offline estimate (not cached, so live numbers return after midnight UTC) and the
-  map's status line says the budget is used up. Raise the variable if real use ever meets it.
+  calls in `api_usage` reach `NEST_GOOGLE_DAILY_CALL_CAP` (default 1000, the Human's choice on
+  2026-09-30: one fresh anchor on ~777 listings is ~31 matrix calls per travel mode). Past it, new
+  commute lookups use the labelled offline estimate (not cached, so live numbers return after
+  midnight UTC) and the map's status line says the budget is used up. Set the variable to change it.
 - **Open pages never offer a locked button.** A logged-out viewer sees no maker controls on an open
   page (the duplicate confirm/split/merge/dismiss buttons, running a search, the API-key form, the
   empty-list sample loader) — a quiet "Log in" link instead, or nothing where a link would be noise.
