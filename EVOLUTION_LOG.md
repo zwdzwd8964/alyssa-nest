@@ -1404,3 +1404,13 @@ Conventions:
     copy, `data/backups/nest.prod-pre-g15.3.20260930.db` (sha256 `edeb3eb29d504301...`), pulled
     read-only over `railway ssh` just before `7bb6c01` — keep it as the off-box rollback copy or decide
     otherwise. Agents have not moved or deleted it.
+  - *Lead-agent notes (2026-09-30):* the 83 MB production copy above was intended - it is the off-box
+    pre-deploy backup from the Human's 2026-09-29 "both" decision (in-volume copy by the migration + an
+    off-box copy over `railway ssh`; sha256 matches the container, integrity ok, 778 listings, no G15.3
+    marker); see design doc §11. **Second incident:** the live end-to-end reviewer wrote one listing into
+    PRODUCTION - #778 "186 Ocean Avenue #APT", 2026-09-29 20:31:19 UTC - when a fresh-profile copy of the
+    1.2.0 extension fell back to its built-in hub endpoint while replaying the archived July capture
+    `raw-00441` (the hub had no token yet). Real data, but it entered as a fresh find. Human decision:
+    retire it as a data-hygiene rejection (status + reason + `decision_log`) without `apply_feedback`, so
+    no preference weight moves; the row stays (I6). Lesson: reviewer prompts must forbid any request to
+    the hub host, not only `railway` commands. Design doc §7.2.
