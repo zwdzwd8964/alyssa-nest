@@ -1414,3 +1414,8 @@ Conventions:
     retire it as a data-hygiene rejection (status + reason + `decision_log`) without `apply_feedback`, so
     no preference weight moves; the row stays (I6). Lesson: reviewer prompts must forbid any request to
     the hub host, not only `railway` commands. Design doc §7.2.
+  - *Deployed (2026-10-01):* `main` = `0b5fbea` (code), uploaded from a clean worktree with the access
+    token set first (`--skip-deploys`). First start: in-volume backup, 120 listings gained data, 12 re-linked
+    off fake units, 778 re-scored; smoke test green (Alyssa's pages open, maker tools and `/export` locked,
+    untokened captures refused). Retiring #778 is pending: the lead agent's remote write was refused by
+    the session's safety classifier, so the Human runs it (design doc §7.2).
