@@ -35,8 +35,9 @@ def _add(repo, address, rent=None, score=True, **kw):
 
 
 def _backups(root):
+    # G16 writes its own pre-migration copy (nest.pre-g16-*); these tests count G15.3's.
     d = Path(root) / "backups"
-    return sorted(p for p in d.glob("*.db")) if d.exists() else []
+    return sorted(p for p in d.glob("*.db") if BACKUP_NAME.match(p.name)) if d.exists() else []
 
 
 @pytest.fixture
@@ -122,7 +123,8 @@ def test_a_failed_backup_defers_the_migration_and_the_app_still_starts(repo, dat
     settings = repo.get_settings()
     assert df.G15_3_MARKER not in settings and not settings.get(df.G15_3_RESCORE_PENDING)
     assert all(repo.get_listing(i).walkup_or_elevator in (None, "", "unknown") for i in ids)   # untouched
-    deferred = [d for d in repo.list_decisions() if d.event_type == "migration" and "DEFERRED" in d.summary]
+    deferred = [d for d in repo.list_decisions() if d.event_type == "migration"
+                and "DEFERRED" in d.summary and d.summary.startswith("G15.3")]
     assert len(deferred) == 1 and deferred[0].payload["stage"] == "backup"
     assert "No space left" in deferred[0].payload["error"]
     assert _backups(data_dir) == []

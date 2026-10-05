@@ -46,3 +46,16 @@
     {% endfor %}
   </select>
 {% endmacro %}
+
+{# G16: one line about a folded group's field. A market field (rent, fees) is HISTORY —
+   the newest listing leads, the older values are what it was; anything else is a
+   CONFLICT, shown and never merged. #}
+{% macro dup_note(c) %}
+  {% set money_field = c.field in ('rent', 'tenant_broker_fee', 'security_deposit', 'application_fee') %}
+  {% set vals = c['values'] %}
+  {% if c.kind == 'history' %}
+    <div class="dup-history">&#8635; {{ c.field.replace('_', ' ') }}: now {{ vals[0]|money if money_field else vals[0] }}{% for v in vals[1:] %}{{ ', was ' if loop.first else ', ' }}{{ v|money if money_field else v }}{% endfor %} — the newest listing leads</div>
+  {% else %}
+    <div class="dup-conflict">&#9888; {{ c.field.replace('_', ' ') }}: {% for v in vals %}{{ v|money if money_field else v }}{{ ' vs ' if not loop.last }}{% endfor %} — shown, not merged</div>
+  {% endif %}
+{% endmacro %}

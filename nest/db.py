@@ -380,6 +380,59 @@ def _migrate_g9_columns(conn) -> None:
     conn.execute("CREATE INDEX IF NOT EXISTS idx_listings_unit ON listings(unit_id)")
 
 
+def _migrate_g16_columns(conn) -> None:
+    """G16 (unit identity): additive only, guarded, idempotent — cheap enough for every
+    init. The row backfill is the one-time, marker-gated
+    ``data_foundation.run_g16_migration``.
+
+    * ``buildings.locality`` / ``address_key`` — the natural key '<identity address>|<locality>';
+      ``merged_into`` marks a building folded into another (the row is kept, I6).
+    * ``units.provisional`` — a listing with no unit number gets its own unit until a person
+      links it to a real one; ``merged_into`` as for buildings.
+    * ``listings.se_listing_id`` — the StreetEasy listing ID: two rows with one ID are one ad.
+    * ``building_aliases`` — every URL slug a building was seen under.
+    * ``listing_observations`` — one append-only row per capture of a listing (the time series
+      behind newest-wins and the relist check)."""
+    cols = {row["name"] for row in conn.execute("PRAGMA table_info(buildings)")}
+    if "locality" not in cols:
+        conn.execute("ALTER TABLE buildings ADD COLUMN locality TEXT NOT NULL DEFAULT ''")
+    if "address_key" not in cols:
+        conn.execute("ALTER TABLE buildings ADD COLUMN address_key TEXT NOT NULL DEFAULT ''")
+    if "merged_into" not in cols:
+        conn.execute("ALTER TABLE buildings ADD COLUMN merged_into INTEGER REFERENCES buildings(id)")
+    cols = {row["name"] for row in conn.execute("PRAGMA table_info(units)")}
+    if "provisional" not in cols:
+        conn.execute("ALTER TABLE units ADD COLUMN provisional INTEGER NOT NULL DEFAULT 0")
+    if "merged_into" not in cols:
+        conn.execute("ALTER TABLE units ADD COLUMN merged_into INTEGER REFERENCES units(id)")
+    cols = {row["name"] for row in conn.execute("PRAGMA table_info(listings)")}
+    if "se_listing_id" not in cols:
+        conn.execute("ALTER TABLE listings ADD COLUMN se_listing_id TEXT")
+    conn.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS building_aliases (
+            slug        TEXT    PRIMARY KEY,
+            building_id INTEGER NOT NULL REFERENCES buildings(id),
+            created_at  TEXT    NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS listing_observations (
+            id          INTEGER PRIMARY KEY AUTOINCREMENT,
+            listing_id  INTEGER NOT NULL REFERENCES listings(id),
+            captured_at TEXT    NOT NULL,
+            page_kind   TEXT    NOT NULL DEFAULT '',          -- search | detail | backfill
+            rent        REAL,
+            fields_json TEXT    NOT NULL DEFAULT '{}',        -- JSON: market values seen + changes
+            created_at  TEXT    NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_observations_listing ON listing_observations(listing_id);
+        CREATE INDEX IF NOT EXISTS idx_listings_se_id ON listings(se_listing_id);
+        CREATE INDEX IF NOT EXISTS idx_buildings_address ON buildings(address);
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_buildings_address_key
+            ON buildings(address_key) WHERE address_key <> '' AND merged_into IS NULL;
+        """
+    )
+
+
 def init_db() -> None:
     """Create all tables if they do not already exist, then run lightweight,
     idempotent migrations (kept here so evolution rarely needs manual DB work)."""
@@ -388,6 +441,7 @@ def init_db() -> None:
         conn.executescript(SCHEMA)
         _migrate_fee_columns_nullable(conn)
         _migrate_g9_columns(conn)
+        _migrate_g16_columns(conn)
         conn.commit()
     finally:
         conn.close()

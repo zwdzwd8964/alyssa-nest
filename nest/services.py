@@ -10,7 +10,7 @@ from typing import Optional
 
 from . import scoring
 from .config import DEFAULT_ENGINE
-from .models import DecisionLog, Listing, Score
+from .models import DecisionLog, Listing, Score, utcnow_iso
 from .repository import Repository
 
 
@@ -126,16 +126,37 @@ def discover_and_stage(repo: Repository, provider_names, criteria: dict) -> dict
 _ACTIVE_STATUSES = ["active", "liked", "saved", "undecided"]
 
 
+def identity_facts(repo: Repository, listings) -> dict:
+    """G16: the per-listing facts the dedup ladder reads — the identity layer's unit and
+    building, the StreetEasy listing ID, seen times — plus the locality of each listing."""
+    from . import normalize
+
+    facts = repo.identity_facts([l.id for l in listings])
+    for l in listings:
+        f = facts.setdefault(l.id, {})
+        f["locality"] = normalize.locality(l.url, l.neighborhood)
+    return facts
+
+
+def recency_key(facts: dict, listing) -> tuple:
+    """Newest first sorts by this, descending: last seen, then first seen, then id."""
+    f = facts.get(listing.id) or {}
+    return (f.get("last_seen") or "", f.get("first_seen") or "", listing.id or 0)
+
+
 def compute_dedup(repo: Repository) -> dict:
     """Live, pure-local dedup over the active-scope listings (no network). Honors
     Alyssa's dismissed + merged decisions from the append-only decision_log, and
-    never pulls a rejected/fossil listing into a fold."""
+    never pulls a rejected/fossil listing into a fold. G16: judged with each listing's
+    identity facts (``facts`` is returned too, for the evidence on the Duplicates page)."""
     from .domain import dedup
 
     active = repo.list_listings(statuses=_ACTIVE_STATUSES)
+    facts = identity_facts(repo, active)
     res = dedup.cluster(active, dismissed_pairs=repo.dismissed_pairs(),
-                        confirmed_pairs=repo.confirmed_pairs())
-    return {"active": active, "folds": res["folds"], "suggestions": res["suggestions"]}
+                        confirmed_pairs=repo.confirmed_pairs(), facts=facts)
+    return {"active": active, "folds": res["folds"], "suggestions": res["suggestions"],
+            "facts": facts}
 
 
 def ranked_grouped(repo: Repository, statuses=None, filters=None) -> list:
@@ -163,29 +184,38 @@ def ranked_grouped(repo: Repository, statuses=None, filters=None) -> list:
 
     pair_by_id = {l.id: (l, s) for l, s in pairs}
     present = set(pair_by_id)
-    rows, seen = [], set()
+    facts = info.get("facts") or {}
+    # G16: a fold is one apartment, so its card is led by the NEWEST listing (its current
+    # state) and sits where that listing ranks; older listings are its history.
+    lead_of = {}
+    for g, fold in members_of.items():
+        alive = [pair_by_id[mid][0] for mid in fold if mid in present]
+        if alive:
+            lead_of[g] = max(alive, key=lambda x: recency_key(facts, x)).id
+    rows = []
     for (l, s) in pairs:
         g = group_of.get(l.id)
         if g is None:
             rows.append({"listing": l, "score": s, "fold": None, "suggestions": sug_map.get(l.id, [])})
             continue
-        if g in seen:
-            continue                                   # group already emitted at its best member
-        seen.add(g)
+        if lead_of.get(g) != l.id:
+            continue                                   # the group is emitted at its newest member
         member_ids = [mid for mid in members_of[g] if mid in present]
         if len(member_ids) <= 1:                        # only one survives the filter -> plain card
             rows.append({"listing": l, "score": s, "fold": None, "suggestions": sug_map.get(l.id, [])})
             continue
-        member_listings = [pair_by_id[mid][0] for mid in member_ids]
+        member_listings = sorted((pair_by_id[mid][0] for mid in member_ids),
+                                 key=lambda x: recency_key(facts, x), reverse=True)
         overlay, conflicts = dedup.union_view(member_listings)
         primary = copy.deepcopy(l)                      # display overlay; underlying row untouched
         for field, val in overlay.items():
             setattr(primary, field, val)
         other = next((ml for ml in member_listings if ml.id != l.id), None)
-        reasons = dedup.dup_confidence(l, other)[1] if other else []
+        reasons = dedup.dup_confidence(l, other, fa=facts.get(l.id),
+                                       fb=facts.get(other.id))[1] if other else []
         rows.append({"listing": primary, "score": s, "suggestions": [], "fold": {
             "n": len(member_ids), "group_id": f"dg-{g}", "reasons": reasons, "conflicts": conflicts,
-            "members": [{"listing": pair_by_id[mid][0], "score": pair_by_id[mid][1]} for mid in member_ids],
+            "members": [{"listing": ml, "score": pair_by_id[ml.id][1]} for ml in member_listings],
         }})
     return rows
 
@@ -246,6 +276,78 @@ def _merge_enrich(existing, new_fields: dict):
     return merged, changed
 
 
+def _rent_set_by_detail(repo: Repository, listing) -> bool:
+    """Did a DETAIL page set this listing's rent? (G16 source strength: a search card may
+    replace a rent only another search card set.) Rows from before G16 carry no
+    ``rent_source``; for them a stored detail snapshot is the evidence."""
+    src = (listing.attributes or {}).get("rent_source")
+    if src:
+        return src == "detail"
+    conn = repo._conn()
+    try:
+        return conn.execute("SELECT 1 FROM listing_snapshots WHERE listing_id = ? LIMIT 1",
+                            (listing.id,)).fetchone() is not None
+    finally:
+        conn.close()
+
+
+def _merge_capture(existing, new_fields: dict, newest_wins: bool, rent_locked: bool):
+    """G16 merge of one search-card capture into a stored listing.
+
+    Unknown fields are filled as before (``_merge_enrich``). With ``newest_wins`` the
+    newest known RENT replaces the stored one — unless a detail page set it
+    (``rent_locked``): a search card is the weaker source and can never override a
+    detail value. Physical facts (beds, square feet, baths) are fill-only; a card that
+    disagrees with a known one is recorded under ``attributes['conflicts']``, not
+    written. Returns ``(merged, changed, changes, conflicts)``."""
+    from . import data_foundation
+
+    merged, changed = _merge_enrich(existing, new_fields)
+    changes, conflicts = [], []
+    when = utcnow_iso()
+    new_rent = new_fields.get("rent")
+    if newest_wins and not rent_locked and _known("rent", new_rent) and \
+            _known("rent", existing.rent) and abs(float(new_rent) - float(existing.rent)) > 0.5:
+        merged.rent = float(new_rent)
+        changes.append({"field": "rent", "old": existing.rent, "new": float(new_rent)})
+        changed = True
+    if newest_wins and _known("rent", new_rent) and not rent_locked:
+        if merged.attributes.get("rent_source") != "search":
+            merged.attributes["rent_source"] = "search"
+            changed = True
+    for field in ("bedrooms", "sqft"):
+        cur, new = getattr(existing, field, None), new_fields.get(field)
+        if cur and new is not None and float(cur) != float(new):
+            conflicts.append({"field": field, "kept": cur, "seen": new, "seen_at": when,
+                              "page_kind": "search"})
+    from .domain.dedup import full_baths_differ
+
+    cur_b = (existing.attributes or {}).get("baths")
+    new_b = (new_fields.get("attributes") or {}).get("baths")
+    if full_baths_differ(cur_b, new_b):
+        conflicts.append({"field": "baths", "kept": cur_b, "seen": new_b, "seen_at": when,
+                          "page_kind": "search"})
+    if data_foundation.record_conflicts(merged.attributes, conflicts):
+        changed = True
+    return merged, changed, changes, conflicts
+
+
+def _record_capture(repo: Repository, listing_id, url, page_kind, observed=None, changes=None):
+    """One committed ``data_foundation.record_capture`` (seen times, listing ID, unit link,
+    observation row). Its own connection, committed at once, so it never holds a write
+    lock while the repository's connections write."""
+    from . import data_foundation
+
+    conn = repo._conn()
+    try:
+        out = data_foundation.record_capture(conn, listing_id, url, page_kind,
+                                             observed=observed, changes=changes)
+        conn.commit()
+        return out
+    finally:
+        conn.close()
+
+
 def ingest_capture(repo: Repository, url, title, kind, html) -> dict:
     """Turn a captured StreetEasy page (human-loaded in the user's OWN browser —
     never fetched by code) into Nest listings.
@@ -254,9 +356,16 @@ def ingest_capture(repo: Repository, url, title, kind, html) -> dict:
     unknown -> they show as 'unverified'); a DETAIL page yields one listing whose
     fee/deposit/stabilization fields ENRICH the matching stub (search -> unverified,
     detail -> verified) without clobbering known values. Every new/updated listing
-    is scored. Returns {ok, parsed, added, enriched, total}."""
+    is scored. Returns {ok, parsed, added, enriched, total}.
+
+    G16: a stored listing is matched by URL, then by StreetEasy listing ID (one ad under
+    another URL shape — the only automatic merge). Market fields take the newest value
+    by source strength (a detail page over a search card); physical facts stay fill-only
+    with conflicts recorded. EVERY capture — search cards included — stamps seen times,
+    links the listing to a unit and writes an observation row."""
     import dataclasses
 
+    from . import normalize
     from .sources.streeteasy import parse_and_map
 
     config = get_config(repo)
@@ -265,41 +374,82 @@ def ingest_capture(repo: Repository, url, title, kind, html) -> dict:
 
     from .sources.se_parser import is_search_url
 
+    # A detail page is parsed once by the grounded detail parser up front: its StreetEasy
+    # listing ID decides whether the page's own row already exists under another URL.
+    detail_page = _is_detail_capture(kind, url, html)
+    clean_url = (url or "").split("?")[0]
+    pre, page_urls, page_se_id = None, {clean_url}, None
+    if detail_page:
+        from .sources import se_detail
+        pre = se_detail.parse_detail(html or "", url or "")
+        if pre.get("url"):
+            page_urls.add(pre["url"])
+        page_se_id = normalize.se_listing_id(pre.get("url") or clean_url,
+                                             {"listing_id": pre.get("listing_id")})
+
     added = enriched = 0
+    own_id = None
     for fields in parsed:
         u = (fields.get("url") or "").strip()
         if is_search_url(u):
             continue                  # G15.3: a search page's own address is never a place (I2)
+        own = detail_page and u.split("?")[0] in page_urls
+        se_id = page_se_id if own else normalize.se_listing_id(u, fields.get("attributes"))
         existing = repo.get_listing_by_url(u) if u else None
+        if existing is None and se_id:
+            existing = repo.get_listing_by_se_id(se_id)
         if existing is not None:
-            merged, changed = _merge_enrich(existing, fields)
+            # The detail page's own row is merged fill-only here; the grounded detail pass
+            # below applies newest-wins with detail strength.
+            # A rent a person entered (manual / paste source) is never replaced by a card.
+            locked = (not own) and (existing.source != "streeteasy"
+                                    or _rent_set_by_detail(repo, existing))
+            merged, changed, changes, _ = _merge_capture(
+                existing, fields, newest_wins=not own, rent_locked=locked)
             if changed:
                 repo.update_listing(merged)
                 score_and_store(repo, merged, config=config, log=False)
                 enriched += 1
+            lid, held = existing.id, merged.rent
+        else:
+            listing = Listing(**{k: v for k, v in fields.items() if k in valid})
+            listing.status = "active"
+            if not own and _known("rent", listing.rent):
+                listing.attributes = dict(listing.attributes or {}, rent_source="search")
+            listing.id = repo.add_listing(listing)
+            repo.log_decision(DecisionLog(
+                event_type="intake",
+                summary=f"Captured '{listing.title or listing.address or u}' from StreetEasy "
+                        f"({kind or 'auto'} page, human-loaded).",
+                listing_id=listing.id, payload={"source": "streeteasy", "kind": kind},
+            ))
+            score_and_store(repo, listing, config=config, log=False)
+            added += 1
+            lid, changes, held = listing.id, [], listing.rent
+        if own:
+            own_id = lid               # recorded by the detail pass below
             continue
-        listing = Listing(**{k: v for k, v in fields.items() if k in valid})
-        listing.status = "active"
-        listing.id = repo.add_listing(listing)
-        repo.log_decision(DecisionLog(
-            event_type="intake",
-            summary=f"Captured '{listing.title or listing.address or u}' from StreetEasy "
-                    f"({kind or 'auto'} page, human-loaded).",
-            listing_id=listing.id, payload={"source": "streeteasy", "kind": kind},
-        ))
-        score_and_store(repo, listing, config=config, log=False)
-        added += 1
+        # The observation's rent is the rent the listing HOLDS now (what a person is shown);
+        # a card price that was not applied (a detail page or a person set the rent) is kept
+        # beside it as ``seen_rent``, never shown as the current rent (I2).
+        observed = {"rent": held, "is_no_fee": fields.get("is_no_fee")}
+        seen = fields.get("rent")
+        if _known("rent", seen) and _known("rent", held) and abs(float(seen) - float(held)) > 0.5:
+            observed["seen_rent"] = seen
+        _record_capture(repo, lid, u, "search", observed=observed, changes=changes)
 
     # G9 (§3): a DETAIL capture ALSO writes an immutable snapshot and seeds the rich
     # RSC/ld+json blocks (property-history / transit / media) + fills any grounded
     # NULLs the search-shaped mapper leaves behind — closing the main-path raw-discard
-    # gap. Additive and fill-if-null, so it never clobbers what the flow above set.
+    # gap. G16: as a live capture it also applies newest-wins with detail strength and
+    # records the capture (seen times, unit link, observation).
     snapshot = None
-    if _is_detail_capture(kind, url, html):
+    if detail_page:
         from . import data_foundation
         conn = repo._conn()
         try:
-            res = data_foundation.ingest_detail(conn, url, html)
+            res = data_foundation.ingest_detail(conn, url, html, listing_id=own_id,
+                                                parsed=pre, live=True)
             conn.commit()
             snapshot = res.get("snapshot")
         finally:
@@ -891,3 +1041,71 @@ def run_g15_3_startup(repo: Repository) -> dict:
         except Exception:
             pass
         return {"error": repr(exc), "stage": stage, **report}
+
+
+# ---------------------------------------------------------------------------
+# G16 — unit identity (one key per apartment; newest wins; history kept)
+# ---------------------------------------------------------------------------
+G16_BACKUP_LABEL = "g16"
+
+
+def _g16_needs_backup(conn) -> bool:
+    """True only while the one-time G16 migration is still due AND there are rows."""
+    from . import data_foundation
+
+    if conn.execute("SELECT 1 FROM settings WHERE key = ?",
+                    (data_foundation.G16_MARKER,)).fetchone() is not None:
+        return False
+    return conn.execute("SELECT EXISTS (SELECT 1 FROM listings)").fetchone()[0] == 1
+
+
+def run_g16_startup(repo: Repository) -> dict:
+    """Run the marker-gated G16 migration (``data_foundation.run_g16_migration``) on app
+    start, the G15.3 way: before its first real run a safety copy of the database is
+    written (``backup_database``) and named in the migration's decision_log entry; if the
+    copy fails, nothing is changed this start and the next start retries. After the first
+    run it is a cheap no-op. NEVER raises: a failure is logged (Python logging + a
+    best-effort decision_log 'migration' entry, I6), the transaction rolls back, and the
+    app still starts. No rescore: G16 changes identity and history, not score inputs."""
+    import logging
+
+    from . import data_foundation
+
+    log = logging.getLogger("nest")
+    try:
+        conn = repo._conn()
+        try:
+            backup = None
+            if _g16_needs_backup(conn):
+                try:
+                    backup = backup_database(conn, G16_BACKUP_LABEL)
+                except Exception as exc:
+                    log.exception("G16 safety backup failed; the migration is deferred to the next start")
+                    try:
+                        repo.log_decision(DecisionLog(
+                            event_type="migration",
+                            summary=("G16 migration DEFERRED: the pre-migration safety backup failed, "
+                                     f"so nothing was changed — will retry on next start: {exc!r}")[:500],
+                            payload={"stage": "backup", "deferred": True, "error": repr(exc)[:500]},
+                        ))
+                    except Exception:
+                        pass
+                    return {"deferred": True, "stage": "backup", "error": repr(exc)}
+                log.info("G16 safety backup written: %s (%s bytes)", backup["path"], backup["bytes"])
+            report = data_foundation.run_g16_migration(conn, backup=backup)
+            if backup:
+                report["backup"] = backup
+            return report
+        finally:
+            conn.close()
+    except Exception as exc:                          # boot must survive a bad migration
+        log.exception("G16 startup migration failed (rolled back)")
+        try:
+            repo.log_decision(DecisionLog(
+                event_type="migration",
+                summary=f"G16 startup migration FAILED (rolled back) — will retry on next start: {exc!r}"[:500],
+                payload={"error": repr(exc)[:500], "stage": "migration (rolled back)"},
+            ))
+        except Exception:
+            pass
+        return {"error": repr(exc), "stage": "migration (rolled back)"}

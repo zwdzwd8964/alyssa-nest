@@ -311,6 +311,13 @@ details.fold > summary { cursor: pointer; color: #6b4a2b; font-weight: 600; }
 .dup-conflict { background: #fbe9e7; color: var(--red); border: 1px solid #f3c0ba; border-radius: 7px;
   padding: 4px 8px; margin: 5px 0; font-size: .78rem; font-weight: 600; }
 .dupsug { font-size: .78rem; color: #8a5a2b; margin: 4px 0; }
+/* G16: a folded group's older market value (history, not a conflict) + the pair evidence table. */
+.dup-history { background: #f3efe6; color: #5b4a33; border: 1px solid var(--line); border-radius: 7px;
+  padding: 4px 8px; margin: 5px 0; font-size: .78rem; font-weight: 600; }
+.dupevidence { border-collapse: collapse; margin: 8px 0 4px; font-size: .78rem; width: 100%; }
+.dupevidence th, .dupevidence td { border-bottom: 1px solid var(--line); padding: 3px 8px; text-align: left; }
+.dupevidence th { color: #6b6258; font-weight: 600; }
+.changes { margin: 6px 0 0; padding-left: 18px; font-size: .85rem; }
 .foldctl { margin-top: 4px; }
 button.link { background: none; border: none; color: var(--terra); cursor: pointer; font-size: .8rem;
   padding: 0; text-decoration: underline; }

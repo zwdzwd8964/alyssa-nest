@@ -140,6 +140,23 @@
   </section>
   {% endif %}
 
+  {# G16: every capture is kept. The newest rent leads; a fact that disagreed is shown, never written. #}
+  {% if rent_history|length > 1 or fact_conflicts %}
+  <section class="panel">
+    <h3>How this listing changed <small>&mdash; every capture is kept</small></h3>
+    {% if rent_history|length > 1 %}
+    <p class="fine">Rent: {% for h in rent_history %}{% if loop.first %}now <strong>{{ h.rent|money }}</strong> (seen {{ h.date }}){% else %} · was {{ h.rent|money }} ({{ h.date }}){% endif %}{% endfor %}</p>
+    {% endif %}
+    {% if fact_conflicts %}
+    <ul class="changes">
+      {% for c in fact_conflicts %}
+      <li>{{ c.field.replace('_', ' ') }}: kept {{ c.kept }}; a {{ c.page_kind or 'later' }} page on {{ (c.seen_at or '')[:10] }} showed {{ c.seen }} &mdash; not written (it may be a parsing slip or another unit)</li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+  </section>
+  {% endif %}
+
   {% if score and score.flags %}
   <section class="panel">
     <h3>What to know — the good and the bad</h3>

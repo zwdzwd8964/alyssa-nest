@@ -2,12 +2,28 @@
 {% import "_macros.html" as m %}
 {% block title %}Duplicates{% endblock %}
 {% block content %}
+{# G16: the evidence a person weighs before merging or dismissing — one row per listing. #}
+{% macro evidence_table(rows) %}
+<table class="dupevidence">
+  <thead><tr><th>Listing</th><th>Unit</th><th>Rent</th><th>Beds</th><th>Baths</th><th>Sq ft</th><th>Broker</th><th>Seen</th><th>StreetEasy ID</th></tr></thead>
+  <tbody>
+  {% for r in rows %}{% set e = r.evidence %}
+    <tr><td><a href="/listings/{{ r.listing.id }}">#{{ r.listing.id }}</a></td><td>{{ e.unit }}</td>
+      <td>{{ e.rent|money if e.rent and e.rent > 0 else '?' }}</td><td>{{ '%g'|format(e.beds) if e.beds is not none else '?' }}</td>
+      <td>{{ '%g'|format(e.baths) if e.baths is not none else '?' }}</td><td>{{ e.sqft or '?' }}</td>
+      <td>{{ e.broker or '?' }}</td><td>{{ e.seen or '?' }}</td><td>{{ e.se_id or '?' }}</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endmacro %}
+
 <section class="page-head">
   <h1>Duplicate review</h1>
   <p class="sub">Detection is deliberately loose (better to over-flag than miss one); what we dare to <em>collapse</em> is
-    confidence-gated. High-confidence matches fold automatically (reversible, below); everything else is
-    only flagged — both cards stay visible. Nothing is ever hidden, and a known fee or red flag is never
-    dropped. Over {{ n_active }} active listings.</p>
+    confidence-gated. Only two things fold on their own: two rows with the same StreetEasy listing ID (one ad),
+    and the same unit number in one building (one apartment — the newest listing leads, older values become
+    its history). Everything else is only flagged, with the evidence side by side, and a person decides.
+    Nothing is ever hidden, and a known fee or red flag is never dropped. Over {{ n_active }} active listings.</p>
   {# G15.3: confirm / split / merge / dismiss are the maker's calls (their POSTs are locked).
      A logged-out viewer still sees every group, member, conflict and pair — only the buttons
      are replaced by this one quiet line. #}
@@ -17,18 +33,17 @@
 </section>
 
 <section class="panel">
-  <h3>Folded groups <small>— high confidence (same building + beds + rent within band + unit matches)</small></h3>
+  <h3>Folded groups <small>— one ad (same listing ID) or one apartment (same unit number); newest first</small></h3>
   {% if not groups %}
-    <p class="hint">No high-confidence duplicate groups. (That's the honest outcome when the data is
-      thin or units differ — a fold needs a positive unit match.)</p>
+    <p class="hint">No folded groups. (That's the honest outcome when the data is thin or units differ —
+      a fold needs the same listing ID or a positive unit match.)</p>
   {% else %}
   <ul class="dupgroups">
     {% for g in groups %}
     <li class="dupgroup">
-      <div class="dghead">&#9636; {{ g.members|length }} listings folded into one card</div>
-      {% for c in g.conflicts %}
-        <div class="dup-conflict">&#9888; {{ c.field.replace('_', ' ') }}: {{ c['values']|join(' vs ') }} — shown, not merged</div>
-      {% endfor %}
+      <div class="dghead">&#9636; {{ g.members|length }} listings folded into one card{% if g.reasons %} — {{ g.reasons[0] }}{% endif %}</div>
+      {% for c in g.conflicts %}{{ m.dup_note(c) }}{% endfor %}
+      {{ evidence_table(g.members) }}
       <ul class="dupmembers">
         {% for mm in g.members %}
         <li>{{ m.fit_pill(mm.score) }}
@@ -72,6 +87,7 @@
         <span class="vs">↔</span>
         <span>{{ m.fit_pill(s.b.score) }} <a href="/listings/{{ s.b.listing.id }}">{{ s.b.listing.address or ('listing ' ~ s.b.listing.id) }}</a>{% if s.b.listing.rent and s.b.listing.rent > 0 %} · {{ s.b.listing.rent|money }}{% endif %}</span>
       </div>
+      {{ evidence_table([s.a, s.b]) }}
       {% if is_admin %}
       <div class="dupctl">
         <form method="post" action="/duplicates/merge" style="display:inline">
@@ -91,6 +107,6 @@
 </section>
 {% endmacro %}
 
-{{ suggestion_list(medium, "Possible duplicates", "same building, but the unit or rent isn't confirmed — flagged, never folded", is_admin) }}
-{{ suggestion_list(low, "Weak matches", "same building + beds only, or a conflicting field — kept separate", is_admin) }}
+{{ suggestion_list(medium, "Possible duplicates", "maybe twin units, a cross-post or a relist — flagged, never folded; you decide", is_admin) }}
+{{ suggestion_list(low, "Weak matches", "a different fact, different rents at the same time, or same building + beds only — kept separate", is_admin) }}
 {% endblock %}

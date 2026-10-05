@@ -44,6 +44,12 @@ async def lifespan(app: FastAPI):
     except Exception:
         import logging
         logging.getLogger("nest").exception("G15.3 startup step failed")
+    # G16: the one-time unit-identity migration (safety backup first; a no-op afterwards).
+    try:
+        services.run_g16_startup(Repository())
+    except Exception:
+        import logging
+        logging.getLogger("nest").exception("G16 startup step failed")
     yield
 
 
@@ -692,25 +698,39 @@ def duplicates(request: Request):
     info = services.compute_dedup(r)
     by_id = {l.id: l for l in info["active"]}
     scores = {l.id: r.latest_score(l.id) for l in info["active"]}
+    facts = info.get("facts") or {}
+
+    def evidence(l):
+        """G16: the facts a person compares before merging or dismissing a pair."""
+        f = facts.get(l.id) or {}
+        attrs = l.attributes or {}
+        unit = dedup.unit_token(l) or ("" if f.get("provisional") else (f.get("unit_number") or ""))
+        first, last = (f.get("first_seen") or "")[:10], (f.get("last_seen") or "")[:10]
+        return {"unit": unit or "none", "rent": l.rent, "beds": l.bedrooms, "baths": attrs.get("baths"),
+                "sqft": l.sqft, "broker": attrs.get("listed_by") or "", "se_id": f.get("se_id") or "",
+                "seen": first if first == last else f"{first} to {last}", "locality": f.get("locality") or ""}
 
     groups = []
     for fold in info["folds"]:
-        present = [i for i in fold if i in by_id]
+        present = sorted((by_id[i] for i in fold if i in by_id),
+                         key=lambda x: services.recency_key(facts, x), reverse=True)
         if len(present) < 2:
             continue
-        _, conflicts = dedup.union_view([by_id[i] for i in present])
+        _, conflicts = dedup.union_view(present)
+        reasons = dedup.dup_confidence(present[0], present[1], fa=facts.get(present[0].id),
+                                       fb=facts.get(present[1].id))[1]
         groups.append({
-            "group_id": f"dg-{min(present)}",
-            "members": [{"listing": by_id[i], "score": scores.get(i)} for i in present],
-            "conflicts": conflicts,
+            "group_id": f"dg-{min(x.id for x in present)}",
+            "members": [{"listing": x, "score": scores.get(x.id), "evidence": evidence(x)} for x in present],
+            "conflicts": conflicts, "reasons": reasons,
         })
 
     buckets = {"medium": [], "low": []}
     for a, b, level, reasons in info["suggestions"]:
         if a in by_id and b in by_id:
             buckets.setdefault(level, []).append({
-                "a": {"listing": by_id[a], "score": scores.get(a)},
-                "b": {"listing": by_id[b], "score": scores.get(b)},
+                "a": {"listing": by_id[a], "score": scores.get(a), "evidence": evidence(by_id[a])},
+                "b": {"listing": by_id[b], "score": scores.get(b), "evidence": evidence(by_id[b])},
                 "reasons": reasons,
             })
     return templates.TemplateResponse(request, "duplicates.html", _ctx(
@@ -905,6 +925,23 @@ async def map_mode(request: Request):
 # ---------------------------------------------------------------------------
 # Listing detail + feedback
 # ---------------------------------------------------------------------------
+def _rent_history(observations) -> list:
+    """G16: the distinct rents a listing was seen at, newest first —
+    ``[{rent, date, kind}]``, one entry per change (a capture repeating the rent before it
+    adds nothing). Built from the append-only observation rows; nothing is inferred."""
+    out = []
+    # ``observations`` arrive newest first (time, then row id): reversed is oldest first,
+    # with captures inside one second kept in the order they were written.
+    for o in reversed(list(observations)):
+        rent = o.get("rent")
+        if not rent or rent <= 0:
+            continue
+        if out and abs(out[-1]["rent"] - rent) < 0.5:
+            continue
+        out.append({"rent": rent, "date": (o.get("captured_at") or "")[:10], "kind": o.get("page_kind")})
+    return list(reversed(out))
+
+
 @app.get("/listings/{listing_id}", response_class=HTMLResponse)
 def listing_detail(request: Request, listing_id: int, fb: str = ""):
     r = repo()
@@ -929,6 +966,10 @@ def listing_detail(request: Request, listing_id: int, fb: str = ""):
         vision=vision,                             # G14: coverage hero + per-photo reads + marker
         chips=chips, chip_order=_chips.CHIP_ORDER, gap_count=_chips.gap_count(chips),   # G15
         groups=_breakdown_by_tier(score),
+        # G16: how the listing changed over its captures (newest-wins history + kept conflicts)
+        rent_history=_rent_history(r.list_observations([listing_id]).get(listing_id, [])),
+        fact_conflicts=[c for c in ((listing.attributes or {}).get("conflicts") or [])
+                        if isinstance(c, dict)],
         feedback_history=r.list_feedback(listing_id),
         reject_reason=r.latest_reject_reason(listing_id),
         fb=fb,

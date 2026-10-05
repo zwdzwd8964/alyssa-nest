@@ -206,9 +206,7 @@
           {% if row.fold %}
           <details class="fold">
             <summary>&#9636; folded {{ row.fold.n }} sources{% if row.fold.reasons %} — {{ row.fold.reasons[0] }}{% endif %} · expand</summary>
-            {% for c in row.fold.conflicts %}
-              <div class="dup-conflict">&#9888; {{ c.field.replace('_', ' ') }}: {{ c['values']|join(' vs ') }} — shown, not merged</div>
-            {% endfor %}
+            {% for c in row.fold.conflicts %}{{ m.dup_note(c) }}{% endfor %}
             <ul class="foldmembers">
               {% for mm in row.fold.members %}
               <li><a href="/listings/{{ mm.listing.id }}">{{ mm.listing.address or mm.listing.title or ('listing ' ~ mm.listing.id) }}</a>{% if mm.listing.rent and mm.listing.rent > 0 %} · {{ mm.listing.rent|money }}{% endif %}{% if mm.listing.url %} · <a href="{{ mm.listing.url }}" target="_blank" rel="noopener">source &#8599;</a>{% endif %}</li>

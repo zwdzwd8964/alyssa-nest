@@ -11,6 +11,7 @@ import sqlite3
 from typing import Optional
 
 from . import db
+from .normalize import se_listing_id
 from .models import (
     DecisionLog,
     FeedbackEvent,
@@ -145,8 +146,9 @@ class Repository:
                     is_no_fee, tenant_broker_fee, tenant_hired_broker, is_rent_stabilized,
                     floor, walkup_or_elevator, laundry, nearest_subway, subway_lines,
                     security_deposit, application_fee, utilities_included, lease_length_months,
-                    source, url, notes, attributes, status, created_at
-                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                    source, url, notes, attributes, status, created_at,
+                    first_seen_at, last_seen_at, se_listing_id
+                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                 """,
                 (
                     listing.title, listing.address, listing.neighborhood, listing.unit_type,
@@ -158,6 +160,9 @@ class Repository:
                     listing.application_fee, listing.utilities_included, listing.lease_length_months,
                     listing.source, listing.url, listing.notes,
                     json.dumps(listing.attributes), listing.status, listing.created_at,
+                    # G16: every row is seen when it is stored; the ad's StreetEasy ID rides along.
+                    listing.created_at, listing.created_at,
+                    se_listing_id(listing.url, listing.attributes),
                 ),
             )
             conn.commit()
@@ -213,6 +218,67 @@ class Repository:
             return _listing_from_row(r) if r else None
         finally:
             conn.close()
+
+    def get_listing_by_se_id(self, se_id: str) -> Optional[Listing]:
+        """G16: the earliest listing carrying this StreetEasy listing ID, or None. One ID
+        is one advertisement, whatever URL shape it was captured under."""
+        if not se_id:
+            return None
+        conn = self._conn()
+        try:
+            r = conn.execute(
+                "SELECT * FROM listings WHERE se_listing_id = ? ORDER BY id LIMIT 1", (str(se_id),)
+            ).fetchone()
+            return _listing_from_row(r) if r else None
+        finally:
+            conn.close()
+
+    def list_observations(self, listing_ids) -> dict:
+        """G16: ``{listing_id: [observation, ...]}`` newest first — each a dict with
+        ``captured_at``, ``page_kind``, ``rent`` and the decoded ``fields``."""
+        ids = [int(i) for i in listing_ids if i is not None]
+        if not ids:
+            return {}
+        conn = self._conn()
+        try:
+            ph = ",".join("?" for _ in ids)
+            rows = conn.execute(
+                "SELECT listing_id, captured_at, page_kind, rent, fields_json FROM listing_observations "
+                f"WHERE listing_id IN ({ph}) ORDER BY captured_at DESC, id DESC", tuple(ids)).fetchall()
+        finally:
+            conn.close()
+        out: dict = {}
+        for r in rows:
+            try:
+                fields = json.loads(r["fields_json"] or "{}")
+            except (TypeError, ValueError):
+                fields = {}
+            out.setdefault(r["listing_id"], []).append({
+                "captured_at": r["captured_at"], "page_kind": r["page_kind"],
+                "rent": r["rent"], "fields": fields if isinstance(fields, dict) else {}})
+        return out
+
+    def identity_facts(self, listing_ids=None) -> dict:
+        """G16: the per-listing identity facts the dedup ladder reads, in one query —
+        ``{id: {unit_id, building_id, unit_number, provisional, se_id, first_seen, last_seen}}``."""
+        conn = self._conn()
+        try:
+            rows = conn.execute(
+                "SELECT l.id, l.unit_id, l.se_listing_id, l.first_seen_at, l.last_seen_at, "
+                "u.building_id, u.unit_number, u.provisional FROM listings l "
+                "LEFT JOIN units u ON u.id = l.unit_id").fetchall()
+        finally:
+            conn.close()
+        want = None if listing_ids is None else {int(i) for i in listing_ids}
+        out = {}
+        for r in rows:
+            if want is not None and r["id"] not in want:
+                continue
+            out[r["id"]] = {"unit_id": r["unit_id"], "building_id": r["building_id"],
+                            "unit_number": r["unit_number"], "provisional": bool(r["provisional"]),
+                            "se_id": r["se_listing_id"], "first_seen": r["first_seen_at"],
+                            "last_seen": r["last_seen_at"]}
+        return out
 
     def update_listing(self, listing: Listing) -> None:
         """Overwrite a stored listing's columns by id (used to persist an

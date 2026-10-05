@@ -109,6 +109,175 @@ def canonical_address(address):
 
 
 # --------------------------------------------------------------------------- #
+#  G16: apartment identity = street address + unit number + locality          #
+# --------------------------------------------------------------------------- #
+# ``canonical_address`` stays exactly as it is: the DHCR rent-stab dataset is persisted
+# under its keys (enrichment/rentstab.py). Identity needs two more collapses on top of
+# it, so they live in their own function instead of changing that one.
+_ORDINAL = re.compile(r"^(\d+)(?:st|nd|rd|th)$")
+_WORD_ORDINALS = {"first": "1", "second": "2", "third": "3", "fourth": "4", "fifth": "5",
+                  "sixth": "6", "seventh": "7", "eighth": "8", "ninth": "9", "tenth": "10"}
+_UNIT_TAIL = re.compile(r"\b(?:apt|apartment|unit|ste|suite|fl|floor|rm|room)\b.*$")
+
+
+def identity_address(address):
+    """The street address as an identity key: ``canonical_address`` plus two collapses
+    it lacks — a unit written as words ('Apt 4B', 'Unit 2') is cut like '#4B', and an
+    ordinal loses its suffix ('64th' -> '64', 'Fifth' -> '5'), so "248 West 64th Street"
+    and "248 W 64 St" key the same. House numbers never carry ordinals, so this is safe;
+    a hyphenated Queens house number ('75-25') stays two tokens. None on empty input."""
+    canon = canonical_address(address)
+    if not canon:
+        return None
+    canon = _UNIT_TAIL.sub("", canon).strip()
+    toks = []
+    for t in canon.split():
+        m = _ORDINAL.match(t)
+        toks.append(m.group(1) if m else _WORD_ORDINALS.get(t, t))
+    out = " ".join(toks).strip()
+    return out or None
+
+
+# The localities identity separates. The same street line repeats across them —
+# Broadway runs through Manhattan, Brooklyn, Bayonne and West New York — so an address
+# alone is not an apartment. New York City resolves to its borough, New Jersey to its
+# municipality. Names are matched against StreetEasy's building-slug suffix
+# ('...-north_bergen' -> 'north bergen') and its neighborhood strings. A name that is
+# missing here resolves to '' (unknown), which never merges anything by itself; extend
+# the sets when the corpus reaches a new area.
+_BOROUGH_NEIGHBORHOODS = {
+    "manhattan": {
+        "manhattan", "new york", "new york city", "nyc", "east harlem", "central harlem", "harlem",
+        "west harlem", "upper west side", "upper east side", "lincoln square", "yorkville",
+        "lenox hill", "carnegie hill", "inwood", "washington heights", "hudson heights",
+        "fort george", "hamilton heights", "morningside heights", "manhattan valley",
+        "sutton place", "roosevelt island", "gramercy", "gramercy park", "east village",
+        "west village", "greenwich village", "lower east side", "chinatown", "little italy",
+        "nolita", "soho", "tribeca", "financial district", "battery park city", "chelsea",
+        "flatiron", "nomad", "midtown", "midtown east", "midtown west", "hell's kitchen",
+        "clinton", "kips bay", "murray hill", "turtle bay", "stuyvesant town", "two bridges",
+        "marble hill",
+    },
+    "brooklyn": {
+        "brooklyn", "east flatbush", "flatbush", "midwood", "gravesend", "bay ridge",
+        "sunset park", "brownsville", "bath beach", "bensonhurst", "sheepshead bay",
+        "kensington", "brighton beach", "borough park", "weeksville", "prospect lefferts gardens",
+        "homecrest", "fort hamilton", "ditmas park", "crown heights", "prospect park south",
+        "park slope", "manhattan beach", "greenpoint", "farragut", "east new york", "coney island",
+        "bushwick", "bergen beach", "madison", "mapleton", "williamsburg", "east williamsburg",
+        "bedford-stuyvesant", "bed-stuy", "stuyvesant heights", "fort greene", "clinton hill",
+        "prospect heights", "boerum hill", "carroll gardens", "cobble hill", "red hook",
+        "gowanus", "dumbo", "brooklyn heights", "downtown brooklyn", "windsor terrace",
+        "dyker heights", "marine park", "mill basin", "canarsie", "cypress hills", "ocean hill",
+        "flatlands", "ocean parkway", "wingate", "rugby", "gerritsen beach", "sea gate",
+    },
+    "queens": {
+        "queens", "astoria", "ditmars-steinway", "steinway", "sunnyside", "kew gardens",
+        "kew gardens hills", "jamaica", "jamaica hills", "jamaica estates", "south jamaica",
+        "jackson heights", "ozone park", "south ozone park", "maspeth", "woodside",
+        "queens village", "corona", "north corona", "flushing", "elmhurst", "east elmhurst",
+        "briarwood", "middle village", "glendale", "fresh meadows", "forest hills", "rego park",
+        "woodhaven", "lindenwood", "the rockaways", "rockaway park", "far rockaway", "bayswater",
+        "arverne", "belle harbor", "ridgewood", "long island city", "lic", "hunters point",
+        "richmond hill", "howard beach", "bayside", "whitestone", "college point", "auburndale",
+        "hollis", "st. albans", "saint albans", "springfield gardens", "laurelton", "rosedale",
+        "cambria heights", "little neck", "douglaston", "oakland gardens", "bellerose",
+        "glen oaks", "pomonok", "hillcrest", "utopia", "holliswood",
+    },
+    "bronx": {
+        "bronx", "the bronx", "university heights", "fordham", "williamsbridge", "tremont",
+        "east tremont", "norwood", "mott haven", "morris heights", "fieldston", "concourse",
+        "bedford park", "wakefield", "riverdale", "north riverdale", "pelham parkway",
+        "parkchester", "mt. hope", "mount hope", "morrisania", "morris park", "melrose",
+        "longwood", "kingsbridge", "kingsbridge heights", "highbridge", "crotona park east",
+        "bronxwood", "soundview", "castle hill", "throgs neck", "country club", "city island",
+        "co-op city", "eastchester", "edenwald", "baychester", "allerton", "van nest",
+        "hunts point", "port morris", "belmont", "west farms", "claremont", "spuyten duyvil",
+        "pelham bay", "schuylerville", "clason point", "unionport",
+    },
+    "staten island": {
+        "staten island", "west brighton", "south beach", "saint george", "st. george",
+        "new springville", "tompkinsville", "stapleton", "new dorp", "great kills",
+        "tottenville", "port richmond", "mariners harbor", "annadale", "eltingville",
+        "grasmere", "rosebank", "arrochar", "new brighton", "westerleigh", "dongan hills",
+        "midland beach", "huguenot", "graniteville", "elm park",
+    },
+}
+_NJ_MUNICIPALITIES = {
+    "jersey city", "west new york", "north bergen", "union city", "bayonne", "guttenberg",
+    "fort lee", "cliffside park", "weehawken", "hoboken", "kearny", "secaucus", "edgewater",
+    "harrison", "newark", "east newark",
+}
+# Jersey City neighborhoods StreetEasy shows on its own (without the city name).
+_JERSEY_CITY_NEIGHBORHOODS = {
+    "the heights", "mcginley square", "journal square", "bergen/lafayette", "bergen-lafayette",
+    "west side", "historic downtown", "downtown jersey city", "greenville", "paulus hook",
+    "hamilton park", "van vorst park", "the waterfront", "newport", "west bergen",
+    "liberty harbor",
+}
+_LOCALITY_OF: dict = {}
+for _borough, _names in _BOROUGH_NEIGHBORHOODS.items():
+    for _name in _names:
+        _LOCALITY_OF[_name] = _borough
+for _name in _NJ_MUNICIPALITIES:
+    _LOCALITY_OF[_name] = _name
+for _name in _JERSEY_CITY_NEIGHBORHOODS:
+    _LOCALITY_OF[_name] = "jersey city"
+
+
+def _locality_name(text):
+    """One neighborhood / city string -> its locality, or '' when unknown."""
+    s = re.sub(r"\s+", " ", str(text or "").replace("_", " ")).strip().lower()
+    if not s:
+        return ""
+    if s in _LOCALITY_OF:
+        return _LOCALITY_OF[s]
+    # "Park Slope, Brooklyn" / "Gramercy, Manhattan": the part after the comma names it.
+    for part in reversed([p.strip() for p in s.split(",") if p.strip()]):
+        if part in _LOCALITY_OF:
+            return _LOCALITY_OF[part]
+    return ""
+
+
+def locality(url=None, neighborhood=None):
+    """The locality of a listing for identity: StreetEasy's building-slug suffix first
+    ('/building/1208-50-street-north_bergen/1' -> 'north bergen'), else its neighborhood
+    ('McGinley Square' -> 'jersey city', 'East Harlem' -> 'manhattan'), else '' (unknown).
+    Never guessed: only an ADDRESS slug (it starts with a house number) names a place by its
+    last word; a building-name slug ('the-solis', 'one-madison', 'the-harrison') never does."""
+    if url:
+        m = re.search(r"/building/([^/?#]+)", str(url))
+        if m and re.match(r"\d", m.group(1)):
+            found = _locality_name(m.group(1).split("-")[-1])
+            if found:
+                return found
+    return _locality_name(neighborhood)
+
+
+def address_key(address, loc):
+    """``'<identity address>|<locality>'`` — the building's natural key — or '' when
+    either part is unknown (an unkeyed building never merges by key)."""
+    ident = identity_address(address)
+    loc = (loc or "").strip().lower()
+    return f"{ident}|{loc}" if ident and loc else ""
+
+
+def se_listing_id(url, attributes=None):
+    """The StreetEasy listing ID of one advertisement, or None: from a ``/rental/<id>``
+    URL (also ``/building/<slug>/rental/<id>``), else the ``listing_id`` a detail page
+    carried (``attributes['listing_id']``). Two rows with the same ID are the same ad."""
+    m = re.search(r"/rental/(\d+)", str(url or ""))
+    if m:
+        return m.group(1)
+    val = (attributes or {}).get("listing_id")
+    if val is not None and not isinstance(val, bool):
+        s = str(val).strip()
+        if re.fullmatch(r"\d+", s):
+            return s
+    return None
+
+
+# --------------------------------------------------------------------------- #
 #  Snapshot content hash (dedup over a normalized projection)                  #
 # --------------------------------------------------------------------------- #
 # Keys stripped before hashing so volatile page noise never defeats dedup. Kept

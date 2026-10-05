@@ -135,7 +135,9 @@ def _parse_search(html, page_url, capture_kind):
             elif "bed" in txt:
                 beds = _num(txt)
             elif "bath" in txt:
-                baths = _num(txt)
+                # G16: a half bath is real ("1.5 baths"); _num would read it as 1.
+                mb = re.search(r"\d+(?:\.\d+)?", txt)
+                baths = float(mb.group()) if mb else None
             elif "ft" in txt:
                 sqft = _num(txt)  # "- ft²" -> None (unknown)
 
