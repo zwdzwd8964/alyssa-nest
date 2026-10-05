@@ -69,7 +69,13 @@ def daily_call_cap() -> int:
 
 
 def google_calls_today(repo) -> int:
-    """Google calls metered in the api_usage ledger since midnight UTC."""
+    """Google calls metered in the api_usage ledger since midnight UTC. G17: summed over
+    EVERY dataset, so switching datasets never resets the daily cap."""
+    from .. import databases
+    if databases.registered_paths() and len(databases.registered_paths()) > 1:
+        return int(databases.sum_over_datasets(
+            "SELECT COALESCE(SUM(google_calls), 0) FROM api_usage "
+            "WHERE provider = 'google' AND substr(created_at, 1, 10) = ?", (utcnow_iso()[:10],)))
     conn = repo._conn()
     try:
         row = conn.execute(

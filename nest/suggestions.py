@@ -71,6 +71,8 @@ def _email_body(suggestion: Suggestion, context: dict) -> str:
     lines = ["Alyssa sent a note about Nest:", "", suggestion.body, "", f"— from: {where}"]
     if context.get("listing_id"):
         lines.append(f"— listing: #{context['listing_id']}")
+    if context.get("dataset"):
+        lines.append(f"— dataset: {context['dataset']}")
     lines.append(f"— app: {context.get('app_generation', '?')}")
     return "\n".join(lines)
 

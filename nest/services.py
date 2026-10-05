@@ -741,7 +741,8 @@ def export_listing(listing: Listing) -> dict:
     return {k: getattr(listing, k) for k in _LISTING_FIELDS}
 
 
-def pull_sync(repo: Repository, hub_url: str, since_id: int = 0, limit: int = 500) -> dict:
+def pull_sync(repo: Repository, hub_url: str, since_id: int = 0, limit: int = 500,
+              follow: bool = False) -> dict:
     """Pull new listings from the Railway hub's /export and upsert them locally.
 
     Idempotent by the monotonic export cursor (only ids past ``since_id`` are fetched)
@@ -753,7 +754,13 @@ def pull_sync(repo: Repository, hub_url: str, since_id: int = 0, limit: int = 50
 
     G15.3: a hub with NEST_ACCESS_TOKEN set locks /export, so this sends the local
     NEST_HUB_TOKEN (env only, never stored or logged) as X-Nest-Token. A 401 from the hub
-    becomes a PermissionError whose message says exactly what to set."""
+    becomes a PermissionError whose message says exactly what to set.
+
+    G17: a dataset created in Nest carries a hub-sync floor (``sync_not_before``): hub rows
+    first captured before it are skipped (the cursor still moves past them), so a new dataset
+    never fills up with the hub's history. A G17 hub names the dataset it serves; when that
+    changes, the pull imports nothing and pauses until a person chooses to follow it
+    (``follow=True``, from the start of the hub's new dataset)."""
     import os
     import urllib.error
 
@@ -774,13 +781,36 @@ def pull_sync(repo: Repository, hub_url: str, since_id: int = 0, limit: int = 50
                                   "current NEST_ACCESS_TOKEN and restart this instance.") from None
         raise PermissionError("the hub needs an access token (HTTP 401) — set NEST_HUB_TOKEN on this "
                               "machine to the hub's NEST_ACCESS_TOKEN and restart this instance.") from None
+    settings = repo.get_settings()
+    hub_ds = data.get("dataset") if isinstance(data.get("dataset"), dict) else None
+    if hub_ds and hub_ds.get("uid"):
+        known = settings.get("sync_hub_dataset_uid")
+        if known and known != hub_ds["uid"] and not follow:
+            was = settings.get("sync_hub_dataset_label") or "its earlier dataset"
+            now = hub_ds.get("label") or "another dataset"
+            repo.set_setting("sync_hub_paused", {"uid": hub_ds["uid"], "label": now, "was": was})
+            repo.log_decision(DecisionLog(
+                event_type="sync",
+                summary=(f"Sync paused: the hub now serves '{now}' (was '{was}'), so nothing was pulled. "
+                         "Choose 'Follow the hub' on the Sync page to pull it from its start."),
+                payload={"hub": base, "since": since_id, "paused": True, "hub_dataset": hub_ds},
+            ))
+            return {"pulled": 0, "added": 0, "skipped": 0, "max_id": int(since_id), "paused": True}
+        repo.set_setting("sync_hub_dataset_uid", hub_ds["uid"])
+        repo.set_setting("sync_hub_dataset_label", hub_ds.get("label") or "")
+        if settings.get("sync_hub_paused"):
+            repo.set_setting("sync_hub_paused", None)
+    floor = settings.get("sync_not_before") or ""
     listings = data.get("listings") or []
-    added = skipped = 0
+    added = skipped = before_floor = 0
     max_id = int(since_id)
     for rec in listings:
         rid = rec.get("id")
         if isinstance(rid, int) and rid > max_id:
             max_id = rid
+        if floor and str(rec.get("created_at") or "") and str(rec.get("created_at")) < floor:
+            before_floor += 1                            # hub history from before this dataset
+            continue
         clean = {k: v for k, v in rec.items() if k in _LISTING_FIELDS and k != "id"}
         listing = Listing(**clean)
         if listing.url and repo.get_listing_by_url(listing.url) is not None:
@@ -794,10 +824,14 @@ def pull_sync(repo: Repository, hub_url: str, since_id: int = 0, limit: int = 50
     repo.set_setting("last_sync_id", max_id)
     repo.log_decision(DecisionLog(
         event_type="sync",
-        summary=f"Synced from the hub — pulled {len(listings)}, {added} new, {skipped} already present.",
-        payload={"hub": base, "since": since_id, "max_id": max_id, "added": added, "skipped": skipped},
+        summary=(f"Synced from the hub — pulled {len(listings)}, {added} new, {skipped} already present"
+                 + (f", {before_floor} from before this dataset began (skipped)" if before_floor else "")
+                 + "."),
+        payload={"hub": base, "since": since_id, "max_id": max_id, "added": added, "skipped": skipped,
+                 "before_floor": before_floor, "followed": bool(follow)},
     ))
-    return {"pulled": len(listings), "added": added, "skipped": skipped, "max_id": max_id}
+    return {"pulled": len(listings), "added": added, "skipped": skipped, "max_id": max_id,
+            "before_floor": before_floor}
 
 
 # ---------------------------------------------------------------------------

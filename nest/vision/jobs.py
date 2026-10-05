@@ -8,6 +8,7 @@ cost). In-process + in-memory is the right size for this local, single-worker ap
 """
 import threading
 import time
+from pathlib import Path
 
 _lock = threading.Lock()
 _job = None   # the current/last job dict, or None
@@ -30,6 +31,12 @@ def status():
 def running():
     with _lock:
         return bool(_job and _job["status"] == "running")
+
+
+def dataset_label():
+    """G17: the dataset the running job writes to (None when no job runs)."""
+    with _lock:
+        return _job.get("dataset") if (_job and _job["status"] == "running") else None
 
 
 def stop():
@@ -61,23 +68,27 @@ def start(kind, label, total, run):
     ``bump(n=1)`` to advance progress. Returns ``(True, snapshot)`` or ``(False, 'busy')``.
     """
     global _job
+    # G17: the job keeps the database it started on, even if the active one changes; and a
+    # request that was sent before a switch (its pinned database is no longer the active one)
+    # never starts a paid job on the now-inactive dataset.
+    from .. import databases, db
+    db_path = db.active_path()
+    if Path(db_path).resolve() != Path(databases.active_path()).resolve():
+        return False, "dataset-changed"
+    db_label = databases.label_for_path(db_path)
     with _lock:
         if _job and _job["status"] == "running":
             return False, "busy"
         cancel = threading.Event()
         job = {"kind": kind, "label": label, "total": int(total or 0), "done": 0,
                "status": "running", "error": None, "started": time.time(),
-               "ended": None, "cancel": cancel}
+               "ended": None, "cancel": cancel, "dataset": db_label}
         _job = job                      # captured below so a later job can't be clobbered
 
     def bump(n=1):
         with _lock:
             if job["status"] == "running":
                 job["done"] += n
-
-    # G17: the job keeps the database it started on, even if the active one changes.
-    from .. import db
-    db_path = db.active_path()
 
     def worker():
         fin = "error"

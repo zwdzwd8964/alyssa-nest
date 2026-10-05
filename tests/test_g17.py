@@ -33,7 +33,7 @@ def _clean():
     for name in (databases.REGISTRY_NAME, databases.REGISTRY_NAME + ".tmp"):
         (d / name).unlink(missing_ok=True)
     shutil.rmtree(d / databases.DIR_NAME, ignore_errors=True)
-    databases._cache.update(key=None, data=None, problem=None)
+    databases._snapshot = (None, None, None)
 
 
 @pytest.fixture
@@ -280,9 +280,10 @@ def test_the_datasets_page_and_actions_render(ds):
         assert page.status_code == 200 and "Archive and start new" in page.text
         r = c.post("/preferences/databases/archive", data={"archive_label": "Archive A",
                                                          "new_label": "Working B"}, follow_redirects=False)
-        assert r.status_code == 303 and "msg=" in r.headers["location"]
-        page = c.get("/preferences/databases", headers=HTML).text
-        assert "Archive A" in page and "Working B" in page
+        assert r.status_code == 303 and "f=" in r.headers["location"]
+        page = c.get(r.headers["location"], headers=HTML).text
+        assert "Archived as" in page and "Working B" in page
+        assert "Archived as" not in c.get(r.headers["location"], headers=HTML).text   # one-shot
         assert c.get("/develop/costs", headers=HTML).status_code == 200
         assert "Pulling into the active dataset" in c.get("/develop/sync", headers=HTML).text
 
@@ -294,7 +295,7 @@ def test_alyssa_can_switch_but_only_the_maker_creates_renames_or_archives(ds, mo
     with TestClient(app) as c:
         assert c.get("/preferences/databases", headers=HTML).status_code == 200
         r = c.post("/preferences/databases/switch", data={"id": e["id"]}, follow_redirects=False)
-        assert r.status_code == 303 and "err=" not in r.headers["location"]
+        assert r.status_code == 303 and "Now using" in c.get(r.headers["location"], headers=HTML).text
         assert databases.current_label() == "Working"
         for path, data in (("/preferences/databases/new", {"label": "X"}),
                            ("/preferences/databases/rename", {"id": "main", "label": "Y"}),

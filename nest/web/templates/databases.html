@@ -15,37 +15,40 @@
 {% if err %}<div class="banner blocked">{{ err }}</div>{% endif %}
 {% if state.problem %}<div class="banner blocked">&#9888; {{ state.problem }}.</div>{% endif %}
 {% if state.pinned %}<div class="banner">This Nest runs on one fixed database (<span class="mono">NEST_DB_PATH</span>), so datasets cannot be switched here.</div>{% endif %}
-{% if job_running %}<div class="banner">A background vision job is running on the active dataset; switching waits until it stops.</div>{% endif %}
+{% if job_running %}<div class="banner">A background vision job is running on &ldquo;{{ job_dataset or 'a dataset' }}&rdquo;. Switching, archiving and &ldquo;Use it right away&rdquo; are refused until it stops (<a href="/develop/vision">Vision</a>).</div>{% endif %}
 
 {% set lk = auth_enabled and not is_admin %}
+{% set registry_bad = state.problem_kind == 'registry' %}
 <section class="panel">
   <h3>Your datasets</h3>
+  <div class="dswrap">
   <table class="dstable">
-    <thead><tr><th>Name</th><th>Listings</th><th>Last capture</th><th>Created</th><th>Size</th><th></th></tr></thead>
+    <thead><tr><th>Name</th><th>Listings</th><th>Last capture</th><th class="dsopt">Created</th><th class="dsopt">Size</th><th></th></tr></thead>
     <tbody>
     {% for d in state.databases %}
       <tr class="{{ 'on' if d.active }}">
         <td>
           <b>{{ d.label }}</b>{% if d.active %} <span class="dsactive">active</span>{% endif %}
+          {% if d.serving and not d.active %} <span class="dsmissing">in use as a fallback</span>{% endif %}
           <div class="fine mono">{{ d.file }}</div>
           {% if d.note %}<div class="fine">{{ d.note }}</div>{% endif %}
         </td>
-        <td>{% if not d.exists %}<span class="dsmissing">missing</span>{% elif d.unreadable %}?{% else %}{{ d.active_listings }}{% if d.listings != d.active_listings %} <span class="fine">({{ d.listings }} with rejected)</span>{% endif %}{% endif %}</td>
+        <td>{% if not d.exists %}<span class="dsmissing">missing</span>{% elif d.unreadable %}<span class="dsmissing">unreadable</span>{% else %}{{ d.active_listings }}{% if d.listings != d.active_listings %} <span class="fine">({{ d.listings }} with rejected)</span>{% endif %}{% endif %}</td>
         <td>{{ (d.last_seen or '')[:10] or '—' }}</td>
-        <td>{{ (d.created_at or '')[:10] or '—' }}</td>
-        <td>{{ (d.size_mb ~ ' MB') if d.size_mb is not none else '—' }}</td>
+        <td class="dsopt">{{ (d.created_at or '')[:10] or '—' }}</td>
+        <td class="dsopt">{{ (d.size_mb ~ ' MB') if d.size_mb is not none else '—' }}</td>
         <td class="dsact">
-          {% if not d.active and d.exists and not state.pinned and not state.problem %}
+          {% if not d.active and d.exists and not d.unreadable and state.registered and not state.pinned and not registry_bad %}
           <form method="post" action="/preferences/databases/switch">
             <input type="hidden" name="id" value="{{ d.id }}">
             <button class="btn" type="submit" {% if job_running %}disabled{% endif %}>Use this one</button>
           </form>
           {% endif %}
-          {% if not state.pinned and not state.problem and not lk %}
+          {% if not state.pinned and not registry_bad and not lk %}
           <details class="dsrename"><summary>Rename</summary>
             <form method="post" action="/preferences/databases/rename">
               <input type="hidden" name="id" value="{{ d.id }}">
-              <input name="label" value="{{ d.label }}" maxlength="60" required>
+              <input name="label" value="{{ d.label }}" maxlength="60" required aria-label="New name for {{ d.label }}">
               <button class="btn ghost" type="submit">Save name</button>
             </form>
           </details>
@@ -55,8 +58,10 @@
     {% endfor %}
     </tbody>
   </table>
+  </div>
   <p class="fine">Switching changes the dataset for everyone using Nest, including captures from the browser
-    extension. Before a dataset becomes active it is brought up to date (with a safety backup first).</p>
+    extension. Before a dataset becomes active it is brought up to date (with a safety backup first).
+    Listing numbers never repeat across datasets, and a page left open from another dataset cannot change anything here.</p>
 </section>
 
 {% if not state.pinned and not state.problem %}
@@ -65,9 +70,9 @@
   {% else %}
   <section class="panel">
     <h3>Archive the active dataset and start a new one</h3>
-    <p class="fine">One step: a safety backup of the active dataset, a new name for it, then a new empty dataset
-      with a copy of its preferences and settings, made active. Afterwards, set the new budget under
-      <a href="/preferences">Preferences</a>.</p>
+    <p class="fine">One step: a safety backup of the active dataset, a new empty dataset with a copy of its
+      preferences and settings, the switch to it, and then the new name for the old one. Afterwards, set the
+      new budget under <a href="/preferences">Preferences</a>.</p>
     <form method="post" action="/preferences/databases/archive" class="dsform">
       <label>Name the active dataset<input name="archive_label" value="{{ defaults.archive }}" maxlength="60" required></label>
       <label>Name the new dataset<input name="new_label" value="{{ defaults.new }}" maxlength="60" required></label>
@@ -77,10 +82,11 @@
 
   <section class="panel">
     <h3>New dataset</h3>
-    <p class="fine">An empty dataset with a copy of the active dataset's preferences and settings.</p>
+    <p class="fine">An empty dataset with a copy of the active dataset's preferences and settings. It only
+      pulls hub listings first captured after it was created.</p>
     <form method="post" action="/preferences/databases/new" class="dsform">
       <label>Name<input name="label" maxlength="60" required placeholder="e.g. Test · Brooklyn only"></label>
-      <label class="chk"><input type="checkbox" name="make_active" value="1"> Use it right away</label>
+      <label class="chk"><input type="checkbox" name="make_active" value="1" {% if job_running %}disabled{% endif %}> Use it right away</label>
       <button class="btn ghost" type="submit">Create</button>
     </form>
   </section>

@@ -10,7 +10,7 @@
   <link rel="stylesheet" href="/static/style.css">
   <script src="/static/vendor/htmx.min.js" defer></script>
 </head>
-<body>
+<body data-ds="{{ dataset.id if dataset and dataset.id else '' }}">
   {% set path = request.url.path %}
   <header class="layerbands" data-group="{{ active_group }}">
     <!-- Tier 1: the 4 co-equal groups + the persistent "Tell the maker" action -->
@@ -26,13 +26,15 @@
              {% if g.key == active_group %}aria-current="page"{% endif %}>{{ g.label }}</a>
         {% endfor %}
       </nav>
+      {# G17: the active dataset, always named (R6); a click opens the switch page. On a phone it
+         takes its own line under the groups, so the four groups stay visible. #}
+      {% if dataset %}
+      <a class="dbchip{% if dataset.problem %} warn{% endif %}" href="/preferences/databases"
+         title="Dataset: {{ dataset.label }} — used for everyone; click to switch"
+         aria-label="Dataset: {{ dataset.label }} — click to switch">
+        <span class="k">Dataset</span> <span class="v">{{ dataset.label }}</span></a>
+      {% endif %}
       <div class="util">
-        {# G17: the active dataset, always named (R6); a click opens the switch page. #}
-        {% if dataset %}
-        <a class="dbchip{% if dataset.problem %} warn{% endif %}" href="/preferences/databases"
-           title="The dataset Nest is using for everyone — click to switch">
-          <span class="k">Dataset</span> <span class="v">{{ dataset.label }}</span></a>
-        {% endif %}
         {% set tell_href = "/suggestions/new?from=" ~ (tell_from|urlencode) ~ (("&listing_id=" ~ listing.id) if (listing is defined and listing and listing.id) else "") %}
         <a class="tellmaker" href="{{ tell_href }}"
            hx-get="{{ tell_href }}" hx-target="#modalbody" hx-swap="innerHTML"
@@ -307,6 +309,40 @@
         });
       });
     });
+  })();
+  </script>
+  <script>
+  /* G17 (review): every write a page sends names the dataset the page was rendered from, so a
+     page left open across a switch can never act on another dataset's listing (the server
+     refuses it with "reload"). Forms get ?_ds=, htmx and same-origin fetch get X-Nest-Dataset. */
+  (function () {
+    var ds = document.body.getAttribute('data-ds') || '';
+    if (!ds) { return; }
+    document.addEventListener('submit', function (e) {
+      var f = e.target;
+      if (!f || (f.getAttribute('method') || 'get').toLowerCase() !== 'post') { return; }
+      var a = f.getAttribute('action') || (location.pathname + location.search);
+      if (/[?&]_ds=/.test(a)) { return; }
+      f.setAttribute('action', a + (a.indexOf('?') < 0 ? '?' : '&') + '_ds=' + encodeURIComponent(ds));
+    }, true);
+    document.body.addEventListener('htmx:configRequest', function (e) {
+      e.detail.headers['X-Nest-Dataset'] = ds;
+    });
+    if (window.fetch) {
+      var orig = window.fetch;
+      window.fetch = function (url, opts) {
+        opts = opts || {};
+        var m = (opts.method || 'GET').toUpperCase();
+        var u = String(url && url.url ? url.url : url);
+        var same = u.charAt(0) === '/' || u.indexOf(location.origin + '/') === 0;
+        if (m !== 'GET' && m !== 'HEAD' && same) {
+          var h = new Headers(opts.headers || {});
+          if (!h.has('X-Nest-Dataset')) { h.set('X-Nest-Dataset', ds); }
+          opts = Object.assign({}, opts, { headers: h });
+        }
+        return orig.call(this, url, opts);
+      };
+    }
   })();
   </script>
 </body>

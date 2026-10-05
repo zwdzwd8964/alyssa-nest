@@ -15,7 +15,16 @@
     </label>
     <button class="btn" type="submit">Sync now</button>
   </form>
-  <p class="fine">Pulling into the active dataset <b>{{ dataset_label }}</b> (<a href="/preferences/databases">Datasets</a>).</p>
+  <p class="fine">Pulling into the active dataset <b>{{ dataset_label }}</b> (<a href="/preferences/databases">Datasets</a>).
+    {% if sync_floor %}This dataset only pulls hub listings first captured after <span class="mono">{{ sync_floor[:16] }}</span>.{% endif %}</p>
+  {% if sync_paused %}
+  <div class="banner blocked">Sync is paused: the hub now serves &ldquo;{{ sync_paused.label }}&rdquo; (it served
+    &ldquo;{{ sync_paused.was }}&rdquo; before), so nothing was pulled.
+    <form method="post" action="/develop/sync" style="display:inline">
+      <input type="hidden" name="follow" value="1">
+      <button class="btn ghost" type="submit">Follow the hub's &ldquo;{{ sync_paused.label }}&rdquo; from its start</button>
+    </form></div>
+  {% endif %}
   <p class="fine">{{ total }} listing(s) here now · export cursor at id <span class="mono">{{ last_sync_id }}</span>
     (the highest hub id already pulled).</p>
   {# G15.3: the hub locks /export when it has an access token; say (set / not set, never the value)

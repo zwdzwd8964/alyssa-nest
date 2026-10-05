@@ -7,27 +7,44 @@ is readable and writable and the labels can be swapped at any time; Alyssa can s
 the navigation always names the active database; a new database starts with a copy of the
 active one's preferences and settings.
 
-Layout, all under ``config.DATA_DIR``::
+Layout, all under ``DATA_DIR``::
 
     nest.db              the original database, registered as id 'main'
     databases/<id>.db    databases created later
     databases.json       the registry: {"version": 1, "active": <id>, "databases": [entry, ...]}
                          entry = {id, label, file (relative to DATA_DIR), created_at, note}
 
-No registry file means exactly the pre-G17 behaviour: one database, ``config.DB_PATH``.
+No registry file means exactly the pre-G17 behaviour: one database, ``DB_PATH``.
 ``NEST_DB_PATH`` (tests, demos) pins one database: the registry is ignored, switching is off.
 
 ``db.connect()`` asks ``db.active_path()`` on every call; inside a web request the path is
-pinned once at the start (``db.pinned``), so a request never straddles a switch. The
-registry is rewritten atomically (temporary file + ``os.replace``). English-only (I8).
+pinned once at the start (``db.pinned``), so a request never straddles a switch.
+
+Hardening from the G17 adversarial review (2026-10-05):
+- Listing / suggestion / photo ids never repeat across datasets: every database's id
+  sequences are raised above the highest id of every registered database when it is
+  created or becomes active, so a page left open from another dataset misses instead of
+  acting on a different apartment (``align_sequences``).
+- The registry cache is an immutable snapshot read without the lock; writers work on a deep
+  copy, and a failed save changes nothing (memory included). A read error is never cached.
+- Every multi-step action checks everything first, then acts; a database is opened for
+  reading without ever creating a file, and a new one is built as ``.partial`` and only
+  renamed into place once complete.
+- Each database has its own never-copied identity (``dataset_uid``) and a hub-sync floor
+  (``sync_not_before``), so a new dataset never pulls the hub's history by accident.
+English-only (I8).
 """
 from __future__ import annotations
 
+import copy
 import json
 import os
 import re
 import sqlite3
 import threading
+import time
+import unicodedata
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
@@ -39,17 +56,25 @@ DIR_NAME = "databases"
 MAIN_ID = "main"
 MAIN_LABEL = "Main"
 LABEL_MAX = 60
-# Settings that describe ONE database's own history, never copied into a new database:
-# the one-time migration markers and the vision corpus measurement. (The hub-sync position
-# IS copied, so a new database does not pull the hub's old listings again.)
+UNREADABLE_LABEL = "nest.db (dataset registry unreadable)"
+# Settings that describe ONE database's own history or identity, never copied into a new
+# database: the one-time migration markers, the vision corpus measurement, the database's
+# identity, its hub-sync floor and the hub dataset its sync cursor was taken against.
 PER_DATABASE_SETTINGS = frozenset({
     "g9_no_fee_backfilled", "g15_3_signals_derived", "g15_3_rescore_pending",
     "g16_unit_identity", "vision_corpus_report",
+    "dataset_uid", "sync_not_before", "sync_hub_dataset_uid", "sync_hub_dataset_label",
+    "sync_hub_paused",
 })
+# Tables whose ids appear in page URLs and forms (listings, notes to the maker, photos):
+# their sequences are kept disjoint across datasets (``align_sequences``).
+ALIGNED_TABLES = ("listings", "suggestions", "listing_media")
 _MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+_REPLACE_TRIES = 6
 
 _lock = threading.RLock()
-_cache: dict = {"key": None, "data": None, "problem": None}
+# An immutable snapshot (key, data, problem): readers never take the lock.
+_snapshot: tuple = (None, None, None)
 
 
 class DatasetError(Exception):
@@ -118,7 +143,11 @@ def _problem_of(data) -> Optional[str]:
 
 def _load():
     """``(data, problem)``: the registry (None when there is none) and, when it cannot be
-    used, a problem message. Cached by the file's modification time and size."""
+    used, a problem message. Parse / validation results are cached by the file's
+    modification time and size; a read ERROR (another program holding the file for a
+    moment) is reported for this call only and never remembered. Callers must not change
+    the returned dict (writers use ``_writable``)."""
+    global _snapshot
     p = registry_path()
     try:
         st = p.stat()
@@ -126,38 +155,102 @@ def _load():
         return None, None
     except OSError as exc:
         return None, f"the registry could not be read ({exc.__class__.__name__})"
-    key = (st.st_mtime_ns, st.st_size)
-    with _lock:
-        if _cache["key"] == key:
-            return _cache["data"], _cache["problem"]
+    key = (str(p), st.st_mtime_ns, st.st_size)
+    snap = _snapshot
+    if snap[0] == key:
+        return snap[1], snap[2]
     try:
-        data = json.loads(p.read_text(encoding="utf-8"))
+        text = p.read_text(encoding="utf-8")
+    except OSError as exc:
+        return None, f"the registry could not be read ({exc.__class__.__name__})"
+    try:
+        data = json.loads(text)
         problem = _problem_of(data)
-    except (OSError, ValueError) as exc:
+    except ValueError as exc:
         data, problem = None, f"the registry could not be read ({exc.__class__.__name__})"
     if problem:
         data = None
-    with _lock:
-        _cache.update(key=key, data=data, problem=problem)
+    _snapshot = (key, data, problem)
     return data, problem
 
 
+def _writable(data):
+    return copy.deepcopy(data)
+
+
 def _save(data) -> None:
-    """Write the registry atomically: a temporary file in the same folder, then replace."""
+    """Write the registry atomically: a temporary file in the same folder, then replace.
+    ``os.replace`` is retried briefly (another program may hold the file for a moment on
+    Windows); a save that still fails raises DatasetError, removes the temporary file and
+    leaves the registry — and this process's view of it — exactly as it was."""
+    global _snapshot
     problem = _problem_of(data)
     if problem:
         raise DatasetError(f"refused to write an invalid registry: {problem}")
     p = registry_path()
-    p.parent.mkdir(parents=True, exist_ok=True)
     tmp = p.with_name(p.name + ".tmp")
-    tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    os.replace(tmp, p)
-    with _lock:
-        _cache.update(key=None, data=None, problem=None)
+    try:
+        p.parent.mkdir(parents=True, exist_ok=True)
+        tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        for attempt in range(_REPLACE_TRIES):
+            try:
+                os.replace(tmp, p)
+                break
+            except PermissionError:
+                if attempt == _REPLACE_TRIES - 1:
+                    raise
+                time.sleep(0.05)
+    except OSError as exc:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+        raise DatasetError(f"the dataset registry could not be saved ({exc.__class__.__name__}); "
+                           "nothing changed — try again") from None
+    finally:
+        _snapshot = (None, None, None)
 
 
 def _entry(data, db_id):
     return next((e for e in (data or {}).get("databases", []) if e["id"] == db_id), None)
+
+
+# --------------------------------------------------------------------------- #
+#  Opening a database without ever creating one                                #
+# --------------------------------------------------------------------------- #
+def open_readonly(path) -> sqlite3.Connection:
+    """A read-only connection to an EXISTING database file (plain path + query_only, so a
+    UNC / network data folder works too). Raises DatasetError for a missing file."""
+    p = Path(path)
+    if not p.is_file():
+        raise DatasetError(f"{p.name} is missing")
+    conn = sqlite3.connect(str(p))
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA query_only = ON")
+    return conn
+
+
+def open_existing(path) -> sqlite3.Connection:
+    """A writable connection to an EXISTING database file; never creates one."""
+    from . import db
+    p = Path(path)
+    if not p.is_file():
+        raise DatasetError(f"{p.name} is missing")
+    return db.connect(p)
+
+
+def is_nest_database(path) -> bool:
+    try:
+        conn = open_readonly(path)
+    except DatasetError:
+        return False
+    try:
+        return conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'listings'"
+                            ).fetchone() is not None
+    except sqlite3.Error:
+        return False
+    finally:
+        conn.close()
 
 
 # --------------------------------------------------------------------------- #
@@ -166,28 +259,35 @@ def _entry(data, db_id):
 def active_path() -> Path:
     """The file every un-pinned connection opens: ``NEST_DB_PATH`` when set; else the
     registry's active database; else (no registry, an unreadable one, or a missing active
-    file) ``config.DB_PATH`` — the pre-G17 database, with the problem shown on every page."""
+    file) ``DB_PATH`` — the pre-G17 database, with the problem shown on every page."""
     if env_pinned():
         return default_path()
-    data, problem = _load()
+    data, _ = _load()
     if data is None:
         return default_path()
     path = _resolve_file(_entry(data, data["active"])["file"])
     return path if path.exists() else default_path()
 
 
-def problem() -> Optional[str]:
-    """Why the registry is not being followed (shown as a banner), or None."""
+def problem_state() -> dict:
+    """``{kind, text}`` — kind 'registry' (unreadable: every action is refused) or 'missing'
+    (the active file is gone: switching to another dataset still works) — or {} when fine."""
     if env_pinned():
-        return None
+        return {}
     data, prob = _load()
     if prob:
-        return prob + "; Nest is using nest.db until it is fixed"
+        return {"kind": "registry", "text": prob + "; Nest is using nest.db until it is fixed"}
     if data is not None:
         e = _entry(data, data["active"])
         if not _resolve_file(e["file"]).exists():
-            return f"the active database file '{e['file']}' is missing; Nest is using nest.db"
-    return None
+            return {"kind": "missing",
+                    "text": f"the active dataset's file '{e['file']}' is missing; Nest is using nest.db"}
+    return {}
+
+
+def problem() -> Optional[str]:
+    """Why the registry is not being followed (shown as a banner), or None."""
+    return problem_state().get("text")
 
 
 def entry_for_path(path) -> Optional[dict]:
@@ -205,7 +305,7 @@ def label_for_path(path) -> str:
     if e:
         return e["label"]
     if Path(path).resolve() == default_path().resolve():
-        return MAIN_LABEL
+        return UNREADABLE_LABEL if problem_state().get("kind") == "registry" else MAIN_LABEL
     return Path(path).name
 
 
@@ -226,26 +326,51 @@ def nav_state() -> dict:
     """What the navigation chip shows on every page (R6)."""
     from . import db
     path = db.active_path()
-    return {"label": label_for_path(path), "pinned": env_pinned(), "problem": problem()}
+    return {"label": label_for_path(path), "id": current_id(), "pinned": env_pinned(),
+            "problem": problem()}
+
+
+def registered_paths() -> list:
+    """Every database file this Nest knows (just the active one without a registry)."""
+    data, _ = _load()
+    if data is None or env_pinned():
+        from . import db
+        return [db.active_path()]
+    return [_resolve_file(e["file"]) for e in data["databases"]]
+
+
+def sum_over_datasets(sql, params=()) -> float:
+    """Sum one scalar query over every known database, read-only; an unreadable database
+    counts 0 (used where a bound must hold across datasets, e.g. the Google call cap)."""
+    total = 0.0
+    for p in registered_paths():
+        try:
+            conn = open_readonly(p)
+        except DatasetError:
+            continue
+        try:
+            row = conn.execute(sql, params).fetchone()
+            total += float((row[0] if row else 0) or 0)
+        except sqlite3.Error:
+            pass
+        finally:
+            conn.close()
+    return total
 
 
 # --------------------------------------------------------------------------- #
 #  Reading a database without changing it                                       #
 # --------------------------------------------------------------------------- #
-def _ro_uri(path) -> str:
-    return Path(path).resolve().as_uri() + "?mode=ro"
-
-
 def stats(path) -> dict:
     """Listing counts, last capture and size of one database, read-only."""
     p = Path(path)
-    out = {"exists": p.exists(), "size_mb": None, "listings": None, "active_listings": None,
-           "last_seen": None, "first_seen": None, "spend": None}
+    out = {"exists": p.is_file(), "size_mb": None, "listings": None, "active_listings": None,
+           "last_seen": None, "first_seen": None, "spend": None, "unreadable": False}
     if not out["exists"]:
         return out
     out["size_mb"] = round(p.stat().st_size / 1_048_576, 1)
     try:
-        conn = sqlite3.connect(_ro_uri(p), uri=True)
+        conn = open_readonly(p)
         try:
             out["listings"] = conn.execute("SELECT COUNT(*) FROM listings").fetchone()[0]
             out["active_listings"] = conn.execute(
@@ -260,36 +385,43 @@ def stats(path) -> dict:
                 out["spend"] = {"cost": float(row[0] or 0), "calls": int(row[1] or 0)}
         finally:
             conn.close()
-    except sqlite3.Error:
+    except (sqlite3.Error, DatasetError):
         out["unreadable"] = True
     return out
 
 
 def listing() -> dict:
     """Everything the Datasets page shows: the registry's databases (or the single
-    unregistered one) with their stats, which is active, and why switching is off."""
+    unregistered one) with their stats, which one the registry names active, which one is
+    serving as a fallback, and why switching is off."""
     from . import db
-    active = db.active_path().resolve()
+    serving = db.active_path().resolve()
     data, _ = _load()
     rows = []
     if data is None:
-        rows.append({"id": MAIN_ID, "label": MAIN_LABEL, "file": _relative(default_path()),
-                     "created_at": None, "note": "", "path": default_path()})
+        rows.append({"id": MAIN_ID, "label": label_for_path(default_path()),
+                     "file": _relative(default_path()), "created_at": None, "note": "",
+                     "path": default_path()})
     else:
         for e in data["databases"]:
             rows.append({**e, "path": _resolve_file(e["file"])})
     for r in rows:
-        r["active"] = Path(r["path"]).resolve() == active
+        r["active"] = (r["id"] == data["active"]) if data is not None else True
+        r["serving"] = Path(r["path"]).resolve() == serving
         r.update(stats(r["path"]))
+    state = problem_state()
     return {"databases": rows, "registered": data is not None, "pinned": env_pinned(),
-            "problem": problem()}
+            "problem": state.get("text"), "problem_kind": state.get("kind")}
 
 
 # --------------------------------------------------------------------------- #
 #  Labels                                                                       #
 # --------------------------------------------------------------------------- #
 def clean_label(label) -> str:
-    s = re.sub(r"[\x00-\x1f\x7f]", "", str(label or ""))
+    """A safe, visibly distinct name: NFKC-normalized, control and invisible format
+    characters (zero-width, bidi) removed, whitespace collapsed, 1..60 characters."""
+    s = unicodedata.normalize("NFKC", str(label or ""))
+    s = "".join(ch for ch in s if unicodedata.category(ch) not in ("Cc", "Cf"))
     s = re.sub(r"\s+", " ", s).strip()
     if not s:
         raise DatasetError("a database needs a name")
@@ -298,10 +430,20 @@ def clean_label(label) -> str:
     return s
 
 
+def _same_label(a, b) -> bool:
+    return a.casefold() == b.casefold()
+
+
 def _slug(label, taken) -> str:
     base = re.sub(r"[^a-z0-9]+", "-", label.lower()).strip("-")[:40] or "dataset"
     slug, n = base, 2
-    while slug in taken or slug == MAIN_ID or (data_dir() / DIR_NAME / f"{slug}.db").exists():
+
+    def used(s):
+        d = data_dir() / DIR_NAME
+        return (s in taken or s == MAIN_ID or (d / f"{s}.db").exists()
+                or (d / f"{s}.db.partial").exists())
+
+    while used(slug):
         slug, n = f"{base}-{n}", n + 1
     return slug
 
@@ -316,24 +458,32 @@ def _month(iso) -> Optional[tuple]:
 
 def default_labels(path=None) -> dict:
     """Suggested names: 'Archive · Jul–Oct 2026' from the database's own capture dates, and
-    'Working · from Oct 2026' for the new one (this month, UTC)."""
+    'Working · from Oct 2026' for the new one (this month, UTC) — suffixed when taken."""
     from . import db
     st = stats(path or db.active_path())
     a, b = _month(st.get("first_seen")), _month(st.get("last_seen"))
     now = datetime.now(timezone.utc)
     if a and b:
-        span = (f"{_MONTHS[a[1] - 1]}–{_MONTHS[b[1] - 1]} {b[0]}" if a[0] == b[0]
-                else f"{_MONTHS[a[1] - 1]} {a[0]}–{_MONTHS[b[1] - 1]} {b[0]}")
         if a == b:
             span = f"{_MONTHS[a[1] - 1]} {a[0]}"
+        elif a[0] == b[0]:
+            span = f"{_MONTHS[a[1] - 1]}–{_MONTHS[b[1] - 1]} {b[0]}"
+        else:
+            span = f"{_MONTHS[a[1] - 1]} {a[0]}–{_MONTHS[b[1] - 1]} {b[0]}"
         archive = f"Archive · {span}"
     else:
         archive = f"Archive · until {_MONTHS[now.month - 1]} {now.year}"
-    return {"archive": archive, "new": f"Working · from {_MONTHS[now.month - 1]} {now.year}"}
+    new = f"Working · from {_MONTHS[now.month - 1]} {now.year}"
+    data, _ = _load()
+    taken = [e["label"] for e in (data or {}).get("databases", [])]
+    base, n = new, 2
+    while any(_same_label(new, t) for t in taken):
+        new, n = f"{base} ({n})", n + 1
+    return {"archive": archive, "new": new}
 
 
 # --------------------------------------------------------------------------- #
-#  Changing the registry (all under one lock)                                   #
+#  Changing the registry                                                        #
 # --------------------------------------------------------------------------- #
 def _refuse_if_pinned():
     if env_pinned():
@@ -341,26 +491,26 @@ def _refuse_if_pinned():
 
 
 def ensure_registry() -> dict:
-    """The registry, creating it on the first dataset action by registering today's
-    database as 'main'. An unreadable registry is never overwritten (nothing is lost)."""
+    """A writable COPY of the registry, creating the file on the first dataset action by
+    registering today's database as 'main'. An unreadable registry is never overwritten."""
     with _lock:
         _refuse_if_pinned()
         data, prob = _load()
         if prob:
             raise DatasetError(f"{prob} — fix or move {REGISTRY_NAME} by hand; Nest will not overwrite it")
         if data is None:
-            data = {"version": 1, "active": MAIN_ID, "databases": [{
+            _save({"version": 1, "active": MAIN_ID, "databases": [{
                 "id": MAIN_ID, "label": MAIN_LABEL, "file": _relative(default_path()),
-                "created_at": utcnow_iso(), "note": "the original database"}]}
-            _save(data)
-            data, _ = _load()
-        return data
+                "created_at": utcnow_iso(), "note": "the original database"}]})
+            data, prob = _load()
+            if data is None:
+                raise DatasetError(f"the new registry could not be read back ({prob})")
+        return _writable(data)
 
 
 def _log(path, summary, payload=None) -> None:
-    """One append-only decision_log entry in the database at ``path`` (I6)."""
-    from . import db
-    conn = db.connect(path)
+    """One append-only decision_log entry in the EXISTING database at ``path`` (I6)."""
+    conn = open_existing(path)
     try:
         conn.execute("INSERT INTO decision_log (event_type, summary, listing_id, payload, created_at) "
                      "VALUES (?,?,?,?,?)", ("dataset", summary[:500], None,
@@ -370,65 +520,174 @@ def _log(path, summary, payload=None) -> None:
         conn.close()
 
 
-def copy_config(src, dst) -> dict:
-    """Copy preferences and settings from database ``src`` into ``dst`` (R7), except the
-    settings that record ``src``'s own history (PER_DATABASE_SETTINGS). ``src`` is opened
-    read-only. Returns the counts copied."""
-    from . import db
-    s = sqlite3.connect(_ro_uri(src), uri=True)
-    s.row_factory = sqlite3.Row
+def _get_setting(conn, key):
+    row = conn.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
+    if row is None:
+        return None
     try:
-        prefs = [dict(r) for r in s.execute("SELECT * FROM preferences ORDER BY id")]
-        settings = [(r["key"], r["value"]) for r in s.execute("SELECT key, value FROM settings")
+        return json.loads(row[0])
+    except (TypeError, ValueError):
+        return row[0]
+
+
+def _set_setting(conn, key, value) -> None:
+    conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)", (key, json.dumps(value)))
+
+
+def read_config(src) -> dict:
+    """The preferences and copyable settings of database ``src`` (read-only)."""
+    conn = open_readonly(src)
+    try:
+        prefs = [dict(r) for r in conn.execute("SELECT * FROM preferences ORDER BY id")]
+        settings = [(r["key"], r["value"]) for r in conn.execute("SELECT key, value FROM settings")
                     if r["key"] not in PER_DATABASE_SETTINGS]
     finally:
-        s.close()
-    d = db.connect(dst)
+        conn.close()
+    return {"preferences": prefs, "settings": settings}
+
+
+def write_config(dst_conn, config) -> dict:
+    cols = [r["name"] for r in dst_conn.execute("PRAGMA table_info(preferences)")]
+    for p in config["preferences"]:
+        use = [c for c in cols if c in p]
+        dst_conn.execute(f"INSERT OR REPLACE INTO preferences ({', '.join(use)}) VALUES "
+                         f"({', '.join('?' for _ in use)})", [p[c] for c in use])
+    dst_conn.executemany("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)", config["settings"])
+    return {"preferences": len(config["preferences"]), "settings": len(config["settings"])}
+
+
+def copy_config(src, dst) -> dict:
+    """Copy preferences and settings from database ``src`` into the existing ``dst`` (R7),
+    except the settings that record ``src``'s own history (PER_DATABASE_SETTINGS)."""
+    cfg = read_config(src)
+    conn = open_existing(dst)
     try:
-        cols = [r["name"] for r in d.execute("PRAGMA table_info(preferences)")]
-        for p in prefs:
-            use = [c for c in cols if c in p]
-            d.execute(f"INSERT OR REPLACE INTO preferences ({', '.join(use)}) VALUES "
-                      f"({', '.join('?' for _ in use)})", [p[c] for c in use])
-        d.executemany("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)", settings)
-        d.commit()
+        out = write_config(conn, cfg)
+        conn.commit()
     finally:
-        d.close()
-    return {"preferences": len(prefs), "settings": len(settings)}
+        conn.close()
+    return out
+
+
+def _max_ids(exclude=None) -> dict:
+    """The highest id of each ALIGNED_TABLES table across every known database."""
+    out = {t: 0 for t in ALIGNED_TABLES}
+    seen = set()
+    for p in registered_paths() + [default_path()]:
+        rp = Path(p).resolve()
+        if rp in seen or (exclude is not None and rp == Path(exclude).resolve()):
+            continue
+        seen.add(rp)
+        try:
+            conn = open_readonly(p)
+        except DatasetError:
+            continue
+        try:
+            for t in ALIGNED_TABLES:
+                try:
+                    row = conn.execute(f"SELECT MAX(id) FROM {t}").fetchone()
+                    out[t] = max(out[t], int(row[0] or 0))
+                except sqlite3.Error:
+                    pass
+        finally:
+            conn.close()
+    return out
+
+
+def align_sequences(conn, path) -> dict:
+    """Raise this database's id sequences above every other known database's highest id
+    (never lowers one), so ids stay unique across datasets and a page from another dataset
+    can never act on a different listing here. Returns the sequences set."""
+    tops = _max_ids(exclude=path)
+    changed = {}
+    for t in ALIGNED_TABLES:
+        own = conn.execute(f"SELECT COALESCE(MAX(id), 0) FROM {t}").fetchone()[0]
+        seq = conn.execute("SELECT seq FROM sqlite_sequence WHERE name = ?", (t,)).fetchone()
+        current = max(int(own or 0), int(seq[0]) if seq else 0)
+        if tops[t] > current:
+            if seq:
+                conn.execute("UPDATE sqlite_sequence SET seq = ? WHERE name = ?", (tops[t], t))
+            else:
+                conn.execute("INSERT INTO sqlite_sequence (name, seq) VALUES (?, ?)", (t, tops[t]))
+            changed[t] = tops[t]
+    return changed
+
+
+def ensure_identity(conn) -> str:
+    """This database's own, never-copied identity (used by the hub-sync feed)."""
+    uid = _get_setting(conn, "dataset_uid")
+    if not uid:
+        uid = uuid.uuid4().hex
+        _set_setting(conn, "dataset_uid", uid)
+    return uid
 
 
 def create_database(label, actor="the maker", make_active=False, source=None) -> dict:
     """A new, empty database with the active database's preferences and settings (R7),
-    registered under a fresh id in ``databases/``; optionally made active. Never
-    overwrites a file. Returns the new registry entry."""
+    registered under a fresh id in ``databases/``; optionally made active. Everything is
+    checked before anything is written; the file is built as ``<id>.db.partial`` and renamed
+    into place only when complete, so a failure leaves nothing registered or half-made.
+    Returns the new registry entry."""
     from . import db
+    from .vision import jobs
+
     with _lock:
         _refuse_if_pinned()
         label = clean_label(label)
         data = ensure_registry()
-        if any(e["label"].lower() == label.lower() for e in data["databases"]):
+        if any(_same_label(e["label"], label) for e in data["databases"]):
             raise DatasetError(f"a database named '{label}' already exists")
+        if make_active and jobs.running():
+            raise DatasetError("a background vision job is running — create the dataset after it stops")
         src = Path(source) if source else db.active_path()
-        new_id = _slug(label, {e["id"] for e in data["databases"]})
-        path = data_dir() / DIR_NAME / f"{new_id}.db"
-        if path.exists():
-            raise DatasetError(f"{path.name} already exists; nothing was changed")
-        path.parent.mkdir(parents=True, exist_ok=True)
-        db.init_db(path)
-        copied = copy_config(src, path)
+        cfg = read_config(src)                                  # read before writing anything
         src_label = label_for_path(src)
-        entry = {"id": new_id, "label": label, "file": _relative(path), "created_at": utcnow_iso(),
+        new_id = _slug(label, {e["id"] for e in data["databases"]})
+        final = data_dir() / DIR_NAME / f"{new_id}.db"
+        partial = final.with_name(final.name + ".partial")
+        final.parent.mkdir(parents=True, exist_ok=True)
+        created_at = utcnow_iso()
+        try:
+            db.init_db(partial)
+            conn = db.connect(partial)
+            try:
+                copied = write_config(conn, cfg)
+                ensure_identity(conn)
+                _set_setting(conn, "sync_not_before", created_at)
+                align_sequences(conn, partial)
+                conn.execute("INSERT INTO decision_log (event_type, summary, listing_id, payload, created_at) "
+                             "VALUES (?,?,?,?,?)", ("dataset", (
+                                 f"Dataset '{label}' created by {actor}; {copied['preferences']} preferences and "
+                                 f"{copied['settings']} settings copied from '{src_label}'. No listings; the hub "
+                                 f"sync only pulls listings first captured after {created_at}.")[:500], None,
+                                 json.dumps({"action": "create", "id": new_id, "copied": copied,
+                                             "source": src_label}), created_at))
+                conn.commit()
+            finally:
+                conn.close()
+            os.replace(partial, final)
+        except BaseException:
+            try:
+                partial.unlink()
+            except OSError:
+                pass
+            raise
+        entry = {"id": new_id, "label": label, "file": _relative(final), "created_at": created_at,
                  "note": f"created by {actor}; preferences and settings copied from '{src_label}'"}
         data = ensure_registry()
         data["databases"].append(entry)
         _save(data)
-        _log(path, f"Dataset '{label}' created by {actor}; {copied['preferences']} preferences and "
-                   f"{copied['settings']} settings copied from '{src_label}'. No listings.",
-             {"action": "create", "id": new_id, "copied": copied, "source": src_label})
-        _log(src, f"Dataset '{label}' was created by {actor} from this database's preferences and settings.",
-             {"action": "created-from-here", "id": new_id})
+        try:
+            _log(src, f"Dataset '{label}' was created by {actor} from this database's preferences and settings.",
+                 {"action": "created-from-here", "id": new_id})
+        except (DatasetError, sqlite3.Error):
+            pass
     if make_active:
-        switch_database(new_id, actor=actor)
+        try:
+            switch_database(new_id, actor=actor)
+        except DatasetError as exc:
+            raise DatasetError(f"created '{label}' but did not switch to it: {exc} — use 'Use this one' "
+                               "when ready") from None
     return entry
 
 
@@ -440,7 +699,7 @@ def rename_database(db_id, label, actor="the maker") -> dict:
         e = _entry(data, db_id)
         if e is None:
             raise DatasetError("no such database")
-        if any(o["label"].lower() == label.lower() and o["id"] != db_id for o in data["databases"]):
+        if any(_same_label(o["label"], label) and o["id"] != db_id for o in data["databases"]):
             raise DatasetError(f"a database named '{label}' already exists")
         old = e["label"]
         if old == label:
@@ -449,83 +708,127 @@ def rename_database(db_id, label, actor="the maker") -> dict:
         _save(data)
         path = _resolve_file(e["file"])
         if path.exists():
-            _log(path, f"Dataset renamed by {actor}: '{old}' -> '{label}'.",
-                 {"action": "rename", "id": db_id, "from": old, "to": label})
+            try:
+                _log(path, f"Dataset renamed by {actor}: '{old}' -> '{label}'.",
+                     {"action": "rename", "id": db_id, "from": old, "to": label})
+            except (DatasetError, sqlite3.Error):
+                pass
         return e
 
 
 def prepare(path) -> dict:
     """Bring a database up to date before it becomes active: the schema plus the
     marker-gated G15.3 and G16 migrations, each with its own safety backup, run exactly as
-    on the live database at start-up; missing default settings are seeded. Never raises
-    for a migration (they log and retry next time)."""
+    on the live database at start-up; missing default settings are seeded; its identity is
+    set and its id sequences are raised above every other dataset's. Never raises for a
+    migration (they log and retry next time); raises DatasetError for a file that is not a
+    readable Nest database."""
     from . import db, services
     from .repository import Repository
     from .seed import ensure_seeded
 
+    if not is_nest_database(path):
+        raise DatasetError(f"{Path(path).name} is not a readable Nest database")
     with db.pinned(path):
         repo = Repository()
         ensure_seeded(repo)
         g153 = services.run_g15_3_startup(repo)
         g16 = services.run_g16_startup(repo)
-    return {"g15_3": g153, "g16": g16}
+        conn = db.connect(path)
+        try:
+            ensure_identity(conn)
+            aligned = align_sequences(conn, path)
+            conn.commit()
+        finally:
+            conn.close()
+    return {"g15_3": g153, "g16": g16, "aligned": aligned}
 
 
 def switch_database(db_id, actor="the maker") -> dict:
     """Make ``db_id`` the ONE active database for everyone (R2). Refused while a background
-    vision job runs (it is writing to the current database), for a missing file, or when
-    NEST_DB_PATH pins the database. The target is prepared first; the switch is logged in
-    BOTH databases. Returns ``{from, to, prepared}``."""
+    vision job runs, for a missing or unreadable file, or when NEST_DB_PATH pins the
+    database. The target is prepared OUTSIDE the registry lock (so other requests never
+    wait on its migrations), then everything is re-checked and the switch is saved and
+    logged in BOTH databases. Returns ``{from, to, prepared}``."""
     from .vision import jobs
 
-    with _lock:
+    def check():
         _refuse_if_pinned()
         data = ensure_registry()
         target = _entry(data, db_id)
         if target is None:
             raise DatasetError("no such database")
         path = _resolve_file(target["file"])
-        if not path.exists():
+        if not path.is_file():
             raise DatasetError(f"the file of '{target['label']}' is missing; it cannot be switched to")
+        if jobs.running():
+            raise DatasetError(f"a background vision job is running on '{jobs.dataset_label() or 'a dataset'}' "
+                               "— stop it or let it finish, then switch")
+        return data, target, path
+
+    with _lock:
+        data, target, path = check()
         if data["active"] == db_id:
             return {"from": target["label"], "to": target["label"], "prepared": None, "noop": True}
-        if jobs.running():
-            raise DatasetError("a background vision job is running on the current database — "
-                               "stop it or let it finish, then switch")
+    prepared = prepare(path)
+    with _lock:
+        data, target, path = check()
+        if data["active"] == db_id:
+            return {"from": target["label"], "to": target["label"], "prepared": prepared, "noop": True}
         current = _entry(data, data["active"])
-        prepared = prepare(path)
-        data = ensure_registry()
         data["active"] = db_id
         _save(data)
         summary = f"Active dataset switched by {actor}: '{current['label']}' -> '{target['label']}'."
         payload = {"action": "switch", "from": current["id"], "to": db_id}
-        _log(path, summary, payload)
-        cur_path = _resolve_file(current["file"])
-        if cur_path.exists():
-            _log(cur_path, summary, payload)
+        for p in (path, _resolve_file(current["file"])):
+            try:
+                _log(p, summary, payload)
+            except (DatasetError, sqlite3.Error):
+                pass
         return {"from": current["label"], "to": target["label"], "prepared": prepared}
 
 
 def archive_and_start_new(archive_label, new_label, actor="the maker") -> dict:
-    """R8 in one step: a safety backup of the active database, its label changed to
-    ``archive_label``, then a new database (``new_label``) with the copied preferences and
-    settings made active. Nothing is moved or deleted."""
-    from . import db, services
+    """R8 in one step. Everything is checked FIRST (names distinct and free, no vision job,
+    the active file present); then a safety backup of the active database, a new database
+    (``new_label``) with its preferences and settings, the switch to it, and only after the
+    switch has succeeded the old database's new name (``archive_label``). Nothing is moved
+    or deleted; a refusal changes nothing."""
+    from . import services
+    from .vision import jobs
 
     with _lock:
         _refuse_if_pinned()
         archive_label, new_label = clean_label(archive_label), clean_label(new_label)
+        if _same_label(archive_label, new_label):
+            raise DatasetError("the archive and the new dataset need different names")
         data = ensure_registry()
         current = _entry(data, data["active"])
+        if any(_same_label(e["label"], new_label) for e in data["databases"]):
+            raise DatasetError(f"a database named '{new_label}' already exists")
+        if any(_same_label(e["label"], archive_label) and e["id"] != current["id"] for e in data["databases"]):
+            raise DatasetError(f"a database named '{archive_label}' already exists")
+        if jobs.running():
+            raise DatasetError("a background vision job is running — archive after it stops")
         cur_path = _resolve_file(current["file"])
-        conn = db.connect(cur_path)
+        if not cur_path.is_file():
+            raise DatasetError(f"the active dataset's file '{current['file']}' is missing; nothing was archived")
+        conn = open_existing(cur_path)
         try:
             backup = services.backup_database(conn, f"{current['id']}-archive")
         finally:
             conn.close()
-        rename_database(current["id"], archive_label, actor=actor)
-        entry = create_database(new_label, actor=actor, make_active=True, source=cur_path)
+        entry = create_database(new_label, actor=actor, make_active=False, source=cur_path)
+    try:
+        switch_database(entry["id"], actor=actor)
+    except DatasetError as exc:
+        raise DatasetError(f"created '{new_label}' but did not switch to it ({exc}); nothing was renamed — "
+                           "use 'Use this one' when ready") from None
+    rename_database(current["id"], archive_label, actor=actor)
+    try:
         _log(cur_path, f"Archived by {actor} as '{archive_label}'; '{new_label}' is now active. "
                        f"Safety backup first: {backup['path']} ({backup['bytes']:,} bytes).",
              {"action": "archive", "new": entry["id"], "backup": backup})
-        return {"archived": archive_label, "new": entry, "backup": backup}
+    except (DatasetError, sqlite3.Error):
+        pass
+    return {"archived": archive_label, "new": entry, "backup": backup}

@@ -132,6 +132,9 @@ function postCapture(payload) {
               if (typeof data.database === "string" && data.database) {
                 out.database = data.database;
               }
+              if (typeof data.database_warning === "string" && data.database_warning) {
+                out.database_warning = data.database_warning;   // the dataset registry needs attention
+              }
               return out;
             }
             return { ok: true };

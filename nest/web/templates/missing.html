@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block title %}Not in this dataset{% endblock %}
+{% block content %}
+{# G17: listing numbers are unique across datasets, so a link from another dataset lands here
+   instead of silently opening a different place (I2). #}
+<div class="page-head">
+  <h1>Listing #{{ listing_id }} is not in &ldquo;{{ dataset_label }}&rdquo;</h1>
+  <p class="sub">Nest is using the dataset &ldquo;{{ dataset_label }}&rdquo; for everyone. This listing may belong
+    to another dataset &mdash; switch to it under <a href="/preferences/databases">Datasets</a> to see it.</p>
+</div>
+<p><a class="btn ghost" href="/">Back to the list</a></p>
+{% endblock %}

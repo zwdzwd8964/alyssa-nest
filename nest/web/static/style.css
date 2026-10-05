@@ -470,8 +470,8 @@ i.mk.anchor { background: #2B2724; }
 }
 .tellmaker:hover { border-color: var(--swatch); color: var(--swatch); text-decoration: none; }
 /* G17: the active dataset chip (always shown) + the Datasets page */
-.util { display: flex; align-items: center; gap: 8px; }
-.dbchip { display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 999px;
+.dbchip + .util { margin-left: 0; }
+.dbchip { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 999px;
   background: #f3efe6; border: 1px solid var(--line); color: var(--ink); font-size: .8rem; white-space: nowrap;
   max-width: 260px; overflow: hidden; text-overflow: ellipsis; }
 .dbchip .k { color: var(--muted); font-size: .72rem; text-transform: uppercase; letter-spacing: .04em; }
@@ -486,6 +486,17 @@ i.mk.anchor { background: #2B2724; }
   font-size: .72rem; font-weight: 700; }
 .dsmissing { color: var(--red); font-weight: 600; }
 .dsact form { display: inline-block; margin: 0 6px 4px 0; }
+.dswrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+@media (max-width: 880px) and (min-width: 721px) { .dbchip { max-width: 180px; } }
+@media (max-width: 720px) {
+  .tier1 { flex-wrap: wrap; }
+  .dbchip { order: 3; flex-basis: 100%; max-width: none; margin-left: 0; justify-content: flex-start; }
+  .dbchip + .util { margin-left: auto; }
+}
+@media (max-width: 640px) {
+  .dstable .dsopt { display: none; }
+  .dstable th, .dstable td { padding: 6px 6px; }
+}
 .dsrename summary { cursor: pointer; color: var(--muted); font-size: .8rem; }
 .dsform { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; }
 .dsform label { display: flex; flex-direction: column; gap: 4px; font-size: .82rem; min-width: 220px; }
@@ -578,8 +589,7 @@ i.mk.anchor { background: #2B2724; }
   .tier1 { padding: 10px 16px; gap: 10px; }
   .tier2 { padding: 0 16px; }
   .tellmaker .lbl { display: none; }
-  .dbchip { max-width: 120px; padding: 5px 9px; }
-  .dbchip .k { display: none; }
+  .dbchip { padding: 4px 10px; }
   .groups .group { font-size: .74rem; padding: 6px 8px 9px; letter-spacing: .03em; }
 }
 

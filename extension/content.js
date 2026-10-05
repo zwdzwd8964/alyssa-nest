@@ -210,9 +210,15 @@
           }
           // G17 (1.3.0): name the dataset it went into, so a capture never lands unseen.
           if (resp.database) {
-            label += " · " + String(resp.database).slice(0, 40);
+            var dsName = String(resp.database);
+            label += " · " + (dsName.length > 60 ? dsName.slice(0, 59) + "…" : dsName);
           }
-          showToast(label, false);
+          if (resp.database_warning) {
+            // The server could not read its dataset list: say so, in the error style.
+            showToast(label + " — " + String(resp.database_warning).slice(0, 160), true);
+          } else {
+            showToast(label, false);
+          }
           console.debug("[Nest] captured", kind, "->", resp);
         } else {
           // Server unreachable or returned an error. Fail quietly on-page;

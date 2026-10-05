@@ -9,7 +9,10 @@ from __future__ import annotations
 
 import json
 import os
+import secrets
+import sqlite3
 import time
+from html import escape as html_escape
 from contextlib import asynccontextmanager
 from math import ceil
 from typing import Optional
@@ -19,6 +22,7 @@ from fastapi import FastAPI, Query, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
+from starlette.concurrency import run_in_threadpool
 
 from .. import databases, db, services, suggestions
 from ..config import APP_NAME, BASE_DIR, DATA_DIR, STATIC_DIR, TEMPLATES_DIR, get_secret
@@ -122,6 +126,7 @@ def build_bookmarklet(endpoint: str, token: Optional[str] = None) -> str:
         ".then(function(j){var a=(j&&j.added!=null)?j.added:'?';var e=(j&&j.enriched!=null)?j.enriched:0;"
         "var t=(j&&j.total!=null)?j.total:'?';"
         "var d=(j&&j.database)?(' in “'+j.database+'”'):'';"
+        "if(j&&j.database_warning){d+=' — WARNING: '+j.database_warning;}"
         "alert('Nest captured: +'+a+' new, '+e+' enriched. Total '+t+d+'. See your Listings.');})"
         ".catch(function(err){if(got){alert('Nest capture failed: '+((err&&err.message)?err.message:err));}"
         "else{fb();}});}catch(e){fb();}})();"
@@ -270,12 +275,44 @@ async def access_gate(request: Request, call_next):
     return resp
 
 
+# G17 review: a page carries the dataset it was rendered from (base.html adds ``_ds`` to every
+# POST form and an X-Nest-Dataset header to htmx / fetch calls). These paths act on the dataset
+# by design (captures, the dataset switch itself, logging in, a note to the maker) and are exempt.
+_DATASET_EXEMPT = ("/capture", "/preferences/databases", "/login", "/logout", "/suggestions")
+
+
+def _stale_dataset(request: Request, page_ds: str) -> Response:
+    """A write sent from a page of another dataset: refused, nothing saved (I2)."""
+    now = databases.current_label()
+    text = (f"The dataset changed to '{now}' since this page was loaded, so nothing was saved. "
+            "Reload the page and try again.")
+    if auth.wants_html(request):
+        from urllib.parse import urlsplit
+        ref = urlsplit(request.headers.get("referer") or "/")
+        back = auth.safe_next(ref.path + (("?" + ref.query) if ref.query else ""))
+        body = ("<!doctype html><meta charset='utf-8'><title>Dataset changed</title>"
+                "<link rel='stylesheet' href='/static/style.css'><main style='padding:24px'>"
+                f"<div class='banner blocked'>{html_escape(text)}</div>"
+                f"<p><a href='{html_escape(back)}'>Back to the page</a> &middot; "
+                "<a href='/preferences/databases'>Datasets</a></p></main>")
+        return HTMLResponse(body, status_code=409)
+    return JSONResponse({"ok": False, "error": text, "dataset": now}, status_code=409)
+
+
 @app.middleware("http")
 async def pin_dataset(request: Request, call_next):
     """G17: resolve the active database ONCE per request and pin it for the request's whole
     duration (contextvars reach the endpoint and its worker thread), so a switch made by
-    someone else mid-request can never split one capture across two databases."""
+    someone else mid-request can never split one capture across two databases. A write sent
+    from a page that was rendered from ANOTHER dataset is refused before it reaches a route,
+    so it can never act on a different apartment that happens to share an id."""
     with db.pinned(db.active_path()):
+        if request.method not in ("GET", "HEAD", "OPTIONS"):
+            path = request.url.path
+            page_ds = request.query_params.get("_ds") or request.headers.get("x-nest-dataset")
+            if page_ds and not any(path == p or path.startswith(p + "/") for p in _DATASET_EXEMPT):
+                if page_ds != databases.current_id():
+                    return _stale_dataset(request, page_ds)
         return await call_next(request)
 
 
@@ -966,7 +1003,9 @@ def listing_detail(request: Request, listing_id: int, fb: str = ""):
     r = repo()
     listing = r.get_listing(listing_id)
     if listing is None:
-        return RedirectResponse("/", status_code=303)
+        # G17: ids are unique across datasets, so a link from another dataset lands here.
+        return templates.TemplateResponse(request, "missing.html", _ctx(
+            request, listing_id=listing_id, dataset_label=databases.current_label()), status_code=404)
     score = r.latest_score(listing_id)
     from ..vision import present as _present
     from . import chips as _chips
@@ -1129,6 +1168,9 @@ async def capture(request: Request):
         "total": result["total"], "parsed": result["parsed"],
         "database": databases.current_label(),          # G17: which dataset it went into (R3)
     })
+    warning = databases.problem()
+    if warning:                                          # G17 review: never land unseen (I2)
+        resp = JSONResponse({**json.loads(resp.body), "database_warning": warning})
     return _apply_capture_cors(resp, request)
 
 
@@ -1195,7 +1237,15 @@ def export_feed(since: int = 0, limit: int = 500):
     listings = r.list_listings_after(since, min(int(limit or 500), 1000))
     out = [services.export_listing(l) for l in listings]
     max_id = max((l.id for l in listings), default=int(since))
-    return JSONResponse({"listings": out, "count": len(out), "max_id": max_id, "since": int(since)})
+    # G17: name the dataset served, so a pulling instance notices when the hub switches.
+    conn = r._conn()
+    try:
+        uid = databases.ensure_identity(conn)
+        conn.commit()
+    finally:
+        conn.close()
+    return JSONResponse({"listings": out, "count": len(out), "max_id": max_id, "since": int(since),
+                         "dataset": {"uid": uid, "label": databases.current_label()}})
 
 
 @app.get("/import", response_class=HTMLResponse)
@@ -1259,19 +1309,36 @@ def _dataset_actor(request: Request) -> str:
     return "the maker" if auth.verify(request) else "a visitor"
 
 
+# One-shot messages for the Datasets page, keyed by a random token in the redirect: a crafted
+# or stale link shows nothing (the page never echoes free text from its URL).
+_FLASH: dict = {}
+_FLASH_MAX = 200
+
+
 def _datasets_back(msg: str = "", err: str = "") -> RedirectResponse:
-    q = {k: v for k, v in (("msg", msg), ("err", err)) if v}
-    return RedirectResponse("/preferences/databases" + (("?" + urlencode(q)) if q else ""), status_code=303)
+    token = secrets.token_urlsafe(9)
+    _FLASH[token] = ("err", err[:400]) if err else ("msg", msg[:400])
+    while len(_FLASH) > _FLASH_MAX:
+        _FLASH.pop(next(iter(_FLASH)))
+    return RedirectResponse("/preferences/databases?" + urlencode({"f": token}), status_code=303)
+
+
+def _dataset_failure(exc: Exception) -> str:
+    if isinstance(exc, databases.DatasetError):
+        return str(exc)
+    return f"the dataset action failed ({exc.__class__.__name__}: {str(exc)[:120]}); see the log"
 
 
 @app.get("/preferences/databases", response_class=HTMLResponse)
-def datasets_page(request: Request, msg: str = "", err: str = ""):
+def datasets_page(request: Request, f: str = ""):
     from ..vision import jobs
 
+    kind, text = _FLASH.pop(f, (None, None)) if f else (None, None)
     state = databases.listing()
     return templates.TemplateResponse(request, "databases.html", _ctx(
-        request, state=state, defaults=databases.default_labels(), msg=msg[:300], err=err[:300],
-        job_running=jobs.running()))
+        request, state=state, defaults=databases.default_labels(),
+        msg=text if kind == "msg" else "", err=text if kind == "err" else "",
+        job_running=jobs.running(), job_dataset=jobs.dataset_label()))
 
 
 @app.post("/preferences/databases/switch")
@@ -1282,9 +1349,10 @@ async def datasets_switch(request: Request):
         return JSONResponse({"ok": False, "error": "cross-site request refused"}, status_code=403)
     form = await request.form()
     try:
-        out = databases.switch_database((form.get("id") or "").strip(), actor=_dataset_actor(request))
-    except databases.DatasetError as exc:
-        return _datasets_back(err=str(exc))
+        out = await run_in_threadpool(databases.switch_database, (form.get("id") or "").strip(),
+                                      actor=_dataset_actor(request))
+    except (databases.DatasetError, OSError, sqlite3.Error) as exc:
+        return _datasets_back(err=_dataset_failure(exc))
     if out.get("noop"):
         return _datasets_back(msg=f"'{out['to']}' is already active.")
     return _datasets_back(msg=f"Now using '{out['to']}' (was '{out['from']}') — for everyone.")
@@ -1293,22 +1361,24 @@ async def datasets_switch(request: Request):
 @app.post("/preferences/databases/new")
 async def datasets_new(request: Request):
     form = await request.form()
+    make_active = bool(form.get("make_active"))
     try:
-        e = databases.create_database(form.get("label"), actor=_dataset_actor(request),
-                                      make_active=bool(form.get("make_active")))
-    except databases.DatasetError as exc:
-        return _datasets_back(err=str(exc))
-    return _datasets_back(msg=f"Created '{e['label']}' with a copy of the current preferences and settings.")
+        e = await run_in_threadpool(databases.create_database, form.get("label"),
+                                    actor=_dataset_actor(request), make_active=make_active)
+    except (databases.DatasetError, OSError, sqlite3.Error) as exc:
+        return _datasets_back(err=_dataset_failure(exc))
+    return _datasets_back(msg=f"Created '{e['label']}' with a copy of the current preferences and settings"
+                              + (" and switched to it — for everyone." if make_active else "."))
 
 
 @app.post("/preferences/databases/rename")
 async def datasets_rename(request: Request):
     form = await request.form()
     try:
-        e = databases.rename_database((form.get("id") or "").strip(), form.get("label"),
-                                      actor=_dataset_actor(request))
-    except databases.DatasetError as exc:
-        return _datasets_back(err=str(exc))
+        e = await run_in_threadpool(databases.rename_database, (form.get("id") or "").strip(),
+                                    form.get("label"), actor=_dataset_actor(request))
+    except (databases.DatasetError, OSError, sqlite3.Error) as exc:
+        return _datasets_back(err=_dataset_failure(exc))
     return _datasets_back(msg=f"Renamed to '{e['label']}'.")
 
 
@@ -1316,10 +1386,10 @@ async def datasets_rename(request: Request):
 async def datasets_archive(request: Request):
     form = await request.form()
     try:
-        out = databases.archive_and_start_new(form.get("archive_label"), form.get("new_label"),
-                                              actor=_dataset_actor(request))
-    except databases.DatasetError as exc:
-        return _datasets_back(err=str(exc))
+        out = await run_in_threadpool(databases.archive_and_start_new, form.get("archive_label"),
+                                      form.get("new_label"), actor=_dataset_actor(request))
+    except (databases.DatasetError, OSError, sqlite3.Error) as exc:
+        return _datasets_back(err=_dataset_failure(exc))
     return _datasets_back(msg=f"Archived as '{out['archived']}'; now using '{out['new']['label']}'. "
                               "Edit the budget under Preferences.")
 
@@ -1608,7 +1678,7 @@ async def suggestion_create(request: Request):
                    error="Add a rating, a tag, or a note before sending.")
         tmpl = "_suggestion_form.html" if hx else "suggestion_page.html"
         return templates.TemplateResponse(request, tmpl, ctx)
-    context = {"route": from_path}
+    context = {"route": from_path, "dataset": databases.current_label()}
     if lid:
         context["listing_id"] = lid
     payload = {}
@@ -1700,6 +1770,7 @@ def sync_page(request: Request):
     return templates.TemplateResponse(request, "sync.html", _ctx(
         request, hub_url=s.get("sync_hub_url", ""), last_sync_id=s.get("last_sync_id", 0),
         recent=recent, total=r.count_listings(), dataset_label=databases.current_label(),
+        sync_floor=s.get("sync_not_before"), sync_paused=s.get("sync_hub_paused"),
         hub_token_set=bool((os.environ.get("NEST_HUB_TOKEN") or "").strip())))   # G15.3: set/unset only, never the value
 
 
@@ -1711,10 +1782,11 @@ async def sync_now(request: Request):
     r = repo()
     s = r.get_settings()
     hub = (form.get("hub_url") or s.get("sync_hub_url") or "").strip()
+    follow = bool(form.get("follow"))                # G17: follow the hub's newly served dataset
     if hub:
         r.set_setting("sync_hub_url", hub)
         try:
-            services.pull_sync(r, hub, s.get("last_sync_id", 0) or 0)
+            services.pull_sync(r, hub, 0 if follow else (s.get("last_sync_id", 0) or 0), follow=follow)
         except PermissionError as exc:               # G15.3: the hub refused (401) — say what to fix
             r.log_decision(DecisionLog(
                 event_type="sync",
@@ -1905,7 +1977,7 @@ async def vision_analyze(request: Request):
         ok, _snap = jobs.start("analyze", f"#{listing_id} · {len(which)} engine(s)",
                                nphotos * len(which), run)
         if not ok:
-            qs += "&busy=1"
+            qs += "&stale=1" if _snap == "dataset-changed" else "&busy=1"
     return RedirectResponse("/develop/vision" + qs, status_code=303)
 
 
@@ -1935,7 +2007,8 @@ async def vision_eval(request: Request):
 
     ok, _snap = jobs.start("eval", f"corpus eval · {len(engines)} engines",
                            n_targets * len(engines), run)
-    return RedirectResponse("/develop/vision" + ("?busy=1" if not ok else ""), status_code=303)
+    return RedirectResponse("/develop/vision" + (("?stale=1" if _snap == "dataset-changed" else "?busy=1")
+                                                 if not ok else ""), status_code=303)
 
 
 @app.post("/develop/vision/stop")
@@ -1980,7 +2053,8 @@ async def vision_mine(request: Request):
                      new_pass=jobs.new_pass)
 
     ok, _snap = jobs.start("mine", f"mine library · {engine} · {model} · K={k}", est["survivors"], run)
-    return RedirectResponse("/develop/vision" + ("?busy=1" if not ok else ""), status_code=303)
+    return RedirectResponse("/develop/vision" + (("?stale=1" if _snap == "dataset-changed" else "?busy=1")
+                                                 if not ok else ""), status_code=303)
 
 
 @app.get("/develop/costs", response_class=HTMLResponse)
