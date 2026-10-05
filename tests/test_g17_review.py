@@ -170,6 +170,7 @@ def test_r5_sync_pauses_when_the_hub_dataset_changes_and_follows_on_request(ds, 
         {"listings": [_rec(9, "2999-01-01T00:00:00+00:00")], "dataset": {"uid": "B", "label": "Hub B"}},
         {"listings": [_rec(i, "2999-01-01T00:00:00+00:00") for i in (1, 9)], "dataset": {"uid": "B", "label": "Hub B"}},
         {"listings": [_rec(5, "2999-01-01T00:00:00+00:00")]},
+        {"listings": [_rec(5, "2999-01-01T00:00:00+00:00")]},
     ])
     r = Repository()
     assert services.pull_sync(r, "https://hub.example", 0)["added"] == 2
@@ -180,7 +181,11 @@ def test_r5_sync_pauses_when_the_hub_dataset_changes_and_follows_on_request(ds, 
     followed = services.pull_sync(r, "https://hub.example", 0, follow=True)
     assert "since=0" in calls[2] and followed["added"] == 1           # 1 already present by url
     assert not Repository().get_settings().get("sync_hub_paused")
-    assert services.pull_sync(r, "https://hub.example", 9)["added"] == 1   # a pre-G17 hub: as before
+    # Round 3: a hub that stops naming its dataset (rolled back to a pre-G17 hub) is a change too.
+    again = services.pull_sync(r, "https://hub.example", 9)
+    assert again.get("paused") and again["added"] == 0
+    assert Repository().get_settings()["sync_hub_paused"]["uid"] == ""
+    assert services.pull_sync(r, "https://hub.example", None, follow=True, follow_uid="")["added"] == 1
 
 
 def test_r5_the_export_feed_names_its_dataset(ds):
@@ -272,6 +277,7 @@ def test_r9_nest_db_path_beats_an_existing_registry(ds, monkeypatch):
 
 
 def test_r9_create_never_adopts_an_orphan_file(ds):
+    databases.ensure_registry()                   # (with no registry, a stray file is a problem: R3-7)
     d = Path(db.DATA_DIR) / databases.DIR_NAME
     d.mkdir(parents=True, exist_ok=True)
     orphan = d / "working.db"

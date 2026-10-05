@@ -1800,7 +1800,8 @@ async def sync_now(request: Request):
     if hub:
         r.set_setting("sync_hub_url", hub)
         try:
-            services.pull_sync(r, hub, None, follow=follow)
+            services.pull_sync(r, hub, None, follow=follow,
+                               follow_uid=(form.get("follow_uid") if follow else None))
         except PermissionError as exc:               # G15.3: the hub refused (401) — say what to fix
             r.log_decision(DecisionLog(
                 event_type="sync",

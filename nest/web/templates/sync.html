@@ -22,7 +22,8 @@
     &ldquo;{{ sync_paused.was }}&rdquo; before), so nothing was pulled.
     <form method="post" action="/develop/sync" style="display:inline">
       <input type="hidden" name="follow" value="1">
-      <button class="btn ghost" type="submit">Follow the hub's &ldquo;{{ sync_paused.label }}&rdquo; from its start</button>
+      <input type="hidden" name="follow_uid" value="{{ sync_paused.uid or '' }}">
+      <button class="btn ghost" type="submit">Follow the hub's &ldquo;{{ sync_paused.label }}&rdquo;{% if sync_paused.resume %} (resumes after id {{ sync_paused.resume }}){% else %} from its start{% endif %}</button>
     </form></div>
   {% endif %}
   <p class="fine">{{ total }} listing(s) here now · export cursor at id <span class="mono">{{ last_sync_id }}</span>
@@ -55,7 +56,7 @@
   var timer = null;
   if (box && form) {
     box.addEventListener('change', function () {
-      if (box.checked) { timer = setInterval(function () { form.requestSubmit(); }, 180000); }
+      if (box.checked) { timer = setInterval(function () { if (form.requestSubmit) { form.requestSubmit(); } else { form.submit(); } }, 180000); }
       else if (timer) { clearInterval(timer); timer = null; }
     });
   }

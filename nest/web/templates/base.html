@@ -324,8 +324,13 @@
       var b = document.createElement('div');
       b.className = 'banner blocked';
       b.textContent = msg;
-      var main = document.querySelector('main');
-      if (main) { main.insertBefore(b, main.firstChild); }
+      var elt = e.detail.elt, dlg = elt && elt.closest ? elt.closest('dialog[open]') : null;
+      var form = elt && elt.closest ? elt.closest('form') : null;
+      var box = dlg ? (dlg.querySelector('#modalbody') || dlg) : null;
+      if (box) { box.insertBefore(b, box.firstChild); }
+      else if (form && form.parentNode) { form.parentNode.insertBefore(b, form); }
+      else { var main = document.querySelector('main'); if (main) { main.insertBefore(b, main.firstChild); } }
+      if (b.scrollIntoView) { b.scrollIntoView({ block: 'nearest' }); }
     });
     if (!ds) { return; }
     function stamp(f) {

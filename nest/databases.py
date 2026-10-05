@@ -52,6 +52,7 @@ import threading
 import time
 import unicodedata
 import uuid
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
@@ -84,6 +85,10 @@ _READ_TRIES = 5
 ID_GAP = 1000
 
 _lock = threading.RLock()
+# Switches and archives in progress. A vision job never starts during one: between an
+# archive's create and its activation the lock is free, and a job started there would make
+# the activation refuse, leaving the archive half done.
+_changing = 0
 # An immutable snapshot (key, data, problem): readers never take the lock.
 _snapshot: tuple = (None, None, None)
 # The last registry that parsed cleanly (path, data): used only when a READ fails for a moment.
@@ -235,6 +240,10 @@ def _save(data) -> None:
                 if attempt == _REPLACE_TRIES - 1:
                     raise
                 time.sleep(0.05)
+        try:                                             # a last good copy, for a hand repair
+            p.with_name(p.name + ".bak").write_bytes(p.read_bytes())
+        except OSError:
+            pass
     except OSError as exc:
         try:
             tmp.unlink()
@@ -312,12 +321,31 @@ def problem_state() -> dict:
     data, prob = _load()
     if prob:
         return {"kind": "registry", "text": prob + "; Nest is using nest.db until it is fixed"}
+    if data is None:
+        stray = _unregistered_files()
+        if stray:
+            return {"kind": "registry",
+                    "text": (f"{REGISTRY_NAME} is missing while {len(stray)} dataset file(s) sit in "
+                             f"data/{DIR_NAME} ({', '.join(stray[:3])}); Nest is using nest.db — "
+                             f"{_restore_hint()}")}
     if data is not None:
         e = _entry(data, data["active"])
         if not _resolve_file(e["file"]).exists():
             return {"kind": "missing",
                     "text": f"the active dataset's file '{e['file']}' is missing; Nest is using nest.db"}
     return {}
+
+
+def _restore_hint() -> str:
+    bak = data_dir() / (REGISTRY_NAME + ".bak")
+    if bak.exists():
+        return f"fix {REGISTRY_NAME} by hand or restore it from {bak.name} (its last good copy)"
+    return f"fix or restore {REGISTRY_NAME} by hand"
+
+
+def _unregistered_files() -> list:
+    d = data_dir() / DIR_NAME
+    return sorted(p.name for p in d.glob("*.db")) if d.is_dir() else []
 
 
 def problem() -> Optional[str]:
@@ -462,7 +490,8 @@ def listing() -> dict:
         if grew:
             r["grew"] = grew
             warnings.append(f"{grew} listing(s) were added to '{r['label']}' after it stopped being "
-                            "active — an older Nest build or a second server may be writing to it")
+                            "active (captures still being saved during the switch are not counted) — an "
+                            "older Nest build or a second server may be writing to it")
     state = problem_state()
     return {"databases": rows, "registered": data is not None, "pinned": env_pinned(),
             "problem": state.get("text"), "problem_kind": state.get("kind"), "warnings": warnings}
@@ -485,10 +514,16 @@ def _own_max_ids(path) -> dict:
         conn.close()
 
 
+GROW_GRACE_S = 120
+
+
 def _grew_since_left(entry) -> int:
     """Listings added to an INACTIVE dataset after it stopped being active (0 when none, or
-    when it has no recorded high-water mark)."""
+    when it has no recorded high-water mark). A capture that was still being saved during the
+    switch (created within GROW_GRACE_S of it) is expected and not counted; anything else is —
+    including a row whose time is unreadable or far older (e.g. a hub sync by an older build)."""
     mark = (entry.get("max_ids") or {}).get("listings")
+    left = _parse_time(entry.get("left_at"))
     if mark is None or not entry.get("exists"):
         return 0
     try:
@@ -496,11 +531,29 @@ def _grew_since_left(entry) -> int:
     except DatasetError:
         return 0
     try:
-        return int(conn.execute("SELECT COUNT(*) FROM listings WHERE id > ?", (int(mark),)).fetchone()[0])
+        rows = conn.execute("SELECT created_at FROM listings WHERE id > ?", (int(mark),)).fetchall()
     except sqlite3.Error:
         return 0
     finally:
         conn.close()
+    if left is None:
+        return len(rows)
+    def in_flight(value):
+        t = _parse_time(value)
+        return t is not None and abs(t - left) <= GROW_GRACE_S
+    return sum(1 for r in rows if not in_flight(r[0]))
+
+
+def _parse_time(value) -> Optional[float]:
+    if not value:
+        return None
+    try:
+        t = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if t.tzinfo is None:
+        t = t.replace(tzinfo=timezone.utc)
+    return t.timestamp()
 
 
 # --------------------------------------------------------------------------- #
@@ -586,7 +639,10 @@ def ensure_registry() -> dict:
         _refuse_if_pinned()
         data, prob = _load()
         if prob:
-            raise DatasetError(f"{prob} — fix or move {REGISTRY_NAME} by hand; Nest will not overwrite it")
+            raise DatasetError(f"{prob} — {_restore_hint()}; Nest will not overwrite it")
+        if data is None and _unregistered_files():
+            raise DatasetError(f"{REGISTRY_NAME} is missing but dataset files exist in data/{DIR_NAME} — "
+                               f"{_restore_hint()}; Nest will not start a new one over them")
         if data is None:
             _save({"version": 1, "active": MAIN_ID, "databases": [{
                 "id": MAIN_ID, "label": MAIN_LABEL, "file": _relative(default_path()),
@@ -680,7 +736,9 @@ def copy_config(src, dst) -> dict:
 
 
 def _max_ids(exclude=None) -> dict:
-    """The highest id of each ALIGNED_TABLES table across every known database."""
+    """The highest id (or reserved sequence) of each ALIGNED_TABLES table across every
+    known database. Each activation therefore moves a dataset's sequence about ID_GAP above
+    all the others: ids climb by roughly 1,000 per switch, which is fine."""
     out = {t: 0 for t in ALIGNED_TABLES}
     seen = set()
     for p in registered_paths() + [default_path()]:
@@ -697,6 +755,8 @@ def _max_ids(exclude=None) -> dict:
                 try:
                     row = conn.execute(f"SELECT MAX(id) FROM {t}").fetchone()
                     out[t] = max(out[t], int(row[0] or 0))
+                    seq = conn.execute("SELECT seq FROM sqlite_sequence WHERE name = ?", (t,)).fetchone()
+                    out[t] = max(out[t], int(seq[0]) if seq else 0)   # its reserved block too
                 except sqlite3.Error:
                     pass
         finally:
@@ -876,7 +936,29 @@ def prepare(path) -> dict:
     return {"g15_3": g153, "g16": g16, "aligned": aligned}
 
 
+@contextmanager
+def _changing_datasets():
+    global _changing
+    with _lock:
+        _changing += 1
+    try:
+        yield
+    finally:
+        with _lock:
+            _changing -= 1
+
+
+def changing() -> bool:
+    """True while a switch or an archive is in progress (read under ``_lock``)."""
+    return _changing > 0
+
+
 def _activate(db_id, actor, rename=None, expect_active=None) -> dict:
+    with _changing_datasets():
+        return _activate_now(db_id, actor, rename, expect_active)
+
+
+def _activate_now(db_id, actor, rename=None, expect_active=None) -> dict:
     """Make ``db_id`` active for everyone, optionally renaming another dataset in the SAME
     registry save (``rename=(id, label)``, used by the archive). Checked under the lock, the
     target is prepared outside it (other requests never wait on its migrations), then
@@ -956,6 +1038,11 @@ def switch_database(db_id, actor="the maker", expect_active=None) -> dict:
 
 
 def archive_and_start_new(archive_label, new_label, actor="the maker", expect_active=None) -> dict:
+    with _changing_datasets():
+        return _archive_now(archive_label, new_label, actor, expect_active)
+
+
+def _archive_now(archive_label, new_label, actor="the maker", expect_active=None) -> dict:
     """R8 in one step. Everything is checked FIRST (the page's dataset is still active, names
     distinct and free, no vision job, the active file present); then a safety backup of the
     active database and a new database (``new_label``) with its preferences and settings;

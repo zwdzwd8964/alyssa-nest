@@ -28,6 +28,12 @@ def _app():
     return app
 
 
+def _later(minutes):
+    """An ISO time ``minutes`` from now (a row written well after a switch)."""
+    from datetime import datetime, timedelta, timezone
+    return (datetime.now(timezone.utc) + timedelta(minutes=minutes)).isoformat()
+
+
 def _work_path():
     rows = databases.listing()["databases"]
     active = next(r for r in rows if r["active"])
@@ -119,9 +125,17 @@ console.log(JSON.stringify({ a: a.attrs.action, b: b.sent, g: g.attrs.action, h:
 
 
 def test_s2_script_driven_controls_use_request_submit():
+    # Round 3: requestSubmit() (fires the stamping listener) with submit() only as the fallback
+    # for browsers without it (the submit() wrapper in base.html stamps that path).
     tpl = Path(__file__).resolve().parents[1] / "nest/web/templates"
     for name in ("map.html", "sync.html"):
-        assert not re.search(r"\.submit\(\)", (tpl / name).read_text(encoding="utf-8")), name
+        text = (tpl / name).read_text(encoding="utf-8")
+        assert "requestSubmit" in text, name
+        for m in re.finditer(r"([\w.]+)\.submit\(\)", text):
+            line = text[text.rindex("\n", 0, m.start()) + 1:text.index("\n", m.end())]
+            assert f"{m.group(1)}.requestSubmit ?" in line or f"if ({m.group(1)}.requestSubmit)" in line, (name, line)
+    base = (tpl / "base.html").read_text(encoding="utf-8")
+    assert "HTMLFormElement.prototype.submit" in base
 
 
 # --- S3: writes that reach an inactive dataset are reported, and ids never clash ---------------------
@@ -130,7 +144,7 @@ def test_s3_writes_to_an_inactive_dataset_are_reported_and_cannot_clash(ds):
     conn = sqlite3.connect(config.DB_PATH)                                  # an older build, no registry
     for i in range(3):
         conn.execute("INSERT INTO listings (address, rent, url, attributes, status, created_at) "
-                     "VALUES (?, 1, '', '{}', 'active', '2026-10-05T00:00:00')", (f"{i} Old Build St",))
+                     "VALUES (?, 1, '', '{}', 'active', ?)", (f"{i} Old Build St", _later(10)))
     conn.commit()
     old_ids = [r[0] for r in conn.execute("SELECT id FROM listings")]
     conn.close()
@@ -549,7 +563,7 @@ def test_s20_a_refused_job_says_the_dataset_changed(ds, monkeypatch, route, data
         r = c.post(route, data=data, follow_redirects=False)
         if r.status_code == 303 and "stale=1" in r.headers["location"]:
             page = c.get(r.headers["location"], headers=HTML).text
-            assert "The dataset changed while this request was being sent" in page and "already running" not in page
+            assert "while this request was being sent, so no job was started" in page and "already running" not in page
         else:
             pytest.skip("this route refused earlier (no key / nothing to mine) in the test DB")
 

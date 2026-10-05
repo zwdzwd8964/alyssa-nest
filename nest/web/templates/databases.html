@@ -34,11 +34,25 @@
           <div class="fine mono dsopt">{{ d.file }}</div>
           {% if d.note %}<div class="fine">{{ d.note }}</div>{% endif %}
           {% set can_switch = not d.active and d.exists and not d.unreadable and state.registered and not state.pinned and not registry_bad %}
-          {% if can_switch %}
-          <form method="post" action="/preferences/databases/switch" class="dsinline">
-            <input type="hidden" name="id" value="{{ d.id }}">
-            <button class="btn" type="submit" {% if job_running %}disabled{% endif %}>Use this one</button>
-          </form>
+          {% set can_rename = not state.pinned and not registry_bad and not lk %}
+          {% if can_switch or can_rename %}
+          <div class="dsinline">
+            {% if can_switch %}
+            <form method="post" action="/preferences/databases/switch">
+              <input type="hidden" name="id" value="{{ d.id }}">
+              <button class="btn" type="submit" {% if job_running %}disabled{% endif %}>Use this one</button>
+            </form>
+            {% endif %}
+            {% if can_rename %}
+            <details class="dsrename"><summary>Rename</summary>
+              <form method="post" action="/preferences/databases/rename">
+                <input type="hidden" name="id" value="{{ d.id }}">
+                <input name="label" value="{{ d.label }}" maxlength="60" required aria-label="New name for {{ d.label }}">
+                <button class="btn ghost" type="submit">Save name</button>
+              </form>
+            </details>
+            {% endif %}
+          </div>
           {% endif %}
         </td>
         <td>{% if not d.exists %}<span class="dsmissing">missing</span>{% elif d.unreadable %}<span class="dsmissing">unreadable</span>{% else %}{{ d.active_listings }}{% if d.listings != d.active_listings %} <span class="fine">({{ d.listings }} with rejected)</span>{% endif %}{% endif %}</td>

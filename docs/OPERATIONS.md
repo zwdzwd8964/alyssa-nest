@@ -217,6 +217,11 @@ below). Everything else is on the Preferences -> Datasets page. Nothing there de
 
 If the Datasets page ever reports "N listing(s) were added to '<name>' after it stopped being active",
 something other than this server wrote into that dataset: an older build or a second server. Find it.
+A capture or note that was still being saved at the moment of the switch lands in the dataset it
+started on; that is by design, and rows created within two minutes of the switch are not counted.
+If the Datasets page reports `databases.json` damaged or missing, fix it in place or restore
+`data/databases.json.bak` (Nest writes that copy on every save). Do not move it out of the way: with
+dataset files present, Nest refuses to start a new registry over them.
 
 ### Rolling back to a pre-G17 build
 

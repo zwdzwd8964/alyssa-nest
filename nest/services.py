@@ -751,7 +751,7 @@ def _has_hub_ref(repo: Repository, hub_ref: str) -> bool:
 
 
 def pull_sync(repo: Repository, hub_url: str, since_id=None, limit: int = 500,
-              follow: bool = False) -> dict:
+              follow: bool = False, follow_uid=None) -> dict:
     """Pull new listings from the Railway hub's /export and upsert them locally.
 
     Idempotent by the monotonic export cursor (only ids past ``since_id`` are fetched)
@@ -800,26 +800,50 @@ def pull_sync(repo: Repository, hub_url: str, since_id=None, limit: int = 500,
             raise PermissionError("the hub needs an access token (HTTP 401) — set NEST_HUB_TOKEN on this "
                                   "machine to the hub's NEST_ACCESS_TOKEN and restart this instance.") from None
 
-    def cursor_for(uid):
-        if uid and uid in cursors:
-            return int(cursors[uid])
-        if uid and known and uid != known:
+    def cursor_for(key):
+        # key: a hub dataset uid, '' for an unnamed (pre-G17) hub after a named one, None unknown
+        if key is not None and key in cursors:
+            return int(cursors[key])
+        if key is not None and known is not None and key != known:
             return 0                                     # a hub dataset never pulled before
         return int(settings.get("last_sync_id", 0) or 0)
 
     auto = since_id is None                              # the pull chooses (and may correct) the cursor
     if auto:
         since_id = cursor_for(paused.get("uid") if follow else known)
+    def key_of(payload):
+        # Once a hub dataset was followed, a hub that stops naming its dataset (a rollback to
+        # an older hub) is a change like any other: '' is that unnamed dataset's key.
+        d = payload.get("dataset") if isinstance(payload.get("dataset"), dict) else {}
+        return d.get("uid") or ("" if known is not None else None)
+
     data = fetch(since_id)
     hub_ds = data.get("dataset") if isinstance(data.get("dataset"), dict) else None
     uid = (hub_ds or {}).get("uid")
-    if uid:
-        if known and known != uid and not follow:
+    key = key_of(data)
+    if follow and follow_uid is not None and key != follow_uid and key == known:
+        follow = False                                   # the hub went back to the dataset followed
+    elif follow and follow_uid is not None and key != follow_uid:
+        # The hub moved again since the page offered to follow it: pause on what it serves now.
+        was = settings.get("sync_hub_dataset_label") or "its earlier dataset"
+        now = (hub_ds or {}).get("label") or "an unnamed dataset (older hub)"
+        repo.set_setting("sync_hub_paused", {"uid": key, "label": now, "was": was,
+                                             "resume": cursors.get(key) if key is not None else None})
+        repo.log_decision(DecisionLog(
+            event_type="sync",
+            summary=(f"Sync paused again: the hub changed to '{now}' before it could be followed, so "
+                     "nothing was pulled. Choose 'Follow the hub' on the Sync page to pull it."),
+            payload={"hub": base, "since": since_id, "paused": True, "hub_dataset": hub_ds},
+        ))
+        return {"pulled": 0, "added": 0, "skipped": 0, "max_id": int(since_id), "paused": True}
+    if key is not None:
+        if known is not None and known != key and not follow:
             was = settings.get("sync_hub_dataset_label") or "its earlier dataset"
-            now = hub_ds.get("label") or "another dataset"
+            now = (hub_ds or {}).get("label") or "an unnamed dataset (older hub)"
             cursors[known] = int(settings.get("last_sync_id", 0) or 0)
             repo.set_setting("sync_cursors", cursors)
-            repo.set_setting("sync_hub_paused", {"uid": uid, "label": now, "was": was})
+            repo.set_setting("sync_hub_paused", {"uid": key, "label": now, "was": was,
+                                                 "resume": cursors.get(key)})
             repo.log_decision(DecisionLog(
                 event_type="sync",
                 summary=(f"Sync paused: the hub now serves '{now}' (was '{was}'), so nothing was pulled. "
@@ -827,18 +851,18 @@ def pull_sync(repo: Repository, hub_url: str, since_id=None, limit: int = 500,
                 payload={"hub": base, "since": since_id, "paused": True, "hub_dataset": hub_ds},
             ))
             return {"pulled": 0, "added": 0, "skipped": 0, "max_id": int(since_id), "paused": True}
-        right = cursor_for(uid)
+        right = cursor_for(key)
         if auto and right != int(since_id):              # the hub moved since the pause: re-ask
             since_id = right
             data = fetch(since_id)
-            if ((data.get("dataset") or {}).get("uid")) != uid:
+            if key_of(data) != key:
                 return {"pulled": 0, "added": 0, "skipped": 0, "max_id": int(since_id), "changed": True}
-        if known and known != uid:
+        if known is not None and known != key:
             cursors[known] = int(settings.get("last_sync_id", 0) or 0)
-        repo.set_setting("sync_hub_dataset_uid", uid)
-        repo.set_setting("sync_hub_dataset_label", hub_ds.get("label") or "")
-        if paused:
-            repo.set_setting("sync_hub_paused", None)
+        repo.set_setting("sync_hub_dataset_uid", key)
+        repo.set_setting("sync_hub_dataset_label", (hub_ds or {}).get("label") or "")
+    if paused:
+        repo.set_setting("sync_hub_paused", None)
     floor = settings.get("sync_not_before") or ""
     listings = data.get("listings") or []
     added = skipped = before_floor = 0
@@ -866,12 +890,13 @@ def pull_sync(repo: Repository, hub_url: str, since_id=None, limit: int = 500,
         score_and_store(repo, listing, log=False)
         added += 1
     repo.set_setting("last_sync_id", max_id)
-    if uid:
-        cursors[uid] = max_id
+    if key is not None:
+        cursors[key] = max_id
         repo.set_setting("sync_cursors", cursors)
     repo.log_decision(DecisionLog(
         event_type="sync",
-        summary=(f"Synced from the hub — pulled {len(listings)}, {added} new, {skipped} already present"
+        summary=(f"Synced from the hub" + (f" ('{hub_ds.get('label')}')" if hub_ds and hub_ds.get("label") else "")
+                 + f" — pulled {len(listings)}, {added} new, {skipped} already present"
                  + (f", {before_floor} from before this dataset began (skipped)" if before_floor else "")
                  + "."),
         payload={"hub": base, "since": since_id, "max_id": max_id, "added": added, "skipped": skipped,

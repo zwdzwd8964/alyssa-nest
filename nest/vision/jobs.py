@@ -77,8 +77,8 @@ def start(kind, label, total, run):
     # Under the dataset lock (the order a switch uses: datasets, then jobs), so a job can never
     # start between a switch's last check and its save.
     with databases._lock:
-        if Path(db_path).resolve() != Path(databases.active_path()).resolve():
-            return False, "dataset-changed"
+        if databases.changing() or Path(db_path).resolve() != Path(databases.active_path()).resolve():
+            return False, "dataset-changed"           # changed, or a switch/archive is under way
         with _lock:
             if _job and _job["status"] == "running":
                 return False, "busy"

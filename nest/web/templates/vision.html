@@ -51,7 +51,7 @@
       </select>
     </label>
   </form>
-  {% if request.query_params.get('stale') %}<p class="vbusy">&#9888; The dataset changed while this request was being sent, so no job was started. Reload the page and try again.</p>{% endif %}
+  {% if request.query_params.get('stale') %}<p class="vbusy">&#9888; The dataset changed (or was being changed) while this request was being sent, so no job was started. Reload the page and try again.</p>{% endif %}
   {% if busy %}<p class="vbusy">&#9888; A vision job is already running — this request was skipped (one at a time). Watch its progress below, or Stop it first.</p>{% endif %}
   {% set jobrunning = job and job.status == 'running' %}
 

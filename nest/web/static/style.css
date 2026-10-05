@@ -473,7 +473,7 @@ i.mk.anchor { background: #2B2724; }
 .dbchip + .util { margin-left: 0; }
 .dbchip { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 999px;
   background: #f3efe6; border: 1px solid var(--line); color: var(--ink); font-size: .8rem; white-space: nowrap;
-  max-width: 260px; overflow: hidden; text-overflow: ellipsis; }
+  max-width: min(40vw, 440px); overflow: hidden; text-overflow: ellipsis; }
 .dbchip .k { color: var(--muted); font-size: .72rem; text-transform: uppercase; letter-spacing: .04em; }
 .dbchip .v { font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
 .dbchip:hover { border-color: var(--swatch); text-decoration: none; }
@@ -1106,7 +1106,7 @@ td.unk .cval, dd.unk .cval { color: var(--muted); border-bottom: 1px dotted var(
 @media (max-width: 720px) {
   .tellmaker .lbl { display: none; }
   .tier1 .brand, .tier1 .util { flex: none; }
-  .groups { flex: 1 1 auto; min-width: 0; flex-wrap: nowrap; overflow-x: auto;
+  .groups { flex: 1 1 0; min-width: 0; flex-wrap: nowrap; overflow-x: auto;
     -webkit-overflow-scrolling: touch; scrollbar-width: none; }
   .groups::-webkit-scrollbar { display: none; }
   .groups .group { flex: none; white-space: nowrap; }

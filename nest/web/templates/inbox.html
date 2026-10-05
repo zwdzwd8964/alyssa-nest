@@ -50,11 +50,15 @@
         <span class="sgstatus sg-{{ s.status }}">{{ s.status }}</span>
         {% if p.shipped_at %}<span class="sgstatus sg-shipped">&#10024; shipped</span>{% endif %}
         <span class="qwhen">{{ s.created_at }}</span>
-        {% if s.context.get('listing_id') %}
+        {% set note_ds = s.context.get('dataset_id') %}
+        {% if s.context.get('listing_id') and (not note_ds or (dataset and note_ds == dataset.id)) %}
           <a class="qctx" href="/listings/{{ s.context.get('listing_id') }}">from listing #{{ s.context.get('listing_id') }}</a>
+        {% elif s.context.get('listing_id') %}
+          <span class="qctx">from listing #{{ s.context.get('listing_id') }} (<a href="/preferences/databases">another dataset</a>)</span>
         {% elif s.context.get('route') %}
           <span class="qctx">from {{ s.context.get('route') }}</span>
         {% endif %}
+        {% if s.context.get('filed_in') %}<span class="qctx">written on a &ldquo;{{ s.context.get('dataset') }}&rdquo; page, filed while &ldquo;{{ s.context.get('filed_in') }}&rdquo; was active</span>{% endif %}
       </div>
       <div class="qactions">
         {% if s.status == 'new' %}
