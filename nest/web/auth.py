@@ -80,6 +80,10 @@ ROUTE_POLICY = {
     ("GET", "/search"): PUBLIC,                  # the page; running a search is locked below
     ("GET", "/preferences"): PUBLIC,
     ("POST", "/preferences"): PUBLIC,
+    # G17: Alyssa can see and switch the active dataset (R5); creating, renaming and
+    # archiving one are the maker's (locked when an access token is set).
+    ("GET", "/preferences/databases"): PUBLIC,
+    ("POST", "/preferences/databases/switch"): PUBLIC,
     ("GET", "/suggestions/new"): PUBLIC,
     ("POST", "/suggestions"): PUBLIC,
     ("GET", "/duplicates"): PUBLIC,              # the review page; the actions are locked below
@@ -122,6 +126,9 @@ ROUTE_POLICY = {
     ("POST", "/develop/costs/reprice"): ADMIN,
     ("POST", "/develop/enrich"): ADMIN,          # paid LLM calls
     ("POST", "/develop/engine"): ADMIN,
+    ("POST", "/preferences/databases/new"): ADMIN,
+    ("POST", "/preferences/databases/rename"): ADMIN,
+    ("POST", "/preferences/databases/archive"): ADMIN,
     ("POST", "/dev/load-samples"): ADMIN,
     # FastAPI's generated API docs: maker tooling that maps the locked endpoints.
     ("GET", "/openapi.json"): ADMIN,
@@ -133,6 +140,8 @@ ROUTE_POLICY = {
 _ACK_PATH = re.compile(r"^/develop/inbox/[^/]+/ack$")
 _DUP_ACTIONS = {"/duplicates/confirm", "/duplicates/split", "/duplicates/merge", "/duplicates/dismiss"}
 _API_DOCS = {"/openapi.json", "/docs", "/docs/oauth2-redirect", "/redoc"}
+_DATASET_ADMIN = {"/preferences/databases/new", "/preferences/databases/rename",
+                  "/preferences/databases/archive"}
 
 
 def _under(path: str, prefix: str) -> bool:
@@ -154,6 +163,8 @@ def classify(method: str, path: str) -> str:
     if _under(path, "/dev"):
         return ADMIN
     if path in ("/export", "/search/keys", "/capture/endpoint") or path in _DUP_ACTIONS or path in _API_DOCS:
+        return ADMIN
+    if path in _DATASET_ADMIN:
         return ADMIN
     if path == "/search" and m == "POST":
         return ADMIN

@@ -127,7 +127,12 @@ function postCapture(payload) {
           .then(function (data) {
             // Server contract: { ok, added, enriched, total }.
             if (data && typeof data === "object") {
-              return { ok: data.ok !== false, added: data.added, total: data.total };
+              var out = { ok: data.ok !== false, added: data.added, total: data.total };
+              // G17 (1.3.0): a G17 server names the dataset the capture went into.
+              if (typeof data.database === "string" && data.database) {
+                out.database = data.database;
+              }
+              return out;
             }
             return { ok: true };
           })

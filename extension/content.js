@@ -208,6 +208,10 @@
           if (n !== "" && t !== "") {
             label = "Nest captured ✓  +" + n + " (" + t + " total)";
           }
+          // G17 (1.3.0): name the dataset it went into, so a capture never lands unseen.
+          if (resp.database) {
+            label += " · " + String(resp.database).slice(0, 40);
+          }
           showToast(label, false);
           console.debug("[Nest] captured", kind, "->", resp);
         } else {

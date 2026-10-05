@@ -1,0 +1,89 @@
+{% extends "base.html" %}
+{% block title %}Datasets{% endblock %}
+{% block content %}
+{# G17: several databases ("datasets"), ONE active for everyone. Switching is open to Alyssa;
+   creating, renaming and archiving are maker actions (locked only where an access token is set).
+   Nothing here deletes anything (I6). #}
+<div class="page-head">
+  <h1>Datasets</h1>
+  <p class="sub">Nest can keep several databases side by side and uses ONE of them at a time, for
+    everyone: every list, score, map and new capture uses the active dataset. Switching back is always
+    possible, "archive" and "working" are only names, and nothing here deletes anything.</p>
+</div>
+
+{% if msg %}<div class="toast">{{ msg }}</div>{% endif %}
+{% if err %}<div class="banner blocked">{{ err }}</div>{% endif %}
+{% if state.problem %}<div class="banner blocked">&#9888; {{ state.problem }}.</div>{% endif %}
+{% if state.pinned %}<div class="banner">This Nest runs on one fixed database (<span class="mono">NEST_DB_PATH</span>), so datasets cannot be switched here.</div>{% endif %}
+{% if job_running %}<div class="banner">A background vision job is running on the active dataset; switching waits until it stops.</div>{% endif %}
+
+{% set lk = auth_enabled and not is_admin %}
+<section class="panel">
+  <h3>Your datasets</h3>
+  <table class="dstable">
+    <thead><tr><th>Name</th><th>Listings</th><th>Last capture</th><th>Created</th><th>Size</th><th></th></tr></thead>
+    <tbody>
+    {% for d in state.databases %}
+      <tr class="{{ 'on' if d.active }}">
+        <td>
+          <b>{{ d.label }}</b>{% if d.active %} <span class="dsactive">active</span>{% endif %}
+          <div class="fine mono">{{ d.file }}</div>
+          {% if d.note %}<div class="fine">{{ d.note }}</div>{% endif %}
+        </td>
+        <td>{% if not d.exists %}<span class="dsmissing">missing</span>{% elif d.unreadable %}?{% else %}{{ d.active_listings }}{% if d.listings != d.active_listings %} <span class="fine">({{ d.listings }} with rejected)</span>{% endif %}{% endif %}</td>
+        <td>{{ (d.last_seen or '')[:10] or '—' }}</td>
+        <td>{{ (d.created_at or '')[:10] or '—' }}</td>
+        <td>{{ (d.size_mb ~ ' MB') if d.size_mb is not none else '—' }}</td>
+        <td class="dsact">
+          {% if not d.active and d.exists and not state.pinned and not state.problem %}
+          <form method="post" action="/preferences/databases/switch">
+            <input type="hidden" name="id" value="{{ d.id }}">
+            <button class="btn" type="submit" {% if job_running %}disabled{% endif %}>Use this one</button>
+          </form>
+          {% endif %}
+          {% if not state.pinned and not state.problem and not lk %}
+          <details class="dsrename"><summary>Rename</summary>
+            <form method="post" action="/preferences/databases/rename">
+              <input type="hidden" name="id" value="{{ d.id }}">
+              <input name="label" value="{{ d.label }}" maxlength="60" required>
+              <button class="btn ghost" type="submit">Save name</button>
+            </form>
+          </details>
+          {% endif %}
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  <p class="fine">Switching changes the dataset for everyone using Nest, including captures from the browser
+    extension. Before a dataset becomes active it is brought up to date (with a safety backup first).</p>
+</section>
+
+{% if not state.pinned and not state.problem %}
+  {% if lk %}
+  <section class="panel"><p class="fine"><a href="{{ login_href }}">Log in</a> to archive, create or rename datasets.</p></section>
+  {% else %}
+  <section class="panel">
+    <h3>Archive the active dataset and start a new one</h3>
+    <p class="fine">One step: a safety backup of the active dataset, a new name for it, then a new empty dataset
+      with a copy of its preferences and settings, made active. Afterwards, set the new budget under
+      <a href="/preferences">Preferences</a>.</p>
+    <form method="post" action="/preferences/databases/archive" class="dsform">
+      <label>Name the active dataset<input name="archive_label" value="{{ defaults.archive }}" maxlength="60" required></label>
+      <label>Name the new dataset<input name="new_label" value="{{ defaults.new }}" maxlength="60" required></label>
+      <button class="btn" type="submit" {% if job_running %}disabled{% endif %}>Archive and start new</button>
+    </form>
+  </section>
+
+  <section class="panel">
+    <h3>New dataset</h3>
+    <p class="fine">An empty dataset with a copy of the active dataset's preferences and settings.</p>
+    <form method="post" action="/preferences/databases/new" class="dsform">
+      <label>Name<input name="label" maxlength="60" required placeholder="e.g. Test · Brooklyn only"></label>
+      <label class="chk"><input type="checkbox" name="make_active" value="1"> Use it right away</label>
+      <button class="btn ghost" type="submit">Create</button>
+    </form>
+  </section>
+  {% endif %}
+{% endif %}
+{% endblock %}

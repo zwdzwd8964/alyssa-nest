@@ -20,7 +20,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Redirect
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from .. import services, suggestions
+from .. import databases, db, services, suggestions
 from ..config import APP_NAME, BASE_DIR, DATA_DIR, STATIC_DIR, TEMPLATES_DIR, get_secret
 from ..feedback import REASON_MAX_CHARS, apply_feedback
 from ..models import FEEDBACK_KINDS, PREFERENCE_TIERS, SUGGESTION_TAGS, Listing, utcnow_iso
@@ -121,7 +121,8 @@ def build_bookmarklet(endpoint: str, token: Optional[str] = None) -> str:
         "bookmarklet.');}throw new Error((j&&j.error)?j.error:('server HTTP '+r.status));}return j;});})"
         ".then(function(j){var a=(j&&j.added!=null)?j.added:'?';var e=(j&&j.enriched!=null)?j.enriched:0;"
         "var t=(j&&j.total!=null)?j.total:'?';"
-        "alert('Nest captured: +'+a+' new, '+e+' enriched. Total '+t+'. See your Listings.');})"
+        "var d=(j&&j.database)?(' in “'+j.database+'”'):'';"
+        "alert('Nest captured: +'+a+' new, '+e+' enriched. Total '+t+d+'. See your Listings.');})"
         ".catch(function(err){if(got){alert('Nest capture failed: '+((err&&err.message)?err.message:err));}"
         "else{fb();}});}catch(e){fb();}})();"
     )
@@ -269,6 +270,15 @@ async def access_gate(request: Request, call_next):
     return resp
 
 
+@app.middleware("http")
+async def pin_dataset(request: Request, call_next):
+    """G17: resolve the active database ONCE per request and pin it for the request's whole
+    duration (contextvars reach the endpoint and its worker thread), so a switch made by
+    someone else mid-request can never split one capture across two databases."""
+    with db.pinned(db.active_path()):
+        return await call_next(request)
+
+
 def repo() -> Repository:
     return Repository()
 
@@ -328,7 +338,16 @@ def _nav_context(request: Request) -> dict:
         "auth_enabled": auth.auth_enabled(),
         "is_admin": auth.verify(request),
         "login_href": "/login?" + urlencode({"next": auth.safe_next(path + (("?" + qs) if qs else ""))}),
+        "dataset": _dataset_nav(),
     }
+
+
+def _dataset_nav() -> dict:
+    """G17: the chip in the navigation (R6). Guarded: a nav helper never breaks a page."""
+    try:
+        return databases.nav_state()
+    except Exception:
+        return {"label": "?", "pinned": False, "problem": "the dataset registry could not be read"}
 
 
 def _ctx(request: Request, **kw) -> dict:
@@ -1108,6 +1127,7 @@ async def capture(request: Request):
     resp = JSONResponse({
         "ok": True, "added": result["added"], "enriched": result["enriched"],
         "total": result["total"], "parsed": result["parsed"],
+        "database": databases.current_label(),          # G17: which dataset it went into (R3)
     })
     return _apply_capture_cors(resp, request)
 
@@ -1226,6 +1246,82 @@ async def search_keys(request: Request):
         if val:
             r.set_setting(secret, val)
     return RedirectResponse("/search", status_code=303)
+
+
+# ---------------------------------------------------------------------------
+# G17 — Datasets: several databases, ONE global active one (the Human's 2026-10-05 decisions)
+# ---------------------------------------------------------------------------
+def _dataset_actor(request: Request) -> str:
+    """Who acted, for the decision log: the maker (valid token), a visitor (access control
+    on, no token) or the local user (access control off)."""
+    if not auth.auth_enabled():
+        return "the local user"
+    return "the maker" if auth.verify(request) else "a visitor"
+
+
+def _datasets_back(msg: str = "", err: str = "") -> RedirectResponse:
+    q = {k: v for k, v in (("msg", msg), ("err", err)) if v}
+    return RedirectResponse("/preferences/databases" + (("?" + urlencode(q)) if q else ""), status_code=303)
+
+
+@app.get("/preferences/databases", response_class=HTMLResponse)
+def datasets_page(request: Request, msg: str = "", err: str = ""):
+    from ..vision import jobs
+
+    state = databases.listing()
+    return templates.TemplateResponse(request, "databases.html", _ctx(
+        request, state=state, defaults=databases.default_labels(), msg=msg[:300], err=err[:300],
+        job_running=jobs.running()))
+
+
+@app.post("/preferences/databases/switch")
+async def datasets_switch(request: Request):
+    """Switch the ONE active database for everyone (R2). Open to Alyssa (R5); a form posted
+    by another site is refused, like a maker-tool POST."""
+    if not auth.same_origin(request):
+        return JSONResponse({"ok": False, "error": "cross-site request refused"}, status_code=403)
+    form = await request.form()
+    try:
+        out = databases.switch_database((form.get("id") or "").strip(), actor=_dataset_actor(request))
+    except databases.DatasetError as exc:
+        return _datasets_back(err=str(exc))
+    if out.get("noop"):
+        return _datasets_back(msg=f"'{out['to']}' is already active.")
+    return _datasets_back(msg=f"Now using '{out['to']}' (was '{out['from']}') — for everyone.")
+
+
+@app.post("/preferences/databases/new")
+async def datasets_new(request: Request):
+    form = await request.form()
+    try:
+        e = databases.create_database(form.get("label"), actor=_dataset_actor(request),
+                                      make_active=bool(form.get("make_active")))
+    except databases.DatasetError as exc:
+        return _datasets_back(err=str(exc))
+    return _datasets_back(msg=f"Created '{e['label']}' with a copy of the current preferences and settings.")
+
+
+@app.post("/preferences/databases/rename")
+async def datasets_rename(request: Request):
+    form = await request.form()
+    try:
+        e = databases.rename_database((form.get("id") or "").strip(), form.get("label"),
+                                      actor=_dataset_actor(request))
+    except databases.DatasetError as exc:
+        return _datasets_back(err=str(exc))
+    return _datasets_back(msg=f"Renamed to '{e['label']}'.")
+
+
+@app.post("/preferences/databases/archive")
+async def datasets_archive(request: Request):
+    form = await request.form()
+    try:
+        out = databases.archive_and_start_new(form.get("archive_label"), form.get("new_label"),
+                                              actor=_dataset_actor(request))
+    except databases.DatasetError as exc:
+        return _datasets_back(err=str(exc))
+    return _datasets_back(msg=f"Archived as '{out['archived']}'; now using '{out['new']['label']}'. "
+                              "Edit the budget under Preferences.")
 
 
 # ---------------------------------------------------------------------------
@@ -1603,7 +1699,7 @@ def sync_page(request: Request):
               for d in r.list_decisions(limit=200) if d.event_type == "sync"][:10]
     return templates.TemplateResponse(request, "sync.html", _ctx(
         request, hub_url=s.get("sync_hub_url", ""), last_sync_id=s.get("last_sync_id", 0),
-        recent=recent, total=r.count_listings(),
+        recent=recent, total=r.count_listings(), dataset_label=databases.current_label(),
         hub_token_set=bool((os.environ.get("NEST_HUB_TOKEN") or "").strip())))   # G15.3: set/unset only, never the value
 
 
@@ -1900,7 +1996,12 @@ def costs_dashboard(request: Request):
         data = _costs.dashboard(conn, r.get_settings())
     finally:
         conn.close()
-    return templates.TemplateResponse(request, "costs.html", _ctx(request, d=data))
+    # G17: each dataset keeps its own ledger; show every dataset's total beside this one.
+    spend = [{"label": row["label"], "active": row["active"], **(row.get("spend") or {"cost": 0.0, "calls": 0})}
+             for row in databases.listing()["databases"]]
+    return templates.TemplateResponse(request, "costs.html", _ctx(
+        request, d=data, dataset_spend=spend, dataset_label=databases.current_label(),
+        all_cost=sum(x["cost"] for x in spend)))
 
 
 @app.post("/develop/costs/reprice")

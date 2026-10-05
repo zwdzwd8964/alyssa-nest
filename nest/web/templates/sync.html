@@ -15,6 +15,7 @@
     </label>
     <button class="btn" type="submit">Sync now</button>
   </form>
+  <p class="fine">Pulling into the active dataset <b>{{ dataset_label }}</b> (<a href="/preferences/databases">Datasets</a>).</p>
   <p class="fine">{{ total }} listing(s) here now · export cursor at id <span class="mono">{{ last_sync_id }}</span>
     (the highest hub id already pulled).</p>
   {# G15.3: the hub locks /export when it has an access token; say (set / not set, never the value)

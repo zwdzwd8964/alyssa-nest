@@ -6,9 +6,16 @@ needs a destructive migration. This module knows nothing about scoring or the we
 """
 from __future__ import annotations
 
+import contextlib
+import contextvars
 import sqlite3
+from pathlib import Path
 
-from .config import DATA_DIR, DB_PATH
+from .config import DATA_DIR, DB_PATH  # noqa: F401  (DATA_DIR/DB_PATH stay importable)
+
+# G17: the database a request (or a background job) works on is PINNED for its whole
+# duration, so a switch of the active database never splits one capture across two files.
+_PINNED: contextvars.ContextVar = contextvars.ContextVar("nest_db_path", default=None)
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS listings (
@@ -298,10 +305,32 @@ CREATE INDEX IF NOT EXISTS idx_media_vision_engine ON media_vision(engine);
 """
 
 
-def connect() -> sqlite3.Connection:
-    """Open a connection to the local database, creating the data dir if needed."""
-    DATA_DIR.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(DB_PATH)
+def active_path() -> Path:
+    """The database file a connection opens now: the one pinned for this request or job,
+    else the registry's active database (``databases.active_path``), else ``DB_PATH``."""
+    pinned_path = _PINNED.get()
+    if pinned_path is not None:
+        return pinned_path
+    from . import databases
+    return databases.active_path()
+
+
+@contextlib.contextmanager
+def pinned(path):
+    """Within this block every ``connect()`` opens ``path`` (contextvars: per request /
+    thread, copied into a request's worker thread)."""
+    token = _PINNED.set(Path(path))
+    try:
+        yield Path(path)
+    finally:
+        _PINNED.reset(token)
+
+
+def connect(path=None) -> sqlite3.Connection:
+    """Open a connection to ``path`` (default: ``active_path()``), creating its folder."""
+    target = Path(path) if path is not None else active_path()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(target)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     # A background vision job (G10) writes from its own thread while web requests read;
@@ -433,10 +462,11 @@ def _migrate_g16_columns(conn) -> None:
     )
 
 
-def init_db() -> None:
+def init_db(path=None) -> None:
     """Create all tables if they do not already exist, then run lightweight,
-    idempotent migrations (kept here so evolution rarely needs manual DB work)."""
-    conn = connect()
+    idempotent migrations (kept here so evolution rarely needs manual DB work).
+    ``path`` defaults to the active database (G17)."""
+    conn = connect(path)
     try:
         conn.executescript(SCHEMA)
         _migrate_fee_columns_nullable(conn)

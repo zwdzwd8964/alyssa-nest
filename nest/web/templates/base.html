@@ -27,6 +27,12 @@
         {% endfor %}
       </nav>
       <div class="util">
+        {# G17: the active dataset, always named (R6); a click opens the switch page. #}
+        {% if dataset %}
+        <a class="dbchip{% if dataset.problem %} warn{% endif %}" href="/preferences/databases"
+           title="The dataset Nest is using for everyone — click to switch">
+          <span class="k">Dataset</span> <span class="v">{{ dataset.label }}</span></a>
+        {% endif %}
         {% set tell_href = "/suggestions/new?from=" ~ (tell_from|urlencode) ~ (("&listing_id=" ~ listing.id) if (listing is defined and listing and listing.id) else "") %}
         <a class="tellmaker" href="{{ tell_href }}"
            hx-get="{{ tell_href }}" hx-target="#modalbody" hx-swap="innerHTML"
@@ -70,12 +76,16 @@
         <a class="tab{% if path.startswith('/develop/costs') %} on{% endif %}" href="/develop/costs"{{ lock_title }}>{{ lock }}Costs</a>
         <a class="tab{% if path.startswith('/develop/eval') %} on{% endif %}" href="/develop/eval"{{ lock_title }}>{{ lock }}Eval</a>
       {% else %}
-        <span class="ctxstrip">Preferences &mdash; Alyssa's settings, hers to tune</span>
+        <a class="tab{% if path == '/preferences' %} on{% endif %}" href="/preferences">Preferences</a>
+        <a class="tab{% if path.startswith('/preferences/databases') %} on{% endif %}" href="/preferences/databases">Datasets</a>
       {% endif %}
     </div>
   </header>
 
   <main>
+    {% if dataset and dataset.problem and path != '/preferences/databases' %}
+      <div class="banner blocked">&#9888; Dataset registry: {{ dataset.problem }}. <a href="/preferences/databases">Datasets</a></div>
+    {% endif %}
     {% block content %}{% endblock %}
   </main>
 

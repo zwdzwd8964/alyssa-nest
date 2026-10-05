@@ -57,7 +57,7 @@
         if (res.status === 401) { needLogin(); return; }
         if (res.ok && j && j.ok !== false) {
           status.textContent = 'Imported: +' + j.added + ' new, ' + j.enriched +
-            ' enriched. Total ' + j.total + '. ';
+            ' enriched. Total ' + j.total + (j.database ? ' in “' + j.database + '”' : '') + '. ';
           var a = document.createElement('a');
           a.href = '/';
           a.textContent = 'See your Listings →';

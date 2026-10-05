@@ -898,6 +898,16 @@ def backfill_rentstab(repo) -> dict:
 # BEFORE the one-time migration first changes anything. The copy lands on the data
 # volume (config.DATA_DIR respects NEST_DATA_DIR, so on Railway it is /data/backups).
 G15_3_BACKUP_LABEL = "g15.3"
+
+
+def db_backup_label(label: str) -> str:
+    """G17: a safety copy of a database other than the original one carries that database's
+    id in its file name (``nest.pre-<id>-<label>-...``), so the backups of several datasets
+    sharing one folder can never be mistaken for each other. The original keeps the G15.3
+    naming exactly."""
+    from . import databases
+    did = databases.current_id()
+    return label if did == databases.MAIN_ID else f"{did}-{label}"
 # Free space that must REMAIN after the copy: at least the database's own size (so the
 # live DB can still journal a large transaction and grow) and never under 32 MiB. With
 # the production numbers (83 MB DB, 345 MB free) the copy needs 166 MB and goes ahead;
@@ -1006,7 +1016,7 @@ def run_g15_3_startup(repo: Repository) -> dict:
             backup = None
             if _g15_3_needs_backup(conn):
                 try:
-                    backup = backup_database(conn, G15_3_BACKUP_LABEL)
+                    backup = backup_database(conn, db_backup_label(G15_3_BACKUP_LABEL))
                 except Exception as exc:
                     log.exception("G15.3 safety backup failed; the migration is deferred to the next start")
                     try:
@@ -1078,7 +1088,7 @@ def run_g16_startup(repo: Repository) -> dict:
             backup = None
             if _g16_needs_backup(conn):
                 try:
-                    backup = backup_database(conn, G16_BACKUP_LABEL)
+                    backup = backup_database(conn, db_backup_label(G16_BACKUP_LABEL))
                 except Exception as exc:
                     log.exception("G16 safety backup failed; the migration is deferred to the next start")
                     try:

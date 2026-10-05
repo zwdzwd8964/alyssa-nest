@@ -469,6 +469,26 @@ i.mk.anchor { background: #2B2724; }
   font-weight: 600; font-size: .85rem; background: var(--panel); white-space: nowrap;
 }
 .tellmaker:hover { border-color: var(--swatch); color: var(--swatch); text-decoration: none; }
+/* G17: the active dataset chip (always shown) + the Datasets page */
+.util { display: flex; align-items: center; gap: 8px; }
+.dbchip { display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 999px;
+  background: #f3efe6; border: 1px solid var(--line); color: var(--ink); font-size: .8rem; white-space: nowrap;
+  max-width: 260px; overflow: hidden; text-overflow: ellipsis; }
+.dbchip .k { color: var(--muted); font-size: .72rem; text-transform: uppercase; letter-spacing: .04em; }
+.dbchip .v { font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
+.dbchip:hover { border-color: var(--swatch); text-decoration: none; }
+.dbchip.warn { background: #fbe9e7; border-color: #f2cfca; }
+.dstable { width: 100%; border-collapse: collapse; font-size: .88rem; }
+.dstable th, .dstable td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+.dstable th { color: var(--muted); font-weight: 600; font-size: .78rem; }
+.dstable tr.on td { background: #f7f3ea; }
+.dsactive { background: var(--accent-soft); color: var(--accent); border-radius: 999px; padding: 1px 8px;
+  font-size: .72rem; font-weight: 700; }
+.dsmissing { color: var(--red); font-weight: 600; }
+.dsact form { display: inline-block; margin: 0 6px 4px 0; }
+.dsrename summary { cursor: pointer; color: var(--muted); font-size: .8rem; }
+.dsform { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; }
+.dsform label { display: flex; flex-direction: column; gap: 4px; font-size: .82rem; min-width: 220px; }
 .tellmaker .ico { font-size: .95rem; }
 
 /* Tier 2 — active group's sub-pages, drawn at CONSTANT height on every group */
@@ -558,6 +578,8 @@ i.mk.anchor { background: #2B2724; }
   .tier1 { padding: 10px 16px; gap: 10px; }
   .tier2 { padding: 0 16px; }
   .tellmaker .lbl { display: none; }
+  .dbchip { max-width: 120px; padding: 5px 9px; }
+  .dbchip .k { display: none; }
   .groups .group { font-size: .74rem; padding: 6px 8px 9px; letter-spacing: .03em; }
 }
 

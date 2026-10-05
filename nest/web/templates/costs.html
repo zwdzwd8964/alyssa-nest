@@ -11,7 +11,7 @@
 
 <section class="panel">
   <div class="evalstate">
-    <span>Total est. spend <b class="mono">${{ '%.2f'|format(d.total_cost) }}</b></span>
+    <span>Total est. spend <b class="mono">${{ '%.2f'|format(d.total_cost) }}</b>{% if dataset_spend and dataset_spend|length > 1 %} <small>in &ldquo;{{ dataset_label }}&rdquo; &middot; all datasets <b class="mono">${{ '%.2f'|format(all_cost) }}</b></small>{% endif %}</span>
     <span>{{ d.total_calls }} calls</span>
     <span>{{ '{:,}'.format(d.tokens_in) }} in / {{ '{:,}'.format(d.tokens_out) }} out tokens</span>
     {% if d.unpriced %}<span title="calls with no price rule">{{ d.unpriced }} unpriced</span>{% endif %}
@@ -80,4 +80,14 @@
   </table>
   </div>
 </section>
+{# G17: each dataset keeps its own spend ledger. #}
+{% if dataset_spend and dataset_spend|length > 1 %}
+<section class="panel">
+  <h3>Spend by dataset</h3>
+  <table class="dstable">
+    <thead><tr><th>Dataset</th><th>Est. spend</th><th>Calls</th></tr></thead>
+    <tbody>{% for x in dataset_spend %}<tr class="{{ 'on' if x.active }}"><td>{{ x.label }}{% if x.active %} <span class="dsactive">active</span>{% endif %}</td><td class="mono">${{ '%.2f'|format(x.cost) }}</td><td>{{ x.calls }}</td></tr>{% endfor %}</tbody>
+  </table>
+</section>
+{% endif %}
 {% endblock %}

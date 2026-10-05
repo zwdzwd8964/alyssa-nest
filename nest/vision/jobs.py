@@ -75,10 +75,15 @@ def start(kind, label, total, run):
             if job["status"] == "running":
                 job["done"] += n
 
+    # G17: the job keeps the database it started on, even if the active one changes.
+    from .. import db
+    db_path = db.active_path()
+
     def worker():
         fin = "error"
         try:
-            run(cancel, bump)
+            with db.pinned(db_path):
+                run(cancel, bump)
             fin = "stopped" if cancel.is_set() else "done"
         except Exception as exc:        # surface any failure to the Lab, never crash the thread
             with _lock:

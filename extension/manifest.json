@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Nest StreetEasy Capture",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "description": "Captures the StreetEasy pages you browse and sends the already-rendered HTML to your Nest server. The endpoint and access token are set in Options; the endpoint defaults to your Railway hub, so captures work cross-device. No external calls, no automation — a human loads each page.",
   "permissions": [
     "webNavigation",
