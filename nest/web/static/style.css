@@ -487,14 +487,15 @@ i.mk.anchor { background: #2B2724; }
 .dsmissing { color: var(--red); font-weight: 600; }
 .dsact form { display: inline-block; margin: 0 6px 4px 0; }
 .dswrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
-@media (max-width: 880px) and (min-width: 721px) { .dbchip { max-width: 180px; } }
-@media (max-width: 720px) {
+.dsinline { display: none; }
+@media (max-width: 960px) {
   .tier1 { flex-wrap: wrap; }
   .dbchip { order: 3; flex-basis: 100%; max-width: none; margin-left: 0; justify-content: flex-start; }
   .dbchip + .util { margin-left: auto; }
 }
 @media (max-width: 640px) {
-  .dstable .dsopt { display: none; }
+  .dstable .dsopt, .dstable .dsactcol { display: none; }
+  .dsinline { display: block; margin-top: 6px; }
   .dstable th, .dstable td { padding: 6px 6px; }
 }
 .dsrename summary { cursor: pointer; color: var(--muted); font-size: .8rem; }

@@ -73,17 +73,20 @@ def start(kind, label, total, run):
     # never starts a paid job on the now-inactive dataset.
     from .. import databases, db
     db_path = db.active_path()
-    if Path(db_path).resolve() != Path(databases.active_path()).resolve():
-        return False, "dataset-changed"
     db_label = databases.label_for_path(db_path)
-    with _lock:
-        if _job and _job["status"] == "running":
-            return False, "busy"
-        cancel = threading.Event()
-        job = {"kind": kind, "label": label, "total": int(total or 0), "done": 0,
-               "status": "running", "error": None, "started": time.time(),
-               "ended": None, "cancel": cancel, "dataset": db_label}
-        _job = job                      # captured below so a later job can't be clobbered
+    # Under the dataset lock (the order a switch uses: datasets, then jobs), so a job can never
+    # start between a switch's last check and its save.
+    with databases._lock:
+        if Path(db_path).resolve() != Path(databases.active_path()).resolve():
+            return False, "dataset-changed"
+        with _lock:
+            if _job and _job["status"] == "running":
+                return False, "busy"
+            cancel = threading.Event()
+            job = {"kind": kind, "label": label, "total": int(total or 0), "done": 0,
+                   "status": "running", "error": None, "started": time.time(),
+                   "ended": None, "cancel": cancel, "dataset": db_label}
+            _job = job                  # captured below so a later job can't be clobbered
 
     def bump(n=1):
         with _lock:

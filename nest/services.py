@@ -741,7 +741,16 @@ def export_listing(listing: Listing) -> dict:
     return {k: getattr(listing, k) for k in _LISTING_FIELDS}
 
 
-def pull_sync(repo: Repository, hub_url: str, since_id: int = 0, limit: int = 500,
+def _has_hub_ref(repo: Repository, hub_ref: str) -> bool:
+    conn = repo._conn()
+    try:
+        return conn.execute("SELECT 1 FROM listings WHERE json_extract(attributes, '$.hub_ref') = ? LIMIT 1",
+                            (hub_ref,)).fetchone() is not None
+    finally:
+        conn.close()
+
+
+def pull_sync(repo: Repository, hub_url: str, since_id=None, limit: int = 500,
               follow: bool = False) -> dict:
     """Pull new listings from the Railway hub's /export and upsert them locally.
 
@@ -760,45 +769,75 @@ def pull_sync(repo: Repository, hub_url: str, since_id: int = 0, limit: int = 50
     first captured before it are skipped (the cursor still moves past them), so a new dataset
     never fills up with the hub's history. A G17 hub names the dataset it serves; when that
     changes, the pull imports nothing and pauses until a person chooses to follow it
-    (``follow=True``, from the start of the hub's new dataset)."""
+    (``follow=True``). The cursor is kept PER hub dataset (``sync_cursors``), so following
+    back to a hub dataset already pulled resumes where it stopped, and a hub row without a
+    URL is remembered by its hub id, so a re-pull never duplicates it. ``since_id=None``
+    lets the pull choose the cursor."""
     import os
     import urllib.error
 
     from .sources import _http
 
     base = (hub_url or "").rstrip("/")
-    url = f"{base}/export?since={int(since_id)}&limit={int(limit)}"
     hub_token = (os.environ.get("NEST_HUB_TOKEN") or "").strip()
-    try:
-        # With no token the call keeps its pre-G15.3 one-argument shape.
-        data = (_http.get_json(url, headers={"X-Nest-Token": hub_token}) if hub_token
-                else _http.get_json(url)) or {}
-    except urllib.error.HTTPError as exc:
-        if exc.code != 401:
-            raise
-        if hub_token:
-            raise PermissionError("the hub rejected NEST_HUB_TOKEN (HTTP 401) — set it to the hub's "
-                                  "current NEST_ACCESS_TOKEN and restart this instance.") from None
-        raise PermissionError("the hub needs an access token (HTTP 401) — set NEST_HUB_TOKEN on this "
-                              "machine to the hub's NEST_ACCESS_TOKEN and restart this instance.") from None
     settings = repo.get_settings()
+    cursors = dict(settings.get("sync_cursors") or {})
+    known = settings.get("sync_hub_dataset_uid")
+    paused = settings.get("sync_hub_paused") or {}
+
+    def fetch(since):
+        url = f"{base}/export?since={int(since)}&limit={int(limit)}"
+        try:
+            # With no token the call keeps its pre-G15.3 one-argument shape.
+            return (_http.get_json(url, headers={"X-Nest-Token": hub_token}) if hub_token
+                    else _http.get_json(url)) or {}
+        except urllib.error.HTTPError as exc:
+            if exc.code != 401:
+                raise
+            if hub_token:
+                raise PermissionError("the hub rejected NEST_HUB_TOKEN (HTTP 401) — set it to the hub's "
+                                      "current NEST_ACCESS_TOKEN and restart this instance.") from None
+            raise PermissionError("the hub needs an access token (HTTP 401) — set NEST_HUB_TOKEN on this "
+                                  "machine to the hub's NEST_ACCESS_TOKEN and restart this instance.") from None
+
+    def cursor_for(uid):
+        if uid and uid in cursors:
+            return int(cursors[uid])
+        if uid and known and uid != known:
+            return 0                                     # a hub dataset never pulled before
+        return int(settings.get("last_sync_id", 0) or 0)
+
+    auto = since_id is None                              # the pull chooses (and may correct) the cursor
+    if auto:
+        since_id = cursor_for(paused.get("uid") if follow else known)
+    data = fetch(since_id)
     hub_ds = data.get("dataset") if isinstance(data.get("dataset"), dict) else None
-    if hub_ds and hub_ds.get("uid"):
-        known = settings.get("sync_hub_dataset_uid")
-        if known and known != hub_ds["uid"] and not follow:
+    uid = (hub_ds or {}).get("uid")
+    if uid:
+        if known and known != uid and not follow:
             was = settings.get("sync_hub_dataset_label") or "its earlier dataset"
             now = hub_ds.get("label") or "another dataset"
-            repo.set_setting("sync_hub_paused", {"uid": hub_ds["uid"], "label": now, "was": was})
+            cursors[known] = int(settings.get("last_sync_id", 0) or 0)
+            repo.set_setting("sync_cursors", cursors)
+            repo.set_setting("sync_hub_paused", {"uid": uid, "label": now, "was": was})
             repo.log_decision(DecisionLog(
                 event_type="sync",
                 summary=(f"Sync paused: the hub now serves '{now}' (was '{was}'), so nothing was pulled. "
-                         "Choose 'Follow the hub' on the Sync page to pull it from its start."),
+                         "Choose 'Follow the hub' on the Sync page to pull it."),
                 payload={"hub": base, "since": since_id, "paused": True, "hub_dataset": hub_ds},
             ))
             return {"pulled": 0, "added": 0, "skipped": 0, "max_id": int(since_id), "paused": True}
-        repo.set_setting("sync_hub_dataset_uid", hub_ds["uid"])
+        right = cursor_for(uid)
+        if auto and right != int(since_id):              # the hub moved since the pause: re-ask
+            since_id = right
+            data = fetch(since_id)
+            if ((data.get("dataset") or {}).get("uid")) != uid:
+                return {"pulled": 0, "added": 0, "skipped": 0, "max_id": int(since_id), "changed": True}
+        if known and known != uid:
+            cursors[known] = int(settings.get("last_sync_id", 0) or 0)
+        repo.set_setting("sync_hub_dataset_uid", uid)
         repo.set_setting("sync_hub_dataset_label", hub_ds.get("label") or "")
-        if settings.get("sync_hub_paused"):
+        if paused:
             repo.set_setting("sync_hub_paused", None)
     floor = settings.get("sync_not_before") or ""
     listings = data.get("listings") or []
@@ -816,12 +855,20 @@ def pull_sync(repo: Repository, hub_url: str, since_id: int = 0, limit: int = 50
         if listing.url and repo.get_listing_by_url(listing.url) is not None:
             skipped += 1                                 # already have it — no clobber, no dupe
             continue
+        hub_ref = f"{uid or 'hub'}:{rid}"
+        if not listing.url and _has_hub_ref(repo, hub_ref):
+            skipped += 1                                 # a url-less hub row already pulled
+            continue
+        listing.attributes = dict(listing.attributes or {}, hub_ref=hub_ref)
         listing.id = None
         listing.status = "active"
         listing.id = repo.add_listing(listing)
         score_and_store(repo, listing, log=False)
         added += 1
     repo.set_setting("last_sync_id", max_id)
+    if uid:
+        cursors[uid] = max_id
+        repo.set_setting("sync_cursors", cursors)
     repo.log_decision(DecisionLog(
         event_type="sync",
         summary=(f"Synced from the hub — pulled {len(listings)}, {added} new, {skipped} already present"

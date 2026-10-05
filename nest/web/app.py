@@ -54,6 +54,8 @@ async def lifespan(app: FastAPI):
     except Exception:
         import logging
         logging.getLogger("nest").exception("G16 startup step failed")
+    # G17: the active dataset's identity, and its ids kept above every other dataset's.
+    databases.startup()
     yield
 
 
@@ -276,9 +278,12 @@ async def access_gate(request: Request, call_next):
 
 
 # G17 review: a page carries the dataset it was rendered from (base.html adds ``_ds`` to every
-# POST form and an X-Nest-Dataset header to htmx / fetch calls). These paths act on the dataset
-# by design (captures, the dataset switch itself, logging in, a note to the maker) and are exempt.
-_DATASET_EXEMPT = ("/capture", "/preferences/databases", "/login", "/logout", "/suggestions")
+# POST form and an X-Nest-Dataset header to htmx / fetch calls). EXACT paths exempt by design:
+# captures (the extension sends no page dataset), switch / rename (they name their dataset by
+# id), logging in and out, a note to the maker (kept, and filed with the page's dataset), and
+# the paste parser (it writes nothing). Everything else from another dataset's page is refused.
+_DATASET_EXEMPT = frozenset({"/capture", "/preferences/databases/switch", "/preferences/databases/rename",
+                             "/login", "/logout", "/suggestions", "/intake/paste"})
 
 
 def _stale_dataset(request: Request, page_ds: str) -> Response:
@@ -310,7 +315,7 @@ async def pin_dataset(request: Request, call_next):
         if request.method not in ("GET", "HEAD", "OPTIONS"):
             path = request.url.path
             page_ds = request.query_params.get("_ds") or request.headers.get("x-nest-dataset")
-            if page_ds and not any(path == p or path.startswith(p + "/") for p in _DATASET_EXEMPT):
+            if page_ds and path not in _DATASET_EXEMPT:
                 if page_ds != databases.current_id():
                     return _stale_dataset(request, page_ds)
         return await call_next(request)
@@ -1364,7 +1369,8 @@ async def datasets_new(request: Request):
     make_active = bool(form.get("make_active"))
     try:
         e = await run_in_threadpool(databases.create_database, form.get("label"),
-                                    actor=_dataset_actor(request), make_active=make_active)
+                                    actor=_dataset_actor(request), make_active=make_active,
+                                    expect_active=(form.get("expect_active") or None))
     except (databases.DatasetError, OSError, sqlite3.Error) as exc:
         return _datasets_back(err=_dataset_failure(exc))
     return _datasets_back(msg=f"Created '{e['label']}' with a copy of the current preferences and settings"
@@ -1387,11 +1393,12 @@ async def datasets_archive(request: Request):
     form = await request.form()
     try:
         out = await run_in_threadpool(databases.archive_and_start_new, form.get("archive_label"),
-                                      form.get("new_label"), actor=_dataset_actor(request))
+                                      form.get("new_label"), actor=_dataset_actor(request),
+                                      expect_active=(form.get("expect_active") or None))
     except (databases.DatasetError, OSError, sqlite3.Error) as exc:
         return _datasets_back(err=_dataset_failure(exc))
-    return _datasets_back(msg=f"Archived as '{out['archived']}'; now using '{out['new']['label']}'. "
-                              "Edit the budget under Preferences.")
+    return _datasets_back(msg=f"Archived '{out['was']}' as '{out['archived']}'; now using "
+                              f"'{out['new']['label']}'. Edit the budget under Preferences.")
 
 
 # ---------------------------------------------------------------------------
@@ -1678,7 +1685,14 @@ async def suggestion_create(request: Request):
                    error="Add a rating, a tag, or a note before sending.")
         tmpl = "_suggestion_form.html" if hx else "suggestion_page.html"
         return templates.TemplateResponse(request, tmpl, ctx)
-    context = {"route": from_path, "dataset": databases.current_label()}
+    # G17: the note names the dataset of the PAGE it was written on (and where it was filed,
+    # when that differs), so '#<listing id>' always points at the right dataset.
+    page_ds = request.query_params.get("_ds") or request.headers.get("x-nest-dataset") or ""
+    page_label = databases.label_for_id(page_ds) if page_ds else None
+    context = {"route": from_path, "dataset": page_label or databases.current_label()}
+    if page_label and page_ds != databases.current_id():
+        context["dataset_id"] = page_ds
+        context["filed_in"] = databases.current_label()
     if lid:
         context["listing_id"] = lid
     payload = {}
@@ -1786,7 +1800,7 @@ async def sync_now(request: Request):
     if hub:
         r.set_setting("sync_hub_url", hub)
         try:
-            services.pull_sync(r, hub, 0 if follow else (s.get("last_sync_id", 0) or 0), follow=follow)
+            services.pull_sync(r, hub, None, follow=follow)
         except PermissionError as exc:               # G15.3: the hub refused (401) — say what to fix
             r.log_decision(DecisionLog(
                 event_type="sync",
@@ -1974,8 +1988,8 @@ async def vision_analyze(request: Request):
                 analyze_listing(rr, listing_id, engine_name=eng, model=model,
                                 cancel=cancel, progress=bump)
 
-        ok, _snap = jobs.start("analyze", f"#{listing_id} · {len(which)} engine(s)",
-                               nphotos * len(which), run)
+        ok, _snap = await run_in_threadpool(jobs.start, "analyze", f"#{listing_id} · {len(which)} engine(s)",
+                                            nphotos * len(which), run)
         if not ok:
             qs += "&stale=1" if _snap == "dataset-changed" else "&busy=1"
     return RedirectResponse("/develop/vision" + qs, status_code=303)
@@ -2005,8 +2019,8 @@ async def vision_eval(request: Request):
         rr = repo()
         run_corpus_eval(rr, engines, model, n=n_sample, cancel=cancel, progress=bump)
 
-    ok, _snap = jobs.start("eval", f"corpus eval · {len(engines)} engines",
-                           n_targets * len(engines), run)
+    ok, _snap = await run_in_threadpool(jobs.start, "eval", f"corpus eval · {len(engines)} engines",
+                                        n_targets * len(engines), run)
     return RedirectResponse("/develop/vision" + (("?stale=1" if _snap == "dataset-changed" else "?busy=1")
                                                  if not ok else ""), status_code=303)
 
@@ -2052,7 +2066,8 @@ async def vision_mine(request: Request):
         mine_library(repo(), engine, model, k=k, cancel=cancel, progress=bump,
                      new_pass=jobs.new_pass)
 
-    ok, _snap = jobs.start("mine", f"mine library · {engine} · {model} · K={k}", est["survivors"], run)
+    ok, _snap = await run_in_threadpool(jobs.start, "mine", f"mine library · {engine} · {model} · K={k}",
+                                        est["survivors"], run)
     return RedirectResponse("/develop/vision" + (("?stale=1" if _snap == "dataset-changed" else "?busy=1")
                                                  if not ok else ""), status_code=303)
 

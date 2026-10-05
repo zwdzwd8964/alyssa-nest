@@ -32,6 +32,13 @@ Hardening from the G17 adversarial review (2026-10-05):
   renamed into place once complete.
 - Each database has its own never-copied identity (``dataset_uid``) and a hub-sync floor
   (``sync_not_before``), so a new dataset never pulls the hub's history by accident.
+
+Round 2 (2026-10-05): ids are aligned with a 1,000-id headroom (and again just before a
+switch is saved), so captures still in flight into the old dataset cannot reach the new one's
+next ids; a switch (and an archive's switch + rename) is ONE registry save; a registry read
+that collides with a save falls back to the last good copy, a BOM is accepted and a non-UTF-8
+file is reported, never a crash; every switch records the outgoing dataset's highest ids so
+writes that reach it later (an older Nest build, a second server) are reported.
 English-only (I8).
 """
 from __future__ import annotations
@@ -64,17 +71,23 @@ PER_DATABASE_SETTINGS = frozenset({
     "g9_no_fee_backfilled", "g15_3_signals_derived", "g15_3_rescore_pending",
     "g16_unit_identity", "vision_corpus_report",
     "dataset_uid", "sync_not_before", "sync_hub_dataset_uid", "sync_hub_dataset_label",
-    "sync_hub_paused",
+    "sync_hub_paused", "sync_cursors",
 })
 # Tables whose ids appear in page URLs and forms (listings, notes to the maker, photos):
 # their sequences are kept disjoint across datasets (``align_sequences``).
 ALIGNED_TABLES = ("listings", "suggestions", "listing_media")
 _MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 _REPLACE_TRIES = 6
+_READ_TRIES = 5
+# Ids of a dataset that becomes active start at least this far above every other dataset's
+# highest id (rounded up to a multiple of it).
+ID_GAP = 1000
 
 _lock = threading.RLock()
 # An immutable snapshot (key, data, problem): readers never take the lock.
 _snapshot: tuple = (None, None, None)
+# The last registry that parsed cleanly (path, data): used only when a READ fails for a moment.
+_last_good: tuple = (None, None)
 
 
 class DatasetError(Exception):
@@ -147,29 +160,51 @@ def _load():
     modification time and size; a read ERROR (another program holding the file for a
     moment) is reported for this call only and never remembered. Callers must not change
     the returned dict (writers use ``_writable``)."""
-    global _snapshot
+    global _snapshot, _last_good
     p = registry_path()
+
+    def last_good(problem):
+        # A read that fails for a moment (Windows: another program, or our own save mid-
+        # replace) keeps the last registry that parsed cleanly instead of falling back to
+        # nest.db; with none, the problem is reported for this call only (never cached).
+        if _last_good[0] == str(p):
+            return _last_good[1], None
+        return None, problem
+
     try:
         st = p.stat()
     except FileNotFoundError:
         return None, None
     except OSError as exc:
-        return None, f"the registry could not be read ({exc.__class__.__name__})"
+        return last_good(f"the registry could not be read ({exc.__class__.__name__})")
     key = (str(p), st.st_mtime_ns, st.st_size)
     snap = _snapshot
     if snap[0] == key:
         return snap[1], snap[2]
+    raw, err = None, None
+    for attempt in range(_READ_TRIES):
+        try:
+            raw = p.read_bytes()
+            break
+        except OSError as exc:
+            err = exc
+            time.sleep(0.002)
+    if raw is None:
+        return last_good(f"the registry could not be read ({err.__class__.__name__})")
     try:
-        text = p.read_text(encoding="utf-8")
-    except OSError as exc:
-        return None, f"the registry could not be read ({exc.__class__.__name__})"
-    try:
-        data = json.loads(text)
-        problem = _problem_of(data)
-    except ValueError as exc:
-        data, problem = None, f"the registry could not be read ({exc.__class__.__name__})"
+        text = raw.decode("utf-8-sig")                 # a BOM (PowerShell's UTF-8) is fine
+    except UnicodeDecodeError:
+        data, problem = None, "the registry is not UTF-8 text (saved as UTF-16 or ANSI?)"
+    else:
+        try:
+            data = json.loads(text)
+            problem = _problem_of(data)
+        except ValueError as exc:
+            data, problem = None, f"the registry is not valid JSON ({getattr(exc, 'msg', exc)})"
     if problem:
         data = None
+    else:
+        _last_good = (str(p), data)
     _snapshot = (key, data, problem)
     return data, problem
 
@@ -206,7 +241,7 @@ def _save(data) -> None:
         except OSError:
             pass
         raise DatasetError(f"the dataset registry could not be saved ({exc.__class__.__name__}); "
-                           "nothing changed — try again") from None
+                           "this change was not saved — try again") from None
     finally:
         _snapshot = (None, None, None)
 
@@ -298,6 +333,15 @@ def entry_for_path(path) -> Optional[dict]:
         if _resolve_file(e["file"]) == target:
             return e
     return None
+
+
+def label_for_id(db_id) -> Optional[str]:
+    """The current label of a registered dataset id (None when unknown)."""
+    data, _ = _load()
+    e = _entry(data, db_id) if data else None
+    if e:
+        return e["label"]
+    return MAIN_LABEL if db_id == MAIN_ID and data is None else None
 
 
 def label_for_path(path) -> str:
@@ -405,13 +449,58 @@ def listing() -> dict:
     else:
         for e in data["databases"]:
             rows.append({**e, "path": _resolve_file(e["file"])})
+    labels = {r["id"]: r["label"] for r in rows}
+    warnings = []
     for r in rows:
         r["active"] = (r["id"] == data["active"]) if data is not None else True
         r["serving"] = Path(r["path"]).resolve() == serving
         r.update(stats(r["path"]))
+        if r.get("source_id") in labels:                 # the source's CURRENT name
+            r["note"] = (f"preferences and settings copied from '{labels[r['source_id']]}'"
+                         + (f"; created by {r['created_by']}" if r.get("created_by") else ""))
+        grew = _grew_since_left(r) if not r["active"] else 0
+        if grew:
+            r["grew"] = grew
+            warnings.append(f"{grew} listing(s) were added to '{r['label']}' after it stopped being "
+                            "active — an older Nest build or a second server may be writing to it")
     state = problem_state()
     return {"databases": rows, "registered": data is not None, "pinned": env_pinned(),
-            "problem": state.get("text"), "problem_kind": state.get("kind")}
+            "problem": state.get("text"), "problem_kind": state.get("kind"), "warnings": warnings}
+
+
+def _own_max_ids(path) -> dict:
+    try:
+        conn = open_readonly(path)
+    except DatasetError:
+        return {}
+    try:
+        out = {}
+        for t in ALIGNED_TABLES:
+            try:
+                out[t] = int(conn.execute(f"SELECT COALESCE(MAX(id), 0) FROM {t}").fetchone()[0] or 0)
+            except sqlite3.Error:
+                pass
+        return out
+    finally:
+        conn.close()
+
+
+def _grew_since_left(entry) -> int:
+    """Listings added to an INACTIVE dataset after it stopped being active (0 when none, or
+    when it has no recorded high-water mark)."""
+    mark = (entry.get("max_ids") or {}).get("listings")
+    if mark is None or not entry.get("exists"):
+        return 0
+    try:
+        conn = open_readonly(entry["path"])
+    except DatasetError:
+        return 0
+    try:
+        return int(conn.execute("SELECT COUNT(*) FROM listings WHERE id > ?", (int(mark),)).fetchone()[0])
+    except sqlite3.Error:
+        return 0
+    finally:
+        conn.close()
 
 
 # --------------------------------------------------------------------------- #
@@ -501,11 +590,32 @@ def ensure_registry() -> dict:
         if data is None:
             _save({"version": 1, "active": MAIN_ID, "databases": [{
                 "id": MAIN_ID, "label": MAIN_LABEL, "file": _relative(default_path()),
-                "created_at": utcnow_iso(), "note": "the original database"}]})
+                "created_at": _first_date(default_path()), "registered_at": utcnow_iso(),
+                "note": "the original database"}]})
             data, prob = _load()
             if data is None:
                 raise DatasetError(f"the new registry could not be read back ({prob})")
         return _writable(data)
+
+
+def _first_date(path) -> Optional[str]:
+    """When a database's history begins: its first listing, else its first logged decision."""
+    try:
+        conn = open_readonly(path)
+    except DatasetError:
+        return None
+    try:
+        for sql in ("SELECT MIN(COALESCE(first_seen_at, created_at)) FROM listings",
+                    "SELECT MIN(created_at) FROM listings", "SELECT MIN(created_at) FROM decision_log"):
+            try:
+                v = conn.execute(sql).fetchone()[0]
+            except sqlite3.Error:
+                continue
+            if v:
+                return v
+        return None
+    finally:
+        conn.close()
 
 
 def _log(path, summary, payload=None) -> None:
@@ -604,25 +714,37 @@ def align_sequences(conn, path) -> dict:
         own = conn.execute(f"SELECT COALESCE(MAX(id), 0) FROM {t}").fetchone()[0]
         seq = conn.execute("SELECT seq FROM sqlite_sequence WHERE name = ?", (t,)).fetchone()
         current = max(int(own or 0), int(seq[0]) if seq else 0)
-        if tops[t] > current:
+        # Headroom: rows still being written into another dataset (a capture in flight
+        # across a switch) stay below this dataset's next ids — also when the other datasets
+        # have no such rows yet (they would start at 1).
+        need = tops[t] + ID_GAP
+        if current >= need:
+            continue                                   # already well above every other dataset
+        target = -(-need // ID_GAP) * ID_GAP
+        if target > current:
             if seq:
-                conn.execute("UPDATE sqlite_sequence SET seq = ? WHERE name = ?", (tops[t], t))
+                conn.execute("UPDATE sqlite_sequence SET seq = ? WHERE name = ?", (target, t))
             else:
-                conn.execute("INSERT INTO sqlite_sequence (name, seq) VALUES (?, ?)", (t, tops[t]))
-            changed[t] = tops[t]
+                conn.execute("INSERT INTO sqlite_sequence (name, seq) VALUES (?, ?)", (t, target))
+            changed[t] = target
     return changed
 
 
 def ensure_identity(conn) -> str:
     """This database's own, never-copied identity (used by the hub-sync feed)."""
-    uid = _get_setting(conn, "dataset_uid")
-    if not uid:
-        uid = uuid.uuid4().hex
-        _set_setting(conn, "dataset_uid", uid)
-    return uid
+    conn.execute("INSERT OR IGNORE INTO settings (key, value) VALUES ('dataset_uid', ?)",
+                 (json.dumps(uuid.uuid4().hex),))                 # first writer wins
+    return _get_setting(conn, "dataset_uid")
 
 
-def create_database(label, actor="the maker", make_active=False, source=None) -> dict:
+def _refuse_if_changed(data, expect_active, doing):
+    if expect_active and data["active"] != expect_active:
+        now = (_entry(data, data["active"]) or {}).get("label", data["active"])
+        raise DatasetError(f"the active dataset changed to '{now}' since this page was loaded; "
+                           f"nothing was {doing} — reload the page")
+
+
+def create_database(label, actor="the maker", make_active=False, source=None, expect_active=None) -> dict:
     """A new, empty database with the active database's preferences and settings (R7),
     registered under a fresh id in ``databases/``; optionally made active. Everything is
     checked before anything is written; the file is built as ``<id>.db.partial`` and renamed
@@ -635,6 +757,7 @@ def create_database(label, actor="the maker", make_active=False, source=None) ->
         _refuse_if_pinned()
         label = clean_label(label)
         data = ensure_registry()
+        _refuse_if_changed(data, expect_active, "created")
         if any(_same_label(e["label"], label) for e in data["databases"]):
             raise DatasetError(f"a database named '{label}' already exists")
         if make_active and jobs.running():
@@ -672,11 +795,20 @@ def create_database(label, actor="the maker", make_active=False, source=None) ->
             except OSError:
                 pass
             raise
+        src_entry = entry_for_path(src)
         entry = {"id": new_id, "label": label, "file": _relative(final), "created_at": created_at,
-                 "note": f"created by {actor}; preferences and settings copied from '{src_label}'"}
-        data = ensure_registry()
-        data["databases"].append(entry)
-        _save(data)
+                 "note": f"created by {actor}; preferences and settings copied from '{src_label}'",
+                 "source_id": src_entry["id"] if src_entry else MAIN_ID, "created_by": actor}
+        try:
+            data = ensure_registry()
+            data["databases"].append(entry)
+            _save(data)
+        except (DatasetError, OSError) as exc:
+            try:
+                final.unlink()                           # never registered: leave nothing behind
+            except OSError:
+                pass
+            raise DatasetError(f"'{label}' was not created: {exc}") from None
         try:
             _log(src, f"Dataset '{label}' was created by {actor} from this database's preferences and settings.",
                  {"action": "created-from-here", "id": new_id})
@@ -744,17 +876,19 @@ def prepare(path) -> dict:
     return {"g15_3": g153, "g16": g16, "aligned": aligned}
 
 
-def switch_database(db_id, actor="the maker") -> dict:
-    """Make ``db_id`` the ONE active database for everyone (R2). Refused while a background
-    vision job runs, for a missing or unreadable file, or when NEST_DB_PATH pins the
-    database. The target is prepared OUTSIDE the registry lock (so other requests never
-    wait on its migrations), then everything is re-checked and the switch is saved and
-    logged in BOTH databases. Returns ``{from, to, prepared}``."""
+def _activate(db_id, actor, rename=None, expect_active=None) -> dict:
+    """Make ``db_id`` active for everyone, optionally renaming another dataset in the SAME
+    registry save (``rename=(id, label)``, used by the archive). Checked under the lock, the
+    target is prepared outside it (other requests never wait on its migrations), then
+    everything is re-checked, the target's ids are aligned once more (captures that landed in
+    the meantime are counted), the outgoing dataset's highest ids are recorded, and the
+    registry is saved ONCE. Logged in both databases."""
     from .vision import jobs
 
     def check():
         _refuse_if_pinned()
         data = ensure_registry()
+        _refuse_if_changed(data, expect_active, "switched")
         target = _entry(data, db_id)
         if target is None:
             raise DatasetError("no such database")
@@ -764,36 +898,69 @@ def switch_database(db_id, actor="the maker") -> dict:
         if jobs.running():
             raise DatasetError(f"a background vision job is running on '{jobs.dataset_label() or 'a dataset'}' "
                                "— stop it or let it finish, then switch")
+        if rename and any(_same_label(e["label"], rename[1]) and e["id"] != rename[0]
+                          for e in data["databases"]):
+            raise DatasetError(f"a database named '{rename[1]}' already exists")
         return data, target, path
 
     with _lock:
         data, target, path = check()
-        if data["active"] == db_id:
+        if data["active"] == db_id and not rename:
             return {"from": target["label"], "to": target["label"], "prepared": None, "noop": True}
     prepared = prepare(path)
     with _lock:
         data, target, path = check()
-        if data["active"] == db_id:
+        if data["active"] == db_id and not rename:
             return {"from": target["label"], "to": target["label"], "prepared": prepared, "noop": True}
+        conn = open_existing(path)
+        try:
+            align_sequences(conn, path)
+            conn.commit()
+        finally:
+            conn.close()
         current = _entry(data, data["active"])
+        cur_path = _resolve_file(current["file"])
+        current["left_at"] = utcnow_iso()
+        current["max_ids"] = _own_max_ids(cur_path)
+        target.pop("left_at", None)
+        target.pop("max_ids", None)
+        old_label = None
+        if rename:
+            renamed = _entry(data, rename[0])
+            old_label, renamed["label"] = renamed["label"], rename[1]
+        from_label = old_label if (rename and rename[0] == current["id"]) else current["label"]
         data["active"] = db_id
         _save(data)
-        summary = f"Active dataset switched by {actor}: '{current['label']}' -> '{target['label']}'."
+        summary = f"Active dataset switched by {actor}: '{from_label}' -> '{target['label']}'."
         payload = {"action": "switch", "from": current["id"], "to": db_id}
-        for p in (path, _resolve_file(current["file"])):
+        for p in (path, cur_path):
             try:
                 _log(p, summary, payload)
             except (DatasetError, sqlite3.Error):
                 pass
-        return {"from": current["label"], "to": target["label"], "prepared": prepared}
+        if rename:
+            try:
+                _log(_resolve_file(_entry(data, rename[0])["file"]),
+                     f"Dataset renamed by {actor}: '{old_label}' -> '{rename[1]}'.",
+                     {"action": "rename", "id": rename[0], "from": old_label, "to": rename[1]})
+            except (DatasetError, sqlite3.Error):
+                pass
+        return {"from": from_label, "to": target["label"], "prepared": prepared}
 
 
-def archive_and_start_new(archive_label, new_label, actor="the maker") -> dict:
-    """R8 in one step. Everything is checked FIRST (names distinct and free, no vision job,
-    the active file present); then a safety backup of the active database, a new database
-    (``new_label``) with its preferences and settings, the switch to it, and only after the
-    switch has succeeded the old database's new name (``archive_label``). Nothing is moved
-    or deleted; a refusal changes nothing."""
+def switch_database(db_id, actor="the maker", expect_active=None) -> dict:
+    """Make ``db_id`` the ONE active database for everyone (R2). Refused while a background
+    vision job runs, for a missing or unreadable file, when NEST_DB_PATH pins the database,
+    or (``expect_active``) when the page that asked was rendered from another dataset."""
+    return _activate(db_id, actor, expect_active=expect_active)
+
+
+def archive_and_start_new(archive_label, new_label, actor="the maker", expect_active=None) -> dict:
+    """R8 in one step. Everything is checked FIRST (the page's dataset is still active, names
+    distinct and free, no vision job, the active file present); then a safety backup of the
+    active database and a new database (``new_label``) with its preferences and settings;
+    then ONE registry save makes the new database active AND gives the old one its new name
+    (``archive_label``) — both or neither. Nothing is moved or deleted."""
     from . import services
     from .vision import jobs
 
@@ -803,6 +970,7 @@ def archive_and_start_new(archive_label, new_label, actor="the maker") -> dict:
         if _same_label(archive_label, new_label):
             raise DatasetError("the archive and the new dataset need different names")
         data = ensure_registry()
+        _refuse_if_changed(data, expect_active, "archived")
         current = _entry(data, data["active"])
         if any(_same_label(e["label"], new_label) for e in data["databases"]):
             raise DatasetError(f"a database named '{new_label}' already exists")
@@ -820,15 +988,36 @@ def archive_and_start_new(archive_label, new_label, actor="the maker") -> dict:
             conn.close()
         entry = create_database(new_label, actor=actor, make_active=False, source=cur_path)
     try:
-        switch_database(entry["id"], actor=actor)
+        _activate(entry["id"], actor, rename=(current["id"], archive_label), expect_active=current["id"])
     except DatasetError as exc:
         raise DatasetError(f"created '{new_label}' but did not switch to it ({exc}); nothing was renamed — "
                            "use 'Use this one' when ready") from None
-    rename_database(current["id"], archive_label, actor=actor)
     try:
-        _log(cur_path, f"Archived by {actor} as '{archive_label}'; '{new_label}' is now active. "
-                       f"Safety backup first: {backup['path']} ({backup['bytes']:,} bytes).",
+        _log(cur_path, f"Archived by {actor} as '{archive_label}' (was '{current['label']}'); "
+                       f"'{new_label}' is now active. Safety backup first: {backup['path']} "
+                       f"({backup['bytes']:,} bytes).",
              {"action": "archive", "new": entry["id"], "backup": backup})
     except (DatasetError, sqlite3.Error):
         pass
-    return {"archived": archive_label, "new": entry, "backup": backup}
+    return {"archived": archive_label, "was": current["label"], "new": entry, "backup": backup}
+
+
+def startup() -> dict:
+    """At app start-up: give the active database its identity and, when other datasets
+    exist, keep its id sequences above theirs (an older build or another server may have
+    written to them). Never raises; returns what it did."""
+    from . import db
+    if env_pinned():
+        return {}
+    try:
+        path = db.active_path()
+        conn = open_existing(path)
+        try:
+            ensure_identity(conn)
+            aligned = align_sequences(conn, path) if len(registered_paths()) > 1 else {}
+            conn.commit()
+        finally:
+            conn.close()
+        return {"aligned": aligned}
+    except Exception as exc:                      # never keep the app from starting
+        return {"error": repr(exc)}

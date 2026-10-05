@@ -73,6 +73,8 @@ def _email_body(suggestion: Suggestion, context: dict) -> str:
         lines.append(f"— listing: #{context['listing_id']}")
     if context.get("dataset"):
         lines.append(f"— dataset: {context['dataset']}")
+    if context.get("filed_in"):
+        lines.append(f"— filed in: {context['filed_in']} (sent from a page of {context.get('dataset')})")
     lines.append(f"— app: {context.get('app_generation', '?')}")
     return "\n".join(lines)
 

@@ -20,14 +20,14 @@
   <div class="mapctl-row">
     <form method="post" action="/map/mode" class="modeform">
       <label>Commute by
-        <select name="mode" onchange="this.form.submit()">
+        <select name="mode" onchange="this.form.requestSubmit()">
           {% for m in commute_modes %}<option value="{{ m }}" {{ 'selected' if m == mode else '' }}>{{ m }}</option>{% endfor %}
         </select>
       </label>
     </form>
     <form method="post" action="/map/toggle" class="togglegorm">
       <label class="chk"><input type="checkbox" name="map_online_enabled" value="1"
-        {{ 'checked' if online_enabled else '' }} onchange="this.form.submit()"> Online maps &amp; routing</label>
+        {{ 'checked' if online_enabled else '' }} onchange="this.form.requestSubmit()"> Online maps &amp; routing</label>
     </form>
   </div>
   <p class="commutestatus">{{ commute_status }}</p>
@@ -141,7 +141,7 @@
   function dropAnchor(lat, lng){
     var f=document.createElement('form'); f.method='post'; f.action='/map/anchor';
     function h(n,v){ var i=document.createElement('input'); i.type='hidden'; i.name=n; i.value=v; f.appendChild(i); }
-    h('lat',lat); h('lng',lng); document.body.appendChild(f); f.submit();
+    h('lat',lat); h('lng',lng); document.body.appendChild(f); f.requestSubmit();
   }
 
   if (KEY) { loadGoogle(); } else { renderSVG(); }

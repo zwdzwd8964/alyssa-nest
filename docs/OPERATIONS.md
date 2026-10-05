@@ -193,3 +193,48 @@ least one listing) it writes a consistent copy of the live DB with the SQLite ba
 - **Never again:** once the marker is set, no further backup is taken on any start.
 - **Rolling back** is the Human's call (I7): stop the service, then copy the backup over the live
   `nest.db`. The backup file is never deleted by the app.
+
+---
+
+## 9. G17 datasets: several databases, one active for everyone
+
+`data/databases.json` lists the datasets and names the active one; `nest.db` is registered as `main`,
+new datasets live in `data/databases/<id>.db`. With no `databases.json`, Nest runs exactly as before.
+`NEST_DB_PATH` pins one file and turns switching off (tests rely on it; it is also the rollback lever
+below). Everything else is on the Preferences -> Datasets page. Nothing there deletes anything.
+
+### First use: archive today's data and start a new dataset (local)
+
+1. **Only G17 may run on `data/`.** Stop every older Nest server first (`netstat -ano | grep :8964`,
+   then stop that PID). An older build ignores `databases.json`, keeps writing into `nest.db` and
+   names no dataset in its capture toast.
+2. Start :8964 from a G17 checkout (see §1; `NEST_DB_PATH` must be UNSET).
+3. Check that the navigation chip says "Dataset: Main" and that no vision job is running.
+4. Preferences -> Datasets -> "Archive and start new" (the suggested names come from the capture
+   dates). A safety copy goes to `data/backups/nest.pre-main-archive-<stamp>.db` first.
+5. Set the new budget under Preferences. The new dataset only pulls hub listings captured after it
+   was created.
+
+If the Datasets page ever reports "N listing(s) were added to '<name>' after it stopped being active",
+something other than this server wrote into that dataset: an older build or a second server. Find it.
+
+### Rolling back to a pre-G17 build
+
+1. Confirm no vision job runs. Note `active` and its `file` in `data/databases.json`.
+2. Stop every Nest server that uses `data/`.
+3. While all are stopped, copy `data/nest.db`, `data/databases/*.db` and `data/databases.json` into
+   `data/backups/pre-g17-rollback-<stamp>/` and run `PRAGMA integrity_check` on each copy.
+4. Leave `databases.json` and `data/databases/` exactly as they are: the old build never reads them, and
+   G17 needs them back. Never copy or rename a dataset file over `nest.db`.
+5. Check out the old commit. If the active dataset is NOT `main`, start the old build pinned to it:
+   `set -a; . ./.env; set +a; NEST_DB_PATH="$PWD/data/databases/<active file>.db" python -m uvicorn
+   nest.web.app:app --host 127.0.0.1 --port 8964`. Without the pin it would serve and capture into the
+   archive (`nest.db`).
+6. One test capture: the count rises in the pinned file, and `nest.db`'s `max(id)` does not change.
+7. Rolling forward: stop the server, check out G17, start with `NEST_DB_PATH` UNSET, and check that the
+   chip names the registry's active dataset.
+
+On Railway (G17 is not deployed there; deploying it needs the Human's approval): if datasets are ever
+created on the hub, a rollback first sets the Railway variable `NEST_DB_PATH=/data/databases/<active
+file>.db`, then redeploys the previous deployment from Railway's history. Never run `railway up`
+without `-p/-s/-e` (§4).

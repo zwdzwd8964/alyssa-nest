@@ -1,7 +1,8 @@
 # G17 — Several databases: choose which dataset Nest uses
 
-**Design doc (for the Human's review; nothing is built yet).** Parent: G16 (`f91caab`, branch
-`feat/g16-unit-identity`). Mode: **Open / complement** — one new capability on one spine, no tournament
+**Design doc, then record.** §1–§5 are the design the Human approved on 2026-10-05 (kept as approved);
+§6–§10 record what was built, the two adversarial review rounds and what is still open. Parent: G16
+(`f91caab`, branch `feat/g16-unit-identity`). Mode: **Open / complement** — one new capability on one spine, no tournament
 (NORTH_STAR §5 v1.3). Governed by NORTH_STAR v1.4; no amendment.
 
 ## 1. Origin (2026-10-05)
@@ -110,3 +111,55 @@ After step 7 the Human edits Alyssa's new budget in Preferences and starts captu
 - Vision readings are per database: a listing captured again into the new database is analysed again
   (a cost) instead of reusing the archive's reading. Sharing that cache is a later step.
 - Default labels: "Archive · Jul–Oct 2026" and "Working · from Oct 2026".
+
+---
+
+## 6. What was built (branch `feat/g17-multi-database`)
+- `nest/databases.py`: the registry (`data/databases.json`, atomic save with retries, an immutable
+  snapshot read lock-free, the last good copy kept for a read that collides with a save, a BOM accepted
+  and a non-UTF-8 file reported), the active path, create / rename / switch / archive, `prepare()` (schema,
+  G15.3/G16 migrations with dataset-named backups, identity, id alignment), `startup()`.
+- `nest/db.py`: `connect()` resolves `active_path()`; `pinned()` fixes the database for a request
+  (`pin_dataset` middleware) or a vision job.
+- Ids never meet across datasets: the `listings`, `suggestions` and `listing_media` sequences of a dataset
+  that becomes active are raised to at least 1,000 above every other dataset's highest id (again just
+  before the switch is saved, and at start-up).
+- Every page tags its writes with the dataset it was rendered from (`?_ds=` on POST forms, including
+  `form.submit()`; `X-Nest-Dataset` on htmx and same-origin fetch). A write from another dataset's page
+  gets 409 "reload"; exact exempt paths: `/capture`, switch, rename, login/logout, a note to the maker
+  (filed with the page's dataset) and the paste parser. A listing not in the active dataset gets a 404
+  page that says so. The Datasets forms also send `expect_active`.
+- One registry save per switch; the archive's switch and rename are the SAME save (both or neither).
+  Each switch records the outgoing dataset's highest ids; later writes into it are reported.
+- Per-database settings never copied (migration markers, vision report, `dataset_uid`,
+  `sync_not_before`, hub-dataset cursors). Hub sync: a new dataset only pulls rows captured after it was
+  created; a G17 hub names its dataset; a change pauses the sync until a person follows it; cursors are
+  kept per hub dataset; a url-less hub row is remembered by its hub id.
+- The Google daily call cap is summed over all datasets. A vision job cannot start from a stale page
+  or inside a switch, and it names its dataset.
+- Pages: Preferences -> Datasets; the navigation chip on every page (its own row below 960 px); the
+  capture response, extension 1.3.0 toast, bookmarklet and import name the dataset and warn when the
+  registry is unreadable; Costs per dataset + total; Sync names its target, its floor and a pause.
+- `docs/OPERATIONS.md` §9: the first-use runbook and the rollback procedure.
+
+## 7. Adversarial review
+| Round | Agents | Raised / survived two verifiers | Final findings | Highest |
+| --- | --- | --- | --- | --- |
+| 1 (6 lenses: concurrency, data safety, security, integration, UX, test adequacy) | 103 | 48 / 47 | 20 | 1 high: a page left open across a switch could reject a different apartment (ids restarted at 1) |
+| 2 (mutation-check of every fix, regressions, real browser, real-data rehearsal + rollback, concurrency) | 84 | 39 / 38 | 20 | 5 medium: stale Datasets page could archive the wrong dataset; `form.submit()` skipped the stamp; an older build writing into the archive went unseen; phone layout; a reorder without a test |
+
+All 40 are closed, each with a regression test (`tests/test_g17_review.py`, `tests/test_g17_round2.py`),
+plus a route inventory that fails when a new write route is neither guarded nor exempt by name.
+
+## 8. Tests
+671 passed, 5 skipped (G16 baseline 577; G17 adds 94).
+
+## 9. Deliberately left out
+- Sharing vision readings across datasets (a listing captured again into a new dataset is analysed again).
+- A delete action (I6).
+- Real-browser runs of extension 1.3.0 and of Alyssa's still-installed 1.2.0 (node harness only).
+
+## 10. Open for the Human (I7)
+- Land on `main` and record the generation in EVOLUTION_LOG (the version-control niche).
+- Production: a separate approval. Before any deploy: decide whether anonymous switching on the public
+  hub needs the token or a rate limit, and check disk headroom for archive backups on the 345 MB volume.

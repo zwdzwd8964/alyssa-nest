@@ -61,7 +61,7 @@ def test_r1_a_page_from_before_a_switch_cannot_act_on_another_dataset(ds):
         r = c.post(f"/listings/{lid}/feedback?_ds=main", data={"kind": "reject", "reason": "x"},
                    headers=HTML, follow_redirects=False)
         assert r.status_code == 409 and "nothing was saved" in r.text
-        r = c.post("/intake/paste", data={"text": "x"}, headers={"X-Nest-Dataset": "main"})
+        r = c.post("/preferences", data={"budget_max": "2500"}, headers={"X-Nest-Dataset": "main"})
         assert r.status_code == 409                                          # htmx / fetch header
         miss = c.get(f"/listings/{lid}", headers=HTML)
         assert miss.status_code == 404 and "Working B" in miss.text       # not silently elsewhere
@@ -326,21 +326,37 @@ def test_r9_a_hand_rewritten_registry_is_followed_and_reading_writes_nothing(ds)
 
 
 # --- R10: a transient read error is not remembered ------------------------------------------------
-def test_r10_a_transient_registry_read_error_is_not_remembered(ds, monkeypatch):
-    e = databases.create_database("Working", make_active=True)
-    databases._snapshot = (None, None, None)
-    real = Path.read_text
-    fails = {"n": 1}
+def _flaky_reads(monkeypatch, n):
+    real = Path.read_bytes
+    fails = {"n": n}
 
     def flaky(self, *a, **k):
         if self.name == databases.REGISTRY_NAME and fails["n"]:
             fails["n"] -= 1
             raise PermissionError(32, "in use")
         return real(self, *a, **k)
-    monkeypatch.setattr(Path, "read_text", flaky)
-    assert db.active_path().resolve() == Path(config.DB_PATH).resolve()     # this call only
-    assert db.active_path().resolve() == (Path(db.DATA_DIR) / e["file"]).resolve()
-    assert databases.problem() is None
+    monkeypatch.setattr(Path, "read_bytes", flaky)
+    monkeypatch.setattr(databases.time, "sleep", lambda s: None)
+
+
+def test_r10_a_transient_registry_read_error_is_not_remembered(ds, monkeypatch):
+    e = databases.create_database("Working", make_active=True)
+    work = (Path(db.DATA_DIR) / e["file"]).resolve()
+    # cold start (no good copy yet): the failure is reported for this call only
+    databases._snapshot, databases._last_good = (None, None, None), (None, None)
+    _flaky_reads(monkeypatch, databases._READ_TRIES)
+    assert db.active_path().resolve() == Path(config.DB_PATH).resolve()
+    assert db.active_path().resolve() == work and databases.problem() is None
+
+
+def test_r12_a_read_colliding_with_a_save_keeps_the_last_good_registry(ds, monkeypatch):
+    e = databases.create_database("Working", make_active=True)
+    work = (Path(db.DATA_DIR) / e["file"]).resolve()
+    assert databases.current_label() == "Working"                            # warm: a good copy exists
+    databases._snapshot = (None, None, None)
+    _flaky_reads(monkeypatch, 2 * databases._READ_TRIES)
+    assert db.active_path().resolve() == work and databases.problem() is None
+    assert db.active_path().resolve() == work and databases.current_label() == "Working"
 
 
 # --- R11: a capture during a registry problem says so ------------------------------------------------

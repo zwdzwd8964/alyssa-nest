@@ -245,7 +245,7 @@ def test_an_unreadable_registry_falls_back_and_is_never_overwritten(ds):
     reg = Path(db.DATA_DIR) / databases.REGISTRY_NAME
     reg.write_text("{ not json", encoding="utf-8")
     assert db.active_path().resolve() == Path(config.DB_PATH).resolve()
-    assert "could not be read" in databases.problem()
+    assert "not valid JSON" in databases.problem()
     with pytest.raises(databases.DatasetError):
         databases.create_database("Working")
     assert reg.read_text(encoding="utf-8") == "{ not json"
@@ -282,8 +282,8 @@ def test_the_datasets_page_and_actions_render(ds):
                                                          "new_label": "Working B"}, follow_redirects=False)
         assert r.status_code == 303 and "f=" in r.headers["location"]
         page = c.get(r.headers["location"], headers=HTML).text
-        assert "Archived as" in page and "Working B" in page
-        assert "Archived as" not in c.get(r.headers["location"], headers=HTML).text   # one-shot
+        assert "Archived" in page and "Working B" in page
+        assert "Archived" not in c.get(r.headers["location"], headers=HTML).text   # one-shot
         assert c.get("/develop/costs", headers=HTML).status_code == 200
         assert "Pulling into the active dataset" in c.get("/develop/sync", headers=HTML).text
 

@@ -317,14 +317,31 @@
      refuses it with "reload"). Forms get ?_ds=, htmx and same-origin fetch get X-Nest-Dataset. */
   (function () {
     var ds = document.body.getAttribute('data-ds') || '';
+    // An htmx request the server refused (e.g. 409, the dataset changed) is shown, never silent.
+    document.body.addEventListener('htmx:responseError', function (e) {
+      var x = e.detail.xhr, msg = 'Request failed (' + x.status + ')';
+      try { msg = JSON.parse(x.responseText).error || msg; } catch (err) { /* not JSON */ }
+      var b = document.createElement('div');
+      b.className = 'banner blocked';
+      b.textContent = msg;
+      var main = document.querySelector('main');
+      if (main) { main.insertBefore(b, main.firstChild); }
+    });
     if (!ds) { return; }
-    document.addEventListener('submit', function (e) {
-      var f = e.target;
+    function stamp(f) {
       if (!f || (f.getAttribute('method') || 'get').toLowerCase() !== 'post') { return; }
       var a = f.getAttribute('action') || (location.pathname + location.search);
       if (/[?&]_ds=/.test(a)) { return; }
-      f.setAttribute('action', a + (a.indexOf('?') < 0 ? '?' : '&') + '_ds=' + encodeURIComponent(ds));
-    }, true);
+      var hash = '', i = a.indexOf('#');
+      if (i >= 0) { hash = a.slice(i); a = a.slice(0, i); }
+      f.setAttribute('action', a + (a.indexOf('?') < 0 ? '?' : '&') + '_ds=' + encodeURIComponent(ds) + hash);
+    }
+    document.addEventListener('submit', function (e) { stamp(e.target); }, true);
+    // form.submit() fires no submit event: stamp it too (map selects, pin drop, auto-sync).
+    if (window.HTMLFormElement) {
+      var nativeSubmit = HTMLFormElement.prototype.submit;
+      HTMLFormElement.prototype.submit = function () { stamp(this); return nativeSubmit.call(this); };
+    }
     document.body.addEventListener('htmx:configRequest', function (e) {
       e.detail.headers['X-Nest-Dataset'] = ds;
     });

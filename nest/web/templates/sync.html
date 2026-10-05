@@ -55,7 +55,7 @@
   var timer = null;
   if (box && form) {
     box.addEventListener('change', function () {
-      if (box.checked) { timer = setInterval(function () { form.submit(); }, 180000); }
+      if (box.checked) { timer = setInterval(function () { form.requestSubmit(); }, 180000); }
       else if (timer) { clearInterval(timer); timer = null; }
     });
   }
