@@ -383,6 +383,23 @@ def test_status_read_and_nothing_found(repo):
         "nothing", "We read the description and found none of the facts we score.")
 
 
+def test_status_not_read_depends_on_the_key_here(repo):
+    """INTEGRATE smoke: a description the AI never read (one-time pass, hub pull) on a Nest with
+    NO key said "Not read by the AI yet" + "LLM pending" on every row — a promise this Nest cannot
+    keep. Without a key it is "not available here"; with one it is "not read yet"."""
+    _seed(repo)
+    lid = _listing(repo, WALKUP)
+    _set_llm(lid, status="not_read")
+    page = _panel_page(lid)
+    assert _status_line(page) == ("unavailable", "Read by rules only. AI reading not available here.")
+    assert "LLM unavailable" in page and "LLM pending" not in page
+    assert _attrs(lid)["note_evidence"]["facts"]["floor"]["badge"] == "LLM pending"   # stored badge untouched
+    repo.set_setting("secret_openai_api_key", "sk-test-not-used")    # GET never calls the model
+    page = _panel_page(lid)
+    assert _status_line(page) == ("not_read", "Read by rules. Not read by the AI yet.")
+    assert "LLM pending" in page
+
+
 def test_status_read_with_facts_names_the_prompt(repo):
     _seed(repo)
     lid = _listing(repo, WALKUP)

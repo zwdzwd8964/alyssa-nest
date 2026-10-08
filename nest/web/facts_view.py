@@ -98,8 +98,10 @@ def _skipped_quote(skipped) -> str:
     return s.strip().strip('"')
 
 
-def status(ne_: dict, has_text: bool, llm_enabled: bool, has_facts: bool) -> tuple:
-    """(key, copy) — ONE line saying how far the reading of this description got."""
+def status(ne_: dict, has_text: bool, llm_enabled: bool, has_facts: bool, llm_ready: bool = True) -> tuple:
+    """(key, copy) — ONE line saying how far the reading of this description got. ``llm_ready``
+    False = no LLM key on this Nest: a description the AI never read cannot be read here, so it
+    says "not available here" rather than "not read yet" (a cached reading still says "read")."""
     if not has_text:
         return "no_description", STATUS_COPY["no_description"]
     if not ne_:
@@ -108,7 +110,7 @@ def status(ne_: dict, has_text: bool, llm_enabled: bool, has_facts: bool) -> tup
         return "non_residential", STATUS_COPY["non_residential"].format(quote=_skipped_quote(ne_["skipped"]))
     llm = ne_.get("llm") if isinstance(ne_.get("llm"), dict) else {}
     st = llm.get("status")
-    if not llm_enabled or st == "unavailable":
+    if not llm_enabled or st == "unavailable" or (not llm_ready and st in (None, "not_read")):
         return "unavailable", STATUS_COPY["unavailable"]
     if st == "owed":
         return "owed", STATUS_COPY["owed"]
@@ -190,8 +192,9 @@ def _value_text(target, f):
     return text
 
 
-def panel(conn, listing) -> dict:
-    """The facts panel for one listing. ``conn`` reads the dataset settings and the decision log."""
+def panel(conn, listing, llm_ready: bool = True) -> dict:
+    """The facts panel for one listing. ``conn`` reads the dataset settings and the decision log;
+    ``llm_ready`` says whether this Nest has an LLM key (see ``status``)."""
     attrs = getattr(listing, "attributes", None) or {}
     ne_ = _ne_of(listing)
     text = ne_.get("text") if isinstance(ne_.get("text"), str) else ""
@@ -204,7 +207,7 @@ def panel(conn, listing) -> dict:
         llm_enabled = df.note_llm_enabled(conn)
     except Exception:
         llm_enabled = True
-    key, line = status(ne_, has_text, llm_enabled, bool(facts))
+    key, line = status(ne_, has_text, llm_enabled, bool(facts), llm_ready)
     rent = getattr(listing, "rent", None)
     rent = float(rent) if isinstance(rent, (int, float)) and not isinstance(rent, bool) and rent > 0 else None
     try:
@@ -227,7 +230,11 @@ def panel(conn, listing) -> dict:
             spans.extend(f.get("spans") or ([f["span"]] if f.get("span") else []))
             row.update({
                 "value": _value_text(t, f), "method": METHOD_BADGE.get(f.get("method"), f.get("method")),
-                "badge": f.get("badge"), "quote": ev.trim_quote(f.get("quote"), f.get("span"), f.get("cue")),
+                # the stored badge was written when the row was read; "pending" cannot come true
+                # on a Nest that cannot read it, so it shows as the status line says
+                "badge": ("LLM unavailable" if key == "unavailable" and f.get("badge") == "LLM pending"
+                          else f.get("badge")),
+                "quote": ev.trim_quote(f.get("quote"), f.get("span"), f.get("cue")),
                 "label": f.get("label"), "inferred": bool(f.get("inferred")),
                 "state": "conflict" if (conflict is not None or f.get("status") == "conflict") and human is None
                 else (f.get("status") or ""),

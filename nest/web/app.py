@@ -1030,15 +1030,18 @@ def listing_detail(request: Request, listing_id: int, fb: str = "", fx: str = ""
             request, listing_id=listing_id, dataset_label=databases.current_label()), status_code=404)
     score = r.latest_score(listing_id)
     from ..vision import present as _present
+    from ..sources import llm as _llm
     from . import chips as _chips
     from . import facts_view as _facts
+    settings = r.get_settings()
+    llm_ready = _llm.get_provider(settings).available(settings)   # G18: is there an LLM key here?
     conn = r._conn()
     try:
         vision = _present.listing_view(conn, listing)   # G14: read-side vision; None when absent
         photos = _photos_for(r, listing)                # gen9.1: full gallery (local-first)
         if _present._profile(listing) is not None:      # G15: interior-first display order (order only)
             photos = _present.interior_first(photos, _present.room_by_media(conn, listing.id))
-        facts = _facts.panel(conn, listing)             # G18: "What we read in the description"
+        facts = _facts.panel(conn, listing, llm_ready)  # G18: "What we read in the description"
     finally:
         conn.close()
     chips = _chips.chip_states(listing)                 # G15: the four tri-state chips (display-only)
