@@ -70,13 +70,16 @@ MUST_CATCH = {"W4070": {"laundry": "none", "walkup_or_elevator": "walkup", "cat_
               "W4013": {"walkup_or_elevator": "walkup", "floor": 6}}
 # §3.14: the rule outputs on the real dev + held-out texts, pinned next to RULES_VERSION. A change
 # in output without a RULES_VERSION bump fails here (on a machine that has the local set).
-# Pinned at the lexicon freeze (commit 2e6b51b): dev, then held-out.
-GOLD_RULES_PIN = (2, "f0666b447ffcd24902a1cd576512883203d9b2cb6caa6c1a4e937167f37c5511",
-                  "30df0adbc6c6b8e4dea45e616e127d68e8bf6c846c984085d6da5bbe6a333adb")
+# Pinned at the lexicon freeze (commit 2e6b51b): dev, then held-out. v3 (VERIFY V5, negation
+# forms + polarity guard): every reading and decision on both splits is identical to v2's; the
+# digests moved only because a reading records its rules_version.
+GOLD_RULES_PIN = (3, "b7cc6c24668e67830289fabe5a1d94ffb58a6d99e5d59a50fee87bce57e54c6d",
+                  "37eff782918036e09f8661eb78720ee49bcdcdb502f860131473570736b90106")
 # The hybrid replay (gated LLM facts + decisions) on the recorded outputs: RULES_VERSION,
 # PROMPT_VERSION, model, then the dev and held-out digests. Re-pin after a RULES_VERSION bump
 # or a re-record.
-GOLD_HYBRID_PIN = (2, 1, "gpt-5-mini",
+# v3: the gated facts and hybrid decisions are unchanged (same digests as v2).
+GOLD_HYBRID_PIN = (3, 1, "gpt-5-mini",
                    "4c81c97ef3eab13d579200ca61cb2d222c27261460c04bf0f5b50da4feb26d1c",
                    "f27af63f812ebde14f4da29f9de5a220ebfbe7ebe5e424cc997fb05ebef069ac")
 

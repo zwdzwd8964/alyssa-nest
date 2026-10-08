@@ -627,6 +627,128 @@ def test_d26_several_application_fees_are_summed_with_their_items():
 
 
 # --------------------------------------------------------------------------- #
+#  v3 (VERIFY V4-1 / V4-2): negation that does not sit right before the cue     #
+# --------------------------------------------------------------------------- #
+# Every phrasing the V4 review found read as its POSITIVE. The rules must give the stated "no"
+# (or abstain); the rules-only decision (no key / LLM pending) must never store the positive,
+# and the intake reader (paste / StreetEasy / capture) must not either.
+V4_NEGATED = [
+    ("The building does not have an elevator.", "walkup_or_elevator", "walkup"),
+    ("This building doesn't have an elevator.", "walkup_or_elevator", "walkup"),
+    ("Washer/dryer not permitted.", "laundry", None),
+    ("Washer/dryer not allowed.", "laundry", None),
+    ("Washers and dryers are not allowed in the apartment.", "laundry", None),
+    ("Unfortunately the unit does not have laundry in the building.", "laundry", "none"),
+    ("Laundry in building: No.", "laundry", "none"),
+    ("Not pet friendly.", "cat_friendly", False),
+    ("This unit is not pet friendly.", "cat_friendly", False),
+    ("Pet friendly: No.", "cat_friendly", False),
+    ("Not a walk-up.", "walkup_or_elevator", None),
+    ("The apartment doesn't have a dishwasher.", "dishwasher", False),
+    ("Dishwasher not included.", "dishwasher", False),
+    ("The apartment does not get much natural light.", "good_light", False),
+    ("Doesn't get a lot of light.", "good_light", False),
+    ("Rent stabilized: No.", "is_rent_stabilized", False),
+    ("This is not a no fee apartment.", "tenant_broker_fee", None),
+    ("Bedroom window: none.", "has_bedroom_window", False),
+    # the guard: negation forms the lexicon does not parse abstain instead of reading positive
+    ("No access to an elevator.", "walkup_or_elevator", None),
+    ("No dogs or cats allowed.", "cat_friendly", None),
+    ("There is not really a dishwasher.", "dishwasher", None),
+    ("It is not a bright apartment.", "good_light", None),
+    ("Studio without a laundry room.", "laundry", None),
+    ("It has never been rent stabilized.", "is_rent_stabilized", None),
+]
+_POSITIVE = {"walkup_or_elevator": "elevator", "laundry": ("in_unit", "in_building"),
+             "cat_friendly": True, "dishwasher": True, "good_light": True, "is_rent_stabilized": True,
+             "has_bedroom_window": True, "tenant_broker_fee": 0.0}
+
+
+@pytest.mark.parametrize("text,target,want", V4_NEGATED, ids=[t for t, _, _ in V4_NEGATED])
+def test_v3_negation_never_reads_the_positive(text, target, want):
+    reading = ne.read_rules("Studio in Chelsea. " + text)
+    got = reading.results.get(target)
+    if want is None:
+        assert isinstance(got, ne.Abstained), (target, got)
+    else:
+        assert isinstance(got, ne.Fact) and got.value == want and type(got.value) is type(want)
+    decided = ne.reconcile(reading, None, "unavailable").get(target)
+    pos = _POSITIVE[target]
+    stored = decided.value if decided is not None and decided.outcome == "accept" else None
+    assert stored not in (pos if isinstance(pos, tuple) else (pos,)), (text, stored)
+    assert "is_no_fee" not in ne.stated_values(text) or ne.stated_values(text)["is_no_fee"] is not True
+    from nest.sources import intake_reader
+    intake = intake_reader.read_text(text)
+    assert intake.get(target) not in (pos if isinstance(pos, tuple) else (pos,)), (text, intake)
+
+
+def test_v3_not_a_no_fee_apartment_reads_as_a_fee_at_intake():
+    """'This is not a no fee apartment' = a fee applies (no amount): intake sets is_no_fee False."""
+    from nest.sources import intake_reader
+    r = ne.read_rules("This is not a no fee apartment.")
+    assert r.results["tenant_broker_fee"].reason == ne.FEE_APPLIES_REASON
+    assert "is_no_fee" not in r.results
+    assert intake_reader.read_text("This is not a no fee apartment.") == {"is_no_fee": False}
+    assert ne.FEE_APPLIES_REASON.startswith(intake_reader.FEE_APPLIES)
+
+
+def test_v3_guard_keeps_unrelated_negators_out():
+    """'No fee' / 'non-smoking' / 'not only' / a negator in another clause do not void a cue."""
+    for text, target, want in (
+            ("No fee elevator building.", "walkup_or_elevator", "elevator"),
+            ("Non-smoking pet friendly building.", "cat_friendly", True),
+            ("No smoking, cats allowed.", "cat_friendly", True),
+            ("Elevator building and no broker fee.", "walkup_or_elevator", "elevator"),
+            ("No stairs to climb: elevator building.", "walkup_or_elevator", "elevator"),
+            ("Not only bright but also quiet.", "good_light", True),
+            ("No broker fee. Bright and sunny.", "good_light", True)):
+        f = ne.read_rules(text).fact(target)
+        assert f is not None and f.value == want, (text, f)
+
+
+def test_v3_guard_abstains_with_the_negated_words():
+    r = ne.read_rules("Fourth floor. No access to an elevator.")
+    a = r.results["walkup_or_elevator"]
+    assert isinstance(a, ne.Abstained) and a.reason == "negated: 'no access to an elevator'"
+    assert a.quote == "No access to an elevator."
+
+
+@pytest.mark.parametrize("text,target,value,quote", [
+    ("Studio in Chelsea. Washers and dryers are not allowed in the apartment. Heat included.",
+     "laundry", "in_unit", "Washers and dryers are not allowed in the apartment."),
+    ("Studio in Chelsea. Washer/dryer not permitted. Heat included.",
+     "laundry", "in_unit", "Washer/dryer not permitted."),
+    ("Studio in Chelsea. The apartment never sees the sun. Heat included.",
+     "good_light", "true", "The apartment never sees the sun."),
+    ("Studio in Chelsea. Doesn't get a lot of light. Heat included.",
+     "good_light", "true", "Doesn't get a lot of light."),
+    ("Studio in Chelsea. The building does not have an elevator. Heat included.",
+     "walkup_or_elevator", "elevator", "The building does not have an elevator."),
+    ("Studio in Chelsea. Not pet friendly. Heat included.",
+     "cat_friendly", "true", "Not pet friendly."),
+])
+def test_v3_gate_never_accepts_a_positive_from_a_negated_quote(text, target, value, quote):
+    """V4-2: gate 3 sends an LLM positive quoting a negated sentence to dissent — with a rule
+    reading of the opposite value, and also where the rules have no fact (abstained or silent)."""
+    [g] = _gate(text, (target, value, "this_unit" if target != "walkup_or_elevator" else "building",
+                       quote))
+    assert g.status == "dissent" and g.reason.startswith("polarity"), g
+    d = ne.reconcile(ne.read_rules(text), [g], "read").get(target)
+    assert d is None or d.outcome != "accept" or d.value not in (True, "in_unit", "elevator"), d
+
+
+def test_v3_gate_negator_check_stays_in_its_clause():
+    """A negator in another clause or a 'no fee' does not void an LLM-only positive."""
+    text = "Stabilized rent, no broker fee. Laundry nearby."
+    [g] = _gate(text, ("is_rent_stabilized", "true", "this_unit", "Stabilized rent, no broker fee."))
+    assert g.status == "accepted", g
+    text = "The apartment sees the sun all day and no broker fee."
+    [g] = _gate(text, ("good_light", "true", "this_unit", text))
+    assert g.status == "accepted", g
+    assert ne._negated_near("good_light", False, "no sun") is None      # only positives are checked
+
+
+# --------------------------------------------------------------------------- #
 #  Versions (§3.14) and purity                                                 #
 # --------------------------------------------------------------------------- #
 # Changing the prompt, schema or LLM vocabulary changes this hash: bump PROMPT_VERSION and
@@ -636,7 +758,9 @@ PROMPT_PIN = (1, "f02d61ed7bc2cd6d516bd0145a20427b7fea2df0e6e2d42e40b18f905a3067
 # re-pin both together (the one-time pass then re-runs and re-gates cached LLM output at $0).
 # v2: D25, D26 and the codebook's "nearer station without minutes" (tests/test_g18_gold.py pins
 # the outputs on the local dev + held-out texts too).
-RULES_PIN = (2, "3bf84f5598444564991e803c5bf2d07f3d9246ff0f4a3325b585f33dd7ca0038")
+# v3: VERIFY V4-1/V4-2 negation forms + the polarity guard (45 cases added to the fixture; the
+# 192 earlier cases read exactly as under v2).
+RULES_PIN = (3, "200981146f7d0d9cba3013a3a21ab74d0c2f74ecbf14efe3353d419bb52e6831")
 
 
 def test_prompt_version_pin():

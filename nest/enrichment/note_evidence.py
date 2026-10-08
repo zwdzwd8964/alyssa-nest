@@ -45,7 +45,11 @@ from typing import Any, Optional
 # v2 (2026-10-07): the Human's spot-check rulings — D25 (a text floor that disagrees with the
 # floor a <digits><letter> unit implies is a conflict) and D26 (several application-type fees
 # are summed) — and the codebook's "a nearer station named without minutes" (§4.13).
-RULES_VERSION = 2
+# v3 (2026-10-08, VERIFY V4-1/V4-2): negation that does not sit right before the cue ("does not
+# have an elevator", "Washer/dryer not permitted", "Not pet friendly", "Rent stabilized: No",
+# "This is not a no-fee apartment"), a polarity guard that abstains on any other negated
+# positive cue, and gate 3's "a negator near the target's words" check for LLM-only readings.
+RULES_VERSION = 3
 PROMPT_VERSION = 1
 LLM_PURPOSE = "note_evidence"
 
@@ -582,6 +586,50 @@ _SCOPE_RE = re.compile(
 _BOILERPLATE_RE = re.compile(
     r"\b(?:discriminat\w*|fair housing|equal housing|equal opportunity|source of income)\b")
 _NEGATOR = r"(?:no|not|non|without|never|zero|isn't|aren't|doesn't|does not|do not|don't)"
+# v3: negation that does not sit right before the cue (V4-1). A negated verb before the noun
+# ("does not have an elevator", "doesn't get much natural light", "lacks a dishwasher"), a
+# negated permission ("do not allow pets"), and a negated predicate after the noun ("Washer/dryer
+# not permitted", "Dishwasher not included"). "<label>: No" forms live in each lexicon.
+_NEG_DO = r"(?:(?:does|do|did|will|can) not|doesn't|don't|didn't|won't|cannot|can't)"
+_NEG_HAS = (rf"(?:{_NEG_DO}\s+(?:have|has|offer|include|feature|come with|provide|contain|get|"
+            r"receive)|lacks?|lacking)")
+_NEG_ALLOW = rf"(?:{_NEG_DO}\s+(?:allow|permit|accept|welcome))"
+_NEG_AFTER = (r"\s*:?\s*(?:is |are )?(?:not|never)\s+(?:allowed|permitted|included|available|"
+              r"provided|offered|accepted|installed)\b")
+# A negating word, and what ends a clause (a negator past it speaks about something else:
+# "stabilized rent, no broker fee"). "No fee" / "no smoking" / "no stairs" / "no pets" and the
+# "non-" compounds ("non-smoking") negate their own noun, not a cue after them; "not only" /
+# "not just" and the sales idioms ("Don't miss this sunny unit", "won't last", "cannot be beat")
+# do not negate at all.
+_NOT_IDIOM = (r"(?!\s+(?:only|just|miss|last|beat|be beat|wait|hesitate|find|disappoint\w*|"
+              r"be disappointed|get better)\b)")
+_NEG_WORD_RE = re.compile(r"\bno(?![- ](?:(?:broker'?s?|brokerage) )?fees?\b|[- ]smok|[- ]stairs\b|"
+                          r"[- ]steps\b|[- ]pets?\b)\b|\bnon\b(?!-)|"
+                          rf"(?:\b(?:not|cannot)|n't)\b{_NOT_IDIOM}|"
+                          r"\b(?:none|without|never|lacks?|lacking|nor|neither|zero|hardly|"
+                          r"barely)\b")
+_CLAUSE_BREAK_RE = re.compile(r"[,;:.!?()\[\]]|\s-\s|\b(?:but|although|though|however|while|"
+                              r"whereas|and)\b")
+# The polarity guard (v3): a positive cue with a negator up to this many tokens before it in
+# its clause ("No access to an elevator", "It is not a bright apartment", "No dogs or cats
+# allowed"), or a bare "no" closing it ("Elevator - no."), is not read as a positive. The
+# lexicon's negatives above give the stated "no" values; the guard only abstains, so a
+# negation form the lexicon does not know can never become a wrong positive.
+NEG_GUARD_TOKENS = 4
+_NEG_CLOSE_RE = re.compile(r"\s*(?:[:(]\s*|-\s+)?(?:no|none|not)\s*(?:[.,;!)]|$)")
+
+
+def _negated_cue(work: str, a: int, b: int) -> Optional[str]:
+    """The negated words around a positive cue at [a, b) of ``work`` (the guard), or None."""
+    before = _tokens(work[:a])[-NEG_GUARD_TOKENS:]
+    lo = before[0][0] if before else a
+    for n in _NEG_WORD_RE.finditer(work, lo, a):
+        if not _CLAUSE_BREAK_RE.search(work[n.end():a]):
+            return work[n.start():b].strip()
+    m = _NEG_CLOSE_RE.match(work, b)
+    if m:
+        return work[a:m.end()].strip(" .,;!")
+    return None
 
 
 def _money(m) -> float:
@@ -697,14 +745,20 @@ class _Lex:
     hedges: tuple = ()                 # (regex, reason) target-specific -> abstain
     unit_scoped: bool = False
     approval: Any = None               # D23: an approval hedge near a positive -> inferred
+    negated: tuple = ()                # v3: a negated cue that states no value ("Not a walk-up")
 
 
 def _scan(seg: Segment, lex: _Lex) -> list:
-    """All hits of one target in one segment: false friends masked, negative spans found
-    first, positives inside a negative span dropped; each hit then checked for hedges,
-    scope and an opposite cue in its context (-> abstain)."""
+    """All hits of one target in one segment: false friends masked, negated cues abstain and
+    are masked, negative spans found first, positives inside a negative span dropped; each
+    hit then checked for hedges, scope and an opposite cue in its context (-> abstain)."""
     work = _mask(seg.norm, lex.false_friends)
     hits, neg_spans = [], []
+    for cue in lex.negated:
+        for m in cue.rx.finditer(work):
+            hits.append(_Hit(lex.target, None, seg, m.start(), m.end(), cue.rule, kind="abstain",
+                             reason=f"negated: '{work[m.start():m.end()].strip()}'"))
+    work = _mask(work, [cue.rx for cue in lex.negated])
     for cue in lex.negatives:
         for m in cue.rx.finditer(work):
             neg_spans.append((m.start(), m.end()))
@@ -715,6 +769,11 @@ def _scan(seg: Segment, lex: _Lex) -> list:
             if _overlaps(m.start(), m.end(), neg_spans):
                 continue
             if _overlaps(m.start(), m.end(), [(h.a, h.b) for h in hits if h.value == cue.value]):
+                continue
+            neg = _negated_cue(work, m.start(), m.end())
+            if neg:
+                hits.append(_Hit(lex.target, None, seg, m.start(), m.end(), cue.rule,
+                                 kind="abstain", reason=f"negated: '{neg}'"))
                 continue
             inferred, label = cue.inferred, _label(cue, seg, m)
             if lex.approval is not None:
@@ -791,11 +850,19 @@ _ELEVATOR = _Lex(
     ),
     negatives=(
         _c("elevator.neg", rf"\b{_NEGATOR}[- ](?:an? |any |working )?elevators?\b"
-                           r"|\bnon-?elevator\b|\belevators?\s*:\s*(?:no|none)\b", "walkup"),
+                           r"|\bnon-?elevator\b|\belevators?\s*:\s*(?:no|none)\b"
+                           rf"|\b{_NEG_HAS}\s+(?:an? |any |a working )?elevators?\b", "walkup"),
         _c("walkup.word", r"\bwalk-?ups?\b|\bwalk up\b(?!\s+(?:to|the|a|from|and|or|into|onto)\b)"
                           r"(?<!short walk up)(?<!quick walk up)(?<!easy walk up)", "walkup"),
         _c("walkup.flights", r"\b(?:\d|one|two|three|four|five|six)\s+flights?\b"
                              r"(?:\s+(?:up|of stairs))?", "walkup"),
+    ),
+    # "Not a walk-up" says what the building is not, and "Elevator not available" may be a
+    # service note: neither is read as a value.
+    negated=(
+        _c("walkup.negated", r"\b(?:not|isn't|is not|never)\s+(?:a |an )?(?:walk-?ups?|walk up)\b|"
+                             r"\bwalk-?ups?\s*:\s*(?:no|none)\b", None),
+        _c("elevator.negated", rf"\belevators?{_NEG_AFTER}", None),
     ),
 )
 
@@ -826,7 +893,16 @@ _CATS = _Lex(
                       r"\b(?:pets?|cats?|animals?) (?:are |is )?(?:not|never) (?:allowed|permitted|"
                       r"accepted|welcome)\b|\bpet[- ]free\b|"
                       r"\b(?:pets?|cats?)\s*:\s*(?:no|none|not allowed)\b|"
-                      r"\b(?:does|do) not (?:allow|accept|permit) (?:pets|cats|animals)\b", False),
+                      r"\b(?:does|do) not (?:allow|accept|permit) (?:pets|cats|animals)\b|"
+                      # v3: "Not pet friendly", "Pet friendly: No", "Pets allowed: No",
+                      # "We don't allow pets", "Pets are prohibited"
+                      r"\b(?:not|isn't|is not|aren't|are not|never)\s+(?:a |very )?(?:pet|cat)[- ]"
+                      r"friendly\b|"
+                      r"\b(?:pets?|cats?)(?:[- ]friendly| (?:are |is )?(?:allowed|ok|okay|welcome|"
+                      r"permitted|accepted))\s*:\s*(?:no|none)\b|"
+                      rf"\b{_NEG_ALLOW}\s+(?:any )?(?:pets|cats|animals)\b|"
+                      r"\b(?:pets?|cats?|animals?) (?:are |is )?(?:prohibited|forbidden|banned)\b",
+           False),
     ),
     false_friends=_PET_FALSE_FRIENDS,
     approval=_APPROVAL_RE,
@@ -862,7 +938,11 @@ _LIGHT = _Lex(
                         r"without)\s+(?:natural\s+)?(?:sun)?light\b|"
                         r"\b(?:dark|dim)\s+(?:apartment|unit|studio|room|space|home)\b|"
                         r"\b(?:apartment|unit|studio|space) is (?:quite |very |a bit |rather )?dark\b|"
-                        r"\bnot (?:very |that |so |too |particularly )?(?:bright|sunny)\b",
+                        r"\b(?:not|isn't|aren't|wasn't) (?:very |that |so |too |particularly )?"
+                        r"(?:bright|sunny)\b|"
+                        # v3: "does not get much natural light", "doesn't get a lot of light"
+                        rf"\b{_NEG_HAS}\s+(?:much |a lot of |lots of |tons of |a ton of |any |enough |"
+                        r"great |good |direct |a great deal of )?(?:natural\s+)?(?:sun)?light\b",
            False),
     ),
     false_friends=_LIGHT_FALSE_FRIENDS,
@@ -874,7 +954,9 @@ _DISHWASHER = _Lex(
     "dishwasher",
     positives=(_c("dishwasher.word", r"\bdish ?washers?\b(?![- ]?(?:ready|safe|friendly))", True),),
     negatives=(_c("dishwasher.neg", rf"\b{_NEGATOR} (?:a |an )?dish ?washers?\b|"
-                                    r"\bdish ?washers?\s*:\s*(?:no|none)\b", False),),
+                                    r"\bdish ?washers?\s*:\s*(?:no|none)\b|"
+                                    rf"\b{_NEG_HAS}\s+(?:a |an |any )?dish ?washers?\b|"
+                                    rf"\bdish ?washers?{_NEG_AFTER}", False),),
     false_friends=(re.compile(r"\bdish ?washers? (?:cleaning )?(?:tablets?|pods?|pacs?|detergent|"
                               r"cleaner|salt|hook-?ups?)\b"),),
     unit_scoped=True,
@@ -996,14 +1078,32 @@ _PROX = (r"(?:next door|(?:\d+(?:\.\d+)?|a|one|two|three|a few|few|couple of|a c
 _LAUNDRY_NEARBY_RE = re.compile(
     rf"\blaundr(?:y|omats?|ies)\b(?:(?!laundr)[^.;!?]){{0,40}}?\b{_PROX}|"
     rf"\b{_PROX}(?:(?!laundr)[^.;!?]){{0,20}}?\blaundr(?:y|omats?)\b")
+_IN_UNIT_AFTER = r"(?:\s+in (?:the |your |this |each )?(?:unit|apartment|home))?"
+_WD_NOUN = r"(?:washers?(?:\s*(?:/|and|&|-)\s*dryers?)?|w/d|washer-dryer|washing machines?)"
 _LAUNDRY_NONE_RE = re.compile(
     r"\bno (?:on[- ]?site |in[- ]building |building |common |shared )?laundry\b"
     r"(?! in (?:the |your )?(?:unit|apartment|home))(?:\s+(?:room|facilities|in (?:the )?building|"
-    r"on (?:site|premises)))?|\blaundry\s*:\s*(?:none|no)\b")
+    r"on (?:site|premises)))?|"
+    # v3: "Laundry in building: No", "Laundry room: none", "On-site laundry: no"
+    r"\b(?:(?:on[- ]?site|in[- ]building|building|common|shared) )?laundry(?: rooms?| facilities)?"
+    r"(?: in (?:the )?building| on[- ]?site| on (?:the )?premises)?\s*:\s*(?:none|no)\b|"
+    # v3: "does not have laundry in the building", "Laundry is not available in the building"
+    rf"\b{_NEG_HAS}\s+(?:any |a )?(?:on[- ]?site |in[- ]building |building |common |shared )?"
+    r"laundry\b(?! in (?:the |your )?(?:unit|apartment|home))(?:\s+(?:room|facilities|"
+    r"in (?:the )?building|on (?:site|premises)))?|"
+    r"\blaundry(?: rooms?| facilities)? (?:is |are )?(?:not|never) (?:available|offered|provided|"
+    r"included)\b(?! in (?:the |your )?(?:unit|apartment|home))")
 _LAUNDRY_UNIT_NEG_RE = re.compile(
     rf"\bno (?:in[- ](?:unit|home) )?(?:washers?(?:\s*(?:/|and|&)\s*dryers?)?|w/d|washer-dryer)\b|"
     r"\bno (?:laundry|w/d|washer) in (?:the |your )?(?:unit|apartment|home)\b|"
-    r"\bno in[- ](?:unit|home) (?:laundry|washer|w/d)\b")
+    r"\bno in[- ](?:unit|home) (?:laundry|washer|w/d)\b|"
+    # v3: "Washer/dryer not permitted", "Washers and dryers are not allowed in the apartment",
+    # "doesn't have a washer/dryer", "W/D in unit: No"
+    rf"\b(?:in[- ]unit )?{_WD_NOUN}(?:\s+in[- ](?:the )?(?:unit|apartment|home))?{_NEG_AFTER}"
+    rf"{_IN_UNIT_AFTER}|"
+    rf"\b(?:{_NEG_HAS}|{_NEG_ALLOW})\s+(?:a |an |any |its own |their own )?(?:in[- ]unit )?"
+    rf"(?:{_WD_NOUN}|laundry){_IN_UNIT_AFTER}\b|"
+    rf"\b(?:in[- ]unit (?:laundry|{_WD_NOUN})|{_WD_NOUN}(?: in[- ]unit)?)\s*:\s*(?:no|none)\b")
 _LAUNDRY_UNIT_RES = (
     ("laundry.in_unit", re.compile(
         rf"\bin[- ](?:unit|home|apartment|residence|suite)\s+{_W_D}\b|"
@@ -1053,16 +1153,29 @@ def _laundry_hits(seg: Segment) -> list:
         hits.append(_Hit("laundry", None, seg, m.start(), m.end(), "laundry.unit_neg",
                          kind="marker", reason="unit_neg"))
     blocked = near_spans + none_spans + uneg_spans
+
+    def guarded(value, m, rule):
+        neg = _negated_cue(work, m.start(), m.end())
+        if neg:                              # v3 polarity guard: "Without a laundry room"
+            blocked.append((m.start(), m.end()))
+            return _Hit("laundry", value, seg, m.start(), m.end(), rule, kind="abstain",
+                        reason=f"negated: '{neg}'")
+        return _Hit("laundry", value, seg, m.start(), m.end(), rule)
+
     for rule, rx in _LAUNDRY_UNIT_RES:
         for m in rx.finditer(work):
             if _overlaps(m.start(), m.end(), blocked):
                 continue
-            hits.append(_Hit("laundry", "in_unit", seg, m.start(), m.end(), rule))
+            hits.append(guarded("in_unit", m, rule))
     if not any(h.value == "in_unit" for h in hits):
         m = _BARE_WD_RE.match(work.strip())
         if m and len(_tokens(seg.norm)) <= 5 and not _overlaps(0, len(work), blocked):
             head = seg.heading or ""
-            if "building" in head or "amenit" in head and "apartment" not in head:
+            neg = _negated_cue(work.strip(), m.start(), m.end())
+            if neg:                          # v3 polarity guard: "Washer/dryer - no."
+                hits.append(_Hit("laundry", "in_unit", seg, 0, len(seg.norm), "laundry.unit_bare",
+                                 kind="abstain", reason=f"negated: '{neg}'"))
+            elif "building" in head or "amenit" in head and "apartment" not in head:
                 hits.append(_Hit("laundry", "in_unit", seg, 0, len(seg.norm), "laundry.unit_bare",
                                  kind="abstain", reason="washer/dryer listed under building "
                                                         "amenities"))
@@ -1075,7 +1188,7 @@ def _laundry_hits(seg: Segment) -> list:
             if any(h.value == "in_building" and _overlaps(m.start(), m.end(), [(h.a, h.b)])
                    for h in hits):
                 continue
-            hits.append(_Hit("laundry", "in_building", seg, m.start(), m.end(), rule))
+            hits.append(guarded("in_building", m, rule))
     # Hedge / scope on the in-unit claim ("In unit W/D is an available upgrade").
     out = []
     for h in hits:
@@ -1249,11 +1362,18 @@ _FEE_AMOUNT_RES = (
 _FEE_APPLIES_RE = re.compile(
     r"\b(?:broker'?s? )?fee applies\b|\b(?:\d+(?:\.\d+)?%|one month'?s?|1 month'?s?|"
     r"\d+ months?'?) (?:broker'?s? )?(?:fee|commission)\b")
+# v3: "This is not a no-fee apartment" says a fee applies (no amount), never "no fee".
+_NOT_NO_FEE_RE = re.compile(r"\b(?:not|isn't|is not|aren't|are not|never)\s+(?:a |an )?"
+                            r"(?:no[- ](?:broker'?s? )?fees?|fee[- ]free)\b")
+FEE_APPLIES_REASON = "a broker fee applies; amount not stated"
 
 
 def _broker_hits(seg: Segment) -> list:
-    work = seg.norm
     hits, zero_spans = [], []
+    for m in _NOT_NO_FEE_RE.finditer(seg.norm):
+        hits.append(_Hit("tenant_broker_fee", None, seg, m.start(), m.end(), "fee.applies",
+                         kind="abstain", reason=FEE_APPLIES_REASON))
+    work = _mask(seg.norm, (_NOT_NO_FEE_RE,))
     for rule, rx, label in (("fee.no_fee", _NO_FEE_RE, None), ("fee.fare", _FARE_RE, LABEL_FARE),
                             ("fee.owner_pays", _OWNER_PAYS_RE, None)):
         for m in rx.finditer(work):
@@ -1272,7 +1392,7 @@ def _broker_hits(seg: Segment) -> list:
     for m in _FEE_APPLIES_RE.finditer(work):
         if not _overlaps(m.start(), m.end(), zero_spans):
             hits.append(_Hit("tenant_broker_fee", None, seg, m.start(), m.end(), "fee.applies",
-                             kind="abstain", reason="a broker fee applies; amount not stated"))
+                             kind="abstain", reason=FEE_APPLIES_REASON))
     return _settle(seg, hits)
 
 
@@ -1401,7 +1521,10 @@ def _deposit_hits(seg: Segment) -> list:
 _RS = r"rent[- ]?stabili[sz](?:ed|ation)"
 _RS_NEG_RE = re.compile(rf"\b(?:not|non|isn't|is not|no|never)[- ](?:a |an )?{_RS}\b|"
                         r"\bmarket[- ]rate (?:unit|apartment|lease|studio|rental|home)\b|"
-                        r"\bfree[- ]market (?:unit|apartment|lease|rental)\b")
+                        r"\bfree[- ]market (?:unit|apartment|lease|rental)\b|"
+                        rf"\b{_RS}\s*:\s*(?:no|none)\b")          # v3: "Rent stabilized: No"
+# v3: "Rent stabilized: N/A" states no value either way.
+_RS_NA_RE = re.compile(rf"\b{_RS}\s*:\s*n/?a\b")
 _RS_RE = re.compile(rf"\b{_RS}\b")
 _RS_BUILDING_AFTER = re.compile(r"^(?:\s+[\w-]+){0,2}?\s+(?:buildings?|complex|property|"
                                 r"development|community)\b")
@@ -1410,7 +1533,13 @@ _RS_BUILDING_AFTER = re.compile(r"^(?:\s+[\w-]+){0,2}?\s+(?:buildings?|complex|p
 def _rent_stab_hits(seg: Segment) -> list:
     work = seg.norm
     hits, neg = [], []
+    for m in _RS_NA_RE.finditer(work):
+        neg.append((m.start(), m.end()))
+        hits.append(_Hit("is_rent_stabilized", None, seg, m.start(), m.end(), "rent_stab.negated",
+                         kind="abstain", reason=f"negated: '{work[m.start():m.end()]}'"))
     for m in _RS_NEG_RE.finditer(work):
+        if _overlaps(m.start(), m.end(), neg):
+            continue
         neg.append((m.start(), m.end()))
         hits.append(_Hit("is_rent_stabilized", False, seg, m.start(), m.end(), "rent_stab.neg"))
     for m in _RS_RE.finditer(work):
@@ -1421,6 +1550,11 @@ def _rent_stab_hits(seg: Segment) -> list:
         if _RS_BUILDING_AFTER.match(after) or re.search(r"\bbuilding is $", before):
             hits.append(_Hit("rent_stabilized_building", True, seg, m.start(), m.end(),
                              "rent_stab.building", kind="display", label=LABEL_RS_BUILDING))
+            continue
+        neg_words = _negated_cue(work, m.start(), m.end())
+        if neg_words:                        # v3 polarity guard: "It has never been rent stabilized"
+            hits.append(_Hit("is_rent_stabilized", None, seg, m.start(), m.end(),
+                             "rent_stab.negated", kind="abstain", reason=f"negated: '{neg_words}'"))
             continue
         hits.append(_Hit("is_rent_stabilized", True, seg, m.start(), m.end(), "rent_stab.unit",
                          label=LABEL_RENT_STAB))
@@ -1436,7 +1570,9 @@ _NOT_APT_AFTER = r"(?!\s+(?:apartment|unit|home|residence|apt|flat|condo|co-?op|
 _BEDWIN_NEG_RE = re.compile(
     rf"\b(?:windowless|interior|no[- ]window) bedroom\b|{_BEDROOM}s?{_NOT_APT_AFTER}\s+"
     r"(?:has |with |without |does not have |doesn't have )(?:no |a |any )?windows?\b|"
-    rf"{_BEDROOM}s?{_NOT_APT_AFTER} (?:has |with )no windows?\b")
+    rf"{_BEDROOM}s?{_NOT_APT_AFTER} (?:has |with )no windows?\b|"
+    rf"{_BEDROOM}s? windows?\s*:\s*(?:no|none)\b|"                   # v3: "Bedroom window: none"
+    rf"{_BEDROOM}s?{_NOT_APT_AFTER}\s+{_NEG_HAS}\s+(?:a |an |any )?windows?\b")
 _BEDWIN_POS_RE = re.compile(
     rf"\bwindowed bedrooms?\b|{_BEDROOM}s? windows?\b|"
     rf"{_BEDROOM}s?{_NOT_APT_AFTER}\s+(?:has|with|features|offers|boasts|gets)\s+(?:a |an |two |three |"
@@ -1458,11 +1594,20 @@ def _bedroom_window_hits(seg: Segment) -> list:
     for m in _BEDWIN_POS_RE.finditer(work):
         if _overlaps(m.start(), m.end(), neg) or _OTHER_ROOM_RE.search(work[m.start():m.end()]):
             continue
+        neg_words = _negated_cue(work, m.start(), m.end())
+        if neg_words:                        # v3 polarity guard: "not a windowed bedroom"
+            neg.append((m.start(), m.end()))
+            hits.append(_Hit("has_bedroom_window", None, seg, m.start(), m.end(),
+                             "bedroom_window.negated", kind="abstain",
+                             reason=f"negated: '{neg_words}'"))
+            continue
         hits.append(_Hit("has_bedroom_window", True, seg, m.start(), m.end(), "bedroom_window.yes"))
     for m in _BEDWIN_INFER_RE.finditer(work):
         if _overlaps(m.start(), m.end(), neg + [(h.a, h.b) for h in hits]):
             continue
         cue = work[m.start():m.end()]
+        if _negated_cue(work, m.start(), m.end()):
+            continue                         # v3 polarity guard: "not a sunny bedroom" infers nothing
         hits.append(_Hit("has_bedroom_window", True, seg, m.start(), m.end(),
                          "bedroom_window.light", inferred=True,
                          label=f"inferred from '{cue}'"))
@@ -2438,7 +2583,9 @@ def gate_llm(text: str, raw, unit=None) -> list:
             elif _negated_quote(quote, seg_norm, value):
                 why = "polarity: the quote is negated in the text"
             else:
-                why = _scope_ok(target, value, scope, normalize(quote))
+                near = None if isinstance(rr, Fact) else \
+                    next(filter(None, (_negated_near(target, value, s.norm) for s in segs_cov)), None)
+                why = near or _scope_ok(target, value, scope, normalize(quote))
             if why is None:
                 chosen = (span, seg_text, seg_norm, rr)
                 break
@@ -2499,6 +2646,42 @@ def _negated_quote(quote: str, seg_norm: str, value) -> bool:
     if not nq:
         return False
     return bool(re.search(rf"\b{_NEGATOR}[- ](?:an? |any )?{re.escape(nq)}(?!\w)", seg_norm))
+
+
+# Gate 3 with no rule fact to compare (v3, V4-2): a negator in the same clause as the target's
+# own words, a few tokens away, contradicts a POSITIVE reading — "Washers and dryers are not
+# allowed in the apartment" never grounds in-unit laundry, "Doesn't get a lot of light" never
+# grounds good light. A rule fact on the segment already settled its polarity; this guards the
+# LLM-only readings the rule lexicon does not parse.
+NEG_NEAR_TOKENS = 5
+
+
+def _positive_reading(target: str, value) -> bool:
+    """A value that says the thing IS there (the reading a nearby negator contradicts)."""
+    if target in ("walkup_or_elevator", "laundry"):
+        return value in ("elevator", "in_unit", "in_building")
+    return TARGET_KIND.get(target) == "bool" and target != "is_no_fee" and value is True
+
+
+def _negated_near(target: str, value, seg_norm: str) -> Optional[str]:
+    """The dissent reason when a negator sits within ``NEG_NEAR_TOKENS`` tokens of a mention of
+    ``target``, in the same clause, and ``value`` is a positive reading; else None."""
+    rx = _MENTION.get(target)
+    if rx is None or not _positive_reading(target, value):
+        return None
+    work = _mask(seg_norm, _QUOTE_FALSE_FRIENDS.get(target, ()))
+    toks = _tokens(work)
+    for m in re.finditer(rx, work):
+        first = next((k for k, (_s, e) in enumerate(toks) if e > m.start()), 0)
+        last = next((k for k in range(len(toks) - 1, -1, -1) if toks[k][0] < m.end()), first)
+        lo = toks[max(0, first - NEG_NEAR_TOKENS)][0]
+        hi = toks[min(len(toks) - 1, last + NEG_NEAR_TOKENS)][1]
+        for n in _NEG_WORD_RE.finditer(work, lo, hi):
+            a, b = (n.end(), m.start()) if n.end() <= m.start() else (m.end(), n.start())
+            if a <= b and _CLAUSE_BREAK_RE.search(work[a:b]):
+                continue                    # another clause ("stabilized rent, no broker fee")
+            return f"polarity: '{work[n.start():n.end()]}' near '{m.group(0)}'"
+    return None
 
 
 def _llm_inference(target, value, seg_norm, rr):
@@ -2712,8 +2895,20 @@ CONFLICT_FLAG_PREFIX = "text_conflict_"
 CONFLICT_KINDS = ("reading", "derived", "structured", "intake_no_provenance", "changed_since")
 
 
-def show_value(v) -> str:
-    """A stored or read value as a person reads it."""
+# Category values as a person reads them (the facts panel, its picker, conflict messages):
+# "walk-up", not the stored "walkup"; "no laundry in the building", not "none".
+VALUE_WORDS = {
+    "walkup_or_elevator": {"walkup": "walk-up", "elevator": "elevator"},
+    "laundry": {"in_unit": "in unit", "in_building": "in building",
+                "none": "no laundry in the building"},
+}
+
+
+def show_value(v, target=None) -> str:
+    """A stored or read value as a person reads it; a category value of ``target`` in plain
+    words ("walk-up", "no laundry in the building")."""
+    if isinstance(v, str) and v in VALUE_WORDS.get(target, {}):
+        return VALUE_WORDS[target][v]
     if v is None or v == "" or v == "unknown":
         return "unknown"
     if isinstance(v, bool):
@@ -2735,7 +2930,8 @@ def conflict_message(c: dict) -> str:
         return (f"The description is ambiguous about {label} ({c.get('reason') or 'the readings disagree'}); "
                 "neither reading was used.")
     kept_from = c.get("kept_from") or "no recorded source"
-    show = show_money if TARGET_KIND.get(c.get("target")) in ("money", "deposit") else show_value
+    t = c.get("target")
+    show = show_money if TARGET_KIND.get(t) in ("money", "deposit") else (lambda v: show_value(v, t))
     return (f"Disputed {label}: the listing text says {show(c.get('text'))}; "
             f"we kept {show(c.get('kept'))} ({kept_from}).")
 

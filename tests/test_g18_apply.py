@@ -359,7 +359,7 @@ def test_a_derived_value_the_text_contradicts_is_kept_and_flagged_at_zero_weight
     assert (c["target"], c["kind"], c["text"], c["kept"]) == ("walkup_or_elevator", "derived", "walkup", "elevator")
     s = repo.latest_score(l.id)
     flag = next(f for f in s.flags if f["code"] == "text_conflict_walkup_or_elevator")
-    assert flag["level"] == "warn" and "the listing text says walkup" in flag["message"]
+    assert flag["level"] == "warn" and "the listing text says walk-up" in flag["message"]
     # zero weight: the fit equals the same listing scored without the open conflict
     bare = repo.get_listing(l.id)
     bare.attributes["note_evidence"]["conflicts"] = []

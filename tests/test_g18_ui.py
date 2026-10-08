@@ -190,7 +190,7 @@ def test_a_disputed_value_says_so_on_its_breakdown_line(repo):
     _run(df.apply_note_evidence, lid)
     s = services.score_and_store(repo, repo.get_listing(lid), log=False)
     d = _dim(s, "laundry")["detail"]
-    assert "disputed: the listing text says none; we kept in building (from the amenity list)" in d
+    assert "disputed: the listing text says no laundry in the building; we kept in building (from the amenity list)" in d
     assert _dim(s, "laundry")["earned"] == 2.0                             # the kept value still scores
 
 
@@ -234,7 +234,7 @@ def test_a_disputed_chip_shows_both_sides_and_is_never_a_plain_yes(repo):
     _run(df.apply_note_evidence, lid)
     c = chips.chip_states(repo.get_listing(lid))["laundry"]
     assert c["state"] == "disputed" and "disputed" in c["label"]
-    assert "the listing text says none" in c["source"] and "we kept in building" in c["source"]
+    assert "the listing text says no laundry in the building" in c["source"] and "we kept in building" in c["source"]
 
 
 def test_a_hand_set_value_reads_set_by_hand(repo):
@@ -601,6 +601,158 @@ def test_the_routes_are_public_in_the_policy_table():
     assert auth.ROUTE_POLICY[("POST", "/listings/{listing_id}/facts")] == auth.PUBLIC
     assert auth.ROUTE_POLICY[("POST", "/listings/{listing_id}/facts/undo")] == auth.PUBLIC
     assert auth.classify("POST", "/listings/7/facts") == auth.PUBLIC
+
+
+# --------------------------------------------------------------------------- #
+#  VERIFY V4-3: the paired fee fields follow each other on a correction         #
+# --------------------------------------------------------------------------- #
+NO_FEE = "NO BROKER FEE!! Sunny studio near the park."
+
+
+def _fee_listing(repo):
+    lid = _listing(repo, NO_FEE, address="417 Paired St")
+    a = _attrs(lid)
+    assert a["derived"]["tenant_broker_fee"]["from"] == a["derived"]["is_no_fee"]["from"] == "listing_text"
+    return lid
+
+
+def _no_fee_list(c):
+    return c.get("/?status=all&no_fee=true&q=417+Paired", headers=HTML).text
+
+
+def test_correcting_the_broker_fee_moves_the_no_fee_status_and_undo_restores_both(repo):
+    _seed(repo)
+    lid = _fee_listing(repo)
+    before = _attrs(lid)["derived"]
+    with _client() as c:
+        assert "417 Paired St" in _no_fee_list(c)
+        c.post(f"/listings/{lid}/facts", data={"target": "tenant_broker_fee", "verdict": "wrong",
+                                               "value": "3000"}, headers=HTML)
+        l = repo.get_listing(lid)
+        fee, nofee = l.attributes["derived"]["tenant_broker_fee"], l.attributes["derived"]["is_no_fee"]
+        assert l.tenant_broker_fee == 3000.0 and l.is_no_fee is False          # the pair agrees again
+        assert fee["from"] == nofee["from"] == "human" and fee["paired"] == "is_no_fee"
+        assert nofee["verdict"] == df.PAIRED_VERDICT and nofee["paired_with"] == "tenant_broker_fee"
+        assert nofee["at"] == fee["at"] and nofee["prior"]["value"] is True
+        assert _decisions(lid, "correction")[-1]["paired"]["target"] == "is_no_fee"
+        assert "417 Paired St" not in _no_fee_list(c)                         # no "No fee" listing any more
+        page = c.get(f"/listings/{lid}", headers=HTML).text
+        assert "to match the broker fee set by hand; Undo restores both" in page
+        # a later description pass honours both hand values (I7)
+        _run(df.apply_note_evidence, lid)
+        assert repo.get_listing(lid).is_no_fee is False
+        # Undo from the partner's row undoes the correction it followed: both come back
+        r = c.post(f"/listings/{lid}/facts/undo", data={"target": "is_no_fee", "at": nofee["at"]}, headers=HTML)
+        assert "Undone" in r.text
+        l = repo.get_listing(lid)
+        assert l.tenant_broker_fee == 0.0 and l.is_no_fee is True
+        assert l.attributes["derived"]["tenant_broker_fee"] == before["tenant_broker_fee"]
+        assert l.attributes["derived"]["is_no_fee"] == before["is_no_fee"]
+        assert _decisions(lid, "correction")[-1]["restored_pair"] == {"target": "is_no_fee", "restored": True}
+        assert "417 Paired St" in _no_fee_list(c)
+
+
+def test_no_fee_status_marked_wrong_makes_the_text_fee_unknown(repo):
+    _seed(repo)
+    lid = _fee_listing(repo)
+    conn = db.connect()
+    try:
+        out = df.correct_fact(conn, lid, "is_no_fee", "wrong")
+        conn.commit()
+    finally:
+        conn.close()
+    l = repo.get_listing(lid)
+    assert out["paired"] == "tenant_broker_fee" and l.is_no_fee is False and l.tenant_broker_fee is None
+    e = l.attributes["derived"]["tenant_broker_fee"]
+    assert e["from"] == "human" and e["value"] is None and e["verdict"] == df.PAIRED_VERDICT
+    conn = db.connect()
+    try:
+        assert df.undo_fact_correction(conn, lid, "is_no_fee", out["at"])["ok"]
+        conn.commit()
+    finally:
+        conn.close()
+    l = repo.get_listing(lid)
+    assert l.is_no_fee is True and l.tenant_broker_fee == 0.0
+    assert l.attributes["derived"]["tenant_broker_fee"]["from"] == "listing_text"
+
+
+def test_a_fee_partner_the_text_does_not_hold_is_left_alone(repo):
+    """Only a partner the description still holds follows; a page / structured value is never
+    touched by a correction of the other field, and confirming a consistent pair moves nothing."""
+    _seed(repo)
+    lid = _fee_listing(repo)
+    a = _attrs(lid)
+    a["derived"]["is_no_fee"] = {"from": "structured", "value": True}
+    _set_attrs(lid, a)
+    conn = db.connect()
+    try:
+        out = df.correct_fact(conn, lid, "tenant_broker_fee", "wrong", "2500")
+        conn.commit()
+    finally:
+        conn.close()
+    l = repo.get_listing(lid)
+    assert out["paired"] is None and l.is_no_fee is True
+    assert l.attributes["derived"]["is_no_fee"] == {"from": "structured", "value": True}
+    other = _fee_listing(repo)
+    conn = db.connect()
+    try:
+        assert df.correct_fact(conn, other, "tenant_broker_fee", "confirm")["paired"] is None
+        conn.commit()
+    finally:
+        conn.close()
+    assert _attrs(other)["derived"]["is_no_fee"]["from"] == "listing_text"
+
+
+def test_undo_leaves_a_partner_that_moved_since(repo):
+    """The partner is restored only while it still holds the value it was set to (the CAS)."""
+    _seed(repo)
+    lid = _fee_listing(repo)
+    conn = db.connect()
+    try:
+        out = df.correct_fact(conn, lid, "tenant_broker_fee", "wrong", "3000")
+        conn.execute("UPDATE listings SET is_no_fee = NULL WHERE id = ?", (lid,))
+        res = df.undo_fact_correction(conn, lid, "tenant_broker_fee", out["at"])
+        conn.commit()
+    finally:
+        conn.close()
+    l = repo.get_listing(lid)
+    assert res["ok"] and l.tenant_broker_fee == 0.0 and l.is_no_fee is None
+    assert _decisions(lid, "correction")[-1]["restored_pair"] is None
+
+
+# --------------------------------------------------------------------------- #
+#  VERIFY V4-4 / V4-5: plain words; "Complete this listing" after a reading     #
+# --------------------------------------------------------------------------- #
+def test_facts_panel_names_category_values_in_plain_words(repo):
+    _seed(repo)
+    lid = _listing(repo, WALKUP)
+    page = _panel_page(lid)
+    facts = page[page.index('id="facts"'):page.index("</section>", page.index('id="facts"'))]
+    assert '<span class="fact-val">walk-up</span>' in facts
+    assert "Is &ldquo;walk-up&rdquo; right?" in facts
+    assert '<span class="fact-val">no laundry in the building</span>' in facts
+    assert "Is &ldquo;no laundry in the building&rdquo; right?" in facts
+    assert '<option value="in_unit">in unit</option>' in facts and '<option value="elevator">elevator</option>' in facts
+    import re
+    shown = re.sub(r'(?:value|id|name)="[^"]*"', "", facts)               # what a person reads
+    assert "walkup" not in shown and ">none<" not in shown and "&ldquo;none&rdquo;" not in shown
+
+
+def test_complete_this_listing_says_not_stated_once_the_description_was_read(repo):
+    _seed(repo)
+    url = "https://streeteasy.com/building/1-test-street-new_york/2b"
+    read = _listing(repo, WALKUP, url=url)
+    page = _panel_page(read)
+    box = page[page.index('id="complete"'):page.index("</section>", page.index('id="complete"'))]
+    assert "<b>Pet</b> — not stated in the description." in box
+    assert "<b>Rent-stab</b> — not stated in the description." in box
+    assert "not captured yet" not in box and "needs a read of the listing text" not in box
+    assert "confirmed" not in box and "its description was read" in box
+    stub = _add(repo, notes="", url=url + "x")                              # nothing read yet: the G15 copy
+    page = _panel_page(stub)
+    box = page[page.index('id="complete"'):page.index("</section>", page.index('id="complete"'))]
+    assert "<b>Pet</b> — needs a read of the listing text." in box and "not captured yet" in box
+    assert "to capture its detail page" in box and "confirmed" not in box
 
 
 # --------------------------------------------------------------------------- #

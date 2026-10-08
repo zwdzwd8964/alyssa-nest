@@ -55,7 +55,7 @@ money = ne.show_money
 
 def show(target, v) -> str:
     """A stored or read value as a person reads it; money as dollars."""
-    return ne.show_money(v) if ne.TARGET_KIND.get(target) in ("money", "deposit") else ne.show_value(v)
+    return ne.show_money(v) if ne.TARGET_KIND.get(target) in ("money", "deposit") else ne.show_value(v, target)
 
 
 def highlight(text: str, spans) -> Markup:
@@ -147,8 +147,12 @@ def _human(listing, target):
     entry = df.provenance(getattr(listing, "attributes", None), target)
     if entry is None or entry.get("from") != df.HUMAN_SOURCE:
         return None
+    verdict = VERDICT_WORDS.get(entry.get("verdict"), "")
+    if entry.get("verdict") == df.PAIRED_VERDICT:          # V4-3: it followed its fee partner
+        pair = ne.TARGET_LABELS.get(entry.get("paired_with"), "fee")
+        verdict = f"to match the {pair} set by hand; Undo restores both"
     return {"at": entry.get("at") or "", "date": str(entry.get("at") or "")[:10],
-            "value": show(target, entry.get("value")), "verdict": VERDICT_WORDS.get(entry.get("verdict"), ""),
+            "value": show(target, entry.get("value")), "verdict": verdict,
             "undoable": isinstance(entry.get("prior"), dict)}
 
 
@@ -242,7 +246,8 @@ def panel(conn, listing, llm_ready: bool = True) -> dict:
                 "reading": show(t, reading), "token": df.reading_token(reading),
                 "can_confirm": not df.is_unknown(t, reading),
                 "can_reverse": isinstance(reading, bool),
-                "choices": [v for v in ne.CATEGORY_VALUES.get(t, ()) if v != reading],
+                "choices": [{"value": v, "label": show(t, v)}
+                            for v in ne.CATEGORY_VALUES.get(t, ()) if v != reading],
                 "numeric": ne.TARGET_KIND.get(t) in ("int", "money", "deposit"),
             })
         else:

@@ -255,6 +255,19 @@ def test_non_law_flags_still_fire_outside_nyc():
     assert "fees_unverified" in codes and "disguised_fee" in codes
 
 
+def test_fee_flags_name_the_fare_act_only_in_nyc():
+    """VERIFY V4-7 (D21): the FARE Act is an NYC law, so its name leaves the fees_unverified and
+    disguised_fee copy outside the five boroughs; inside (or unknown) the copy is unchanged."""
+    def msgs(hood):
+        stub = Listing(rent=2000, neighborhood=hood, notes="A $300 administrative fee applies.")
+        return {f["code"]: f["message"] for f in nyc_rules.assess_listing(stub, CONFIG)["flags"]}
+    nj, nyc = msgs("Jersey City"), msgs("Astoria")
+    assert "FARE" not in nj["fees_unverified"] and "check the broker fee, security deposit" in nj["fees_unverified"]
+    assert "FARE" not in nj["disguised_fee"] and "Some listings relabel a broker fee" in nj["disguised_fee"]
+    assert "check the FARE-Act broker fee, security deposit" in nyc["fees_unverified"]
+    assert "Since the FARE Act, some listings relabel" in nyc["disguised_fee"]
+
+
 def test_an_unknown_fee_stays_unknown_outside_nyc():
     nj = Listing(rent=2000, neighborhood="Hoboken")             # nothing known
     up = nyc_rules.upfront_cost(nj)

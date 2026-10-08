@@ -2270,7 +2270,7 @@ def apply_note_evidence(conn, listing_id, text=None, live=False, llm=None, *, sn
 
 
 def _evidence_summary(listing_id, changes, conflicts_new) -> str:
-    parts = [f"{_ne.TARGET_LABELS.get(t, t.replace('_', ' '))} {_ne.show_value(p)} → {_ne.show_value(n)}"
+    parts = [f"{_ne.TARGET_LABELS.get(t, t.replace('_', ' '))} {_ne.show_value(p, t)} → {_ne.show_value(n, t)}"
              for t, (p, n, *_rest) in sorted(changes.items())]
     text = f"Listing {listing_id}: " + ("; ".join(parts) if parts else "no field changed")
     if conflicts_new:
@@ -2595,6 +2595,40 @@ def _save(conn, listing_id, col_sets, attrs_out):
                  list(sets.values()) + [listing_id])
 
 
+# The paired fee fields (VERIFY V4-3). One description reading writes BOTH "broker fee $0" and
+# "no-fee status yes". A person who corrects one of them must not leave the other standing on
+# that same reading, so the partner follows: it becomes a hand-set value tied to this correction
+# (``verdict: 'paired'``, ``paired_with``) and the same Undo restores both. Only a partner the
+# listing text still holds (current) follows; a page or hand value is never touched.
+FEE_PAIR = {"tenant_broker_fee": "is_no_fee", "is_no_fee": "tenant_broker_fee"}
+PAIRED_VERDICT = "paired"
+
+
+def _pair_correction(row, attrs, target, new):
+    """``(partner, value)`` when setting ``target`` to ``new`` must move its fee partner too,
+    else None: a fee of $0 = no-fee yes, a fee above $0 = no-fee no, an unknown fee = unknown;
+    no-fee yes = a $0 fee, no-fee no or unknown = an unknown fee (a stated amount above $0 already
+    agrees with "no")."""
+    partner = FEE_PAIR.get(target)
+    if partner is None:
+        return None
+    held = _field_value(row, attrs, partner)
+    entry = provenance(attrs, partner)
+    if entry is None or entry.get("from") != TEXT_SOURCE or not is_current(entry, held):
+        return None
+    if target == "tenant_broker_fee":
+        want = None if new is None else float(new) == 0.0
+    elif new is True:
+        want = 0.0
+    elif new is False and isinstance(held, (int, float)) and not isinstance(held, bool) and held > 0:
+        return None
+    else:
+        want = None
+    if (want is None and is_unknown(partner, held)) or (want is not None and same_value(want, held)):
+        return None
+    return partner, want
+
+
 def correct_fact(conn, listing_id, target, verdict, value=None, *, seen=None, when=None) -> dict:
     """G18 §3.12 (D14) — a person sets ``target`` by hand from the facts panel.
 
@@ -2642,38 +2676,51 @@ def correct_fact(conn, listing_id, target, verdict, value=None, *, seen=None, wh
     else:
         new = None
     now = when or utcnow_iso()
+    pair = _pair_correction(row, attrs, target, new)
     attrs_out = dict(attrs)
     derived = dict(attrs["derived"]) if isinstance(attrs.get("derived"), dict) else {}
     ne_ = dict(attrs["note_evidence"]) if isinstance(attrs.get("note_evidence"), dict) else {}
     conflicts = [c for c in (ne_.get("conflicts") or []) if isinstance(c, dict)]
-    closed = [c for c in conflicts if c.get("target") == target]
     facts = dict(ne_["facts"]) if isinstance(ne_.get("facts"), dict) else {}
-    fact_status = facts[target].get("status") if isinstance(facts.get(target), dict) else None
-    derived[target] = {"from": HUMAN_SOURCE, "value": new, "verdict": verdict,
-                       "prior": {"value": stored, "entry": provenance(attrs, target), "conflicts": closed,
-                                 "fact_status": fact_status},
-                       "at": now}
+    col_sets, closed_by = {}, {}
+    for t, v, how in [(target, new, verdict)] + ([(pair[0], pair[1], PAIRED_VERDICT)] if pair else []):
+        closed_by[t] = [c for c in conflicts if c.get("target") == t]
+        entry = {"from": HUMAN_SOURCE, "value": v, "verdict": how,
+                 "prior": {"value": _field_value(row, attrs, t), "entry": provenance(attrs, t),
+                           "conflicts": closed_by[t],
+                           "fact_status": facts[t].get("status") if isinstance(facts.get(t), dict) else None},
+                 "at": now}
+        if pair:
+            entry.update({"paired": pair[0]} if t == target else {"paired_with": target})
+        derived[t] = entry
+        if isinstance(facts.get(t), dict):
+            facts[t] = {**facts[t], "status": "locked"}
+        _write_field(attrs_out, col_sets, t, v)
+    closed = closed_by[target]
     attrs_out["derived"] = derived
     if ne_:
-        if closed:
-            ne_["conflicts"] = [c for c in conflicts if c.get("target") != target]
-        if isinstance(facts.get(target), dict):
-            facts[target] = {**facts[target], "status": "locked"}
+        if any(closed_by.values()):
+            ne_["conflicts"] = [c for c in conflicts if c.get("target") not in closed_by]
+        if facts:
             ne_["facts"] = facts
         attrs_out["note_evidence"] = ne_
-    col_sets = {}
-    _write_field(attrs_out, col_sets, target, new)
     _save(conn, listing_id, col_sets, attrs_out)
     label = _ne.TARGET_LABELS.get(target, target)
+    paired = None
+    if pair:
+        paired = {"target": pair[0], "value": pair[1], "prior": _field_value(row, attrs, pair[0]),
+                  "closed_conflicts": closed_by[pair[0]]}
     _log(conn, CORRECTION_EVENT,
-         f"Listing {listing_id}: {label} set by hand to {_ne.show_value(new)} "
-         f"({_VERDICT_WORDS[verdict]}); it was {_ne.show_value(stored)}"
-         + (f"; {len(closed)} disagreement(s) with the description closed" if closed else "") + ".",
+         f"Listing {listing_id}: {label} set by hand to {_ne.show_value(new, target)} "
+         f"({_VERDICT_WORDS[verdict]}); it was {_ne.show_value(stored, target)}"
+         + (f"; {len(closed)} disagreement(s) with the description closed" if closed else "")
+         + (f"; {_ne.TARGET_LABELS.get(pair[0], pair[0])} set to {_ne.show_value(pair[1])} to match "
+            f"(it was {_ne.show_value(paired['prior'])})" if pair else "") + ".",
          payload={"target": target, "verdict": verdict, "value": new, "prior": stored,
-                  "reading": reading, "closed_conflicts": closed, "at": now},
+                  "reading": reading, "closed_conflicts": closed, "paired": paired, "at": now},
          listing_id=listing_id)
     return {"listing_id": listing_id, "target": target, "verdict": verdict, "value": new,
-            "prior": stored, "closed": len(closed), "at": now}
+            "prior": stored, "closed": len(closed), "paired": pair[0] if pair else None, "at": now}
 
 
 def undo_fact_correction(conn, listing_id, target, at, *, when=None) -> dict:
@@ -2691,6 +2738,11 @@ def undo_fact_correction(conn, listing_id, target, at, *, when=None) -> dict:
     if attrs is None:
         return out
     entry = provenance(attrs, target)
+    if (isinstance(entry, dict) and entry.get("from") == HUMAN_SOURCE
+            and entry.get("verdict") == PAIRED_VERDICT and entry.get("paired_with") in FEE_PAIR
+            and at and entry.get("at") == at):
+        # a value that followed its fee partner is undone with that partner's correction
+        return undo_fact_correction(conn, listing_id, entry["paired_with"], at, when=when)
     stored = _field_value(row, attrs, target)
     if entry is None or entry.get("from") != HUMAN_SOURCE or not at or entry.get("at") != at:
         return out                              # the provenance moved
@@ -2698,36 +2750,54 @@ def undo_fact_correction(conn, listing_id, target, at, *, when=None) -> dict:
     prior = entry.get("prior")
     if not held or not isinstance(prior, dict):
         return out                              # the value moved (or there is nothing to restore)
+    undo = [(target, prior)]
+    partner = entry.get("paired")
+    p_entry = provenance(attrs, partner) if partner in FEE_PAIR else None
+    if (isinstance(p_entry, dict) and p_entry.get("from") == HUMAN_SOURCE
+            and p_entry.get("verdict") == PAIRED_VERDICT and p_entry.get("paired_with") == target
+            and p_entry.get("at") == at and isinstance(p_entry.get("prior"), dict)):
+        p_stored = _field_value(row, attrs, partner)
+        if (is_unknown(partner, p_stored) if p_entry.get("value") is None
+                else same_value(p_entry.get("value"), p_stored)):
+            undo.append((partner, p_entry["prior"]))      # the partner still follows: restore it too
     attrs_out = dict(attrs)
     derived = dict(attrs["derived"])
-    if isinstance(prior.get("entry"), dict):
-        derived[target] = prior["entry"]
-    else:
-        derived.pop(target, None)
-    attrs_out["derived"] = derived
     ne_ = dict(attrs["note_evidence"]) if isinstance(attrs.get("note_evidence"), dict) else {}
-    if ne_:
-        conflicts = [c for c in (ne_.get("conflicts") or []) if isinstance(c, dict)]
+    conflicts = [c for c in (ne_.get("conflicts") or []) if isinstance(c, dict)]
+    facts = dict(ne_["facts"]) if isinstance(ne_.get("facts"), dict) else {}
+    col_sets = {}
+    for t, pr in undo:
+        if isinstance(pr.get("entry"), dict):
+            derived[t] = pr["entry"]
+        else:
+            derived.pop(t, None)
         have = {_conflict_key(c) for c in conflicts}
-        conflicts += [c for c in prior.get("conflicts") or []
+        conflicts += [c for c in pr.get("conflicts") or []
                       if isinstance(c, dict) and _conflict_key(c) not in have]
+        if isinstance(facts.get(t), dict):
+            facts[t] = {**facts[t], "status": pr.get("fact_status")}
+        _write_field(attrs_out, col_sets, t, pr.get("value"))
+    attrs_out["derived"] = derived
+    if ne_:
         ne_["conflicts"] = conflicts
-        facts = dict(ne_["facts"]) if isinstance(ne_.get("facts"), dict) else {}
-        if isinstance(facts.get(target), dict):
-            facts[target] = {**facts[target], "status": prior.get("fact_status")}
+        if facts:
             ne_["facts"] = facts
         attrs_out["note_evidence"] = ne_
-    col_sets = {}
-    _write_field(attrs_out, col_sets, target, prior.get("value"))
     _save(conn, listing_id, col_sets, attrs_out)
     prior_entry = prior.get("entry") if isinstance(prior.get("entry"), dict) else {}
+    restored_pair = None
+    if len(undo) > 1:
+        restored_pair = {"target": undo[1][0], "restored": undo[1][1].get("value")}
     _log(conn, CORRECTION_EVENT,
          f"Listing {listing_id}: undid the hand-set {_ne.TARGET_LABELS.get(target, target)} "
-         f"({_ne.show_value(entry.get('value'))}); {_ne.show_value(prior.get('value'))} and its "
-         "earlier source are back.",
+         f"({_ne.show_value(entry.get('value'), target)}); {_ne.show_value(prior.get('value'), target)} and its "
+         "earlier source are back"
+         + (f", and {_ne.TARGET_LABELS.get(undo[1][0], undo[1][0])} is "
+            f"{_ne.show_value(undo[1][1].get('value'))} again" if restored_pair else "") + ".",
          payload={"target": target, "undo_of": at, "restored": prior.get("value"),
                   "restored_from": prior_entry.get("from"),
-                  "reopened_conflicts": len(prior.get("conflicts") or []), "at": when or utcnow_iso()},
+                  "reopened_conflicts": sum(len(pr.get("conflicts") or []) for _t, pr in undo),
+                  "restored_pair": restored_pair, "at": when or utcnow_iso()},
          listing_id=listing_id)
     out.update(ok=True, reason=None, value=prior.get("value"))
     return out

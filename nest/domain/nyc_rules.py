@@ -304,8 +304,10 @@ def assess_listing(listing, config: dict) -> dict:
     if hit:
         flags.append(_flag(
             "warn", "disguised_fee",
-            f"Mentions a '{hit}'. Since the FARE Act, some listings relabel a broker fee as an "
-            "'administrative' or 'processing' fee. Check what this charge actually is.",
+            f"Mentions a '{hit}'. "
+            + ("Since the FARE Act, some listings relabel a broker fee as an " if nyc_law else
+               "Some listings relabel a broker fee as an ")       # G18 (D21): FARE is an NYC law
+            + "'administrative' or 'processing' fee. Check what this charge actually is.",
             "Ask for an itemized, written breakdown of every move-in charge.",
         ))
 
@@ -379,7 +381,8 @@ def assess_listing(listing, config: dict) -> dict:
             "warn", "fees_unverified",
             "Fee and deposit details aren't confirmed for this place yet, so the move-in cost below "
             "counts only what's known. Open the listing and use the capture bookmarklet to check the "
-            "FARE-Act broker fee, security deposit, and no-fee status.",
+            + ("FARE-Act broker fee" if nyc_law else "broker fee")    # G18 (D21): FARE is an NYC law
+            + ", security deposit, and no-fee status.",
             "Until then, treat the move-in total as a partial, best-known figure — not the full cost.",
         ))
 

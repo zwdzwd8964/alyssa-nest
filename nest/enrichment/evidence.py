@@ -251,7 +251,8 @@ def disputed_note(c: dict) -> str:
     in building (from the amenity list)"."""
     if c.get("kind") == "reading":
         return f"disputed: the description is ambiguous ({c.get('reason') or 'the readings disagree'})"
-    show = _ne.show_money if _ne.TARGET_KIND.get(c.get("target")) in ("money", "deposit") else _ne.show_value
+    t = c.get("target")
+    show = _ne.show_money if _ne.TARGET_KIND.get(t) in ("money", "deposit") else (lambda v: _ne.show_value(v, t))
     return (f"disputed: the listing text says {show(c.get('text'))}; we kept "
             f"{show(c.get('kept'))} ({c.get('kept_from') or 'no recorded source'})")
 

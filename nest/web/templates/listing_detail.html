@@ -242,7 +242,7 @@
           <button class="fixbtn" name="verdict" value="wrong"
             title="{% if r.can_reverse %}No — it is the opposite{% else %}No — it is wrong (pick the right value, or leave it blank for unknown){% endif %}">No</button>
           {% if r.choices %}
-          <select name="value" aria-label="The right value (optional)"><option value="">the right value (optional)</option>{% for c in r.choices %}<option value="{{ c }}">{{ c.replace('_', ' ') }}</option>{% endfor %}</select>
+          <select name="value" aria-label="The right value (optional)"><option value="">the right value (optional)</option>{% for c in r.choices %}<option value="{{ c.value }}">{{ c.label }}</option>{% endfor %}</select>
           {% elif r.numeric %}
           <input name="value" inputmode="decimal" placeholder="the right number (optional)" aria-label="The right number (optional)">
           {% endif %}
@@ -272,18 +272,21 @@
   {% endif %}
 
   {% set thumb_only = photos and photos|length == 1 and photos[0].media_id is none %}
+  {# G18 (V4-5): once the captured description has been read, a gap is what it does not state —
+     not "not captured yet" — and a chip it flips is the listing's claim, not a confirmation. #}
+  {% set desc_read = facts and facts.has_text and facts.read and not facts.skipped %}
   {% if chips and (gap_count or thumb_only) %}
   <section class="panel complete" id="complete">
     <h3>Complete this listing</h3>
     <p class="fine">Nest only shows what&rsquo;s been captured — here&rsquo;s what&rsquo;s still unknown for this place.
-      Fill a gap and its chip flips from &ldquo;?&rdquo; to a confirmed &check; or &cross;.</p>
+      Fill a gap and its chip flips from &ldquo;?&rdquo; to &check; or &cross;.</p>
     <ul class="complete-list">
       {% if thumb_only %}<li>&#9744; <b>Photos</b> — only the search thumbnail so far; capture the detail page for the full gallery.</li>{% endif %}
       {% for c in chips.values() %}{% if c.state in ['unknown','unclear','likely'] %}
-      <li>&#9744; <b>{{ c.name }}</b> — {% if c.focus == 'pet' %}needs a read of the listing text{% elif c.state == 'likely' %}building is on the DHCR list; this unit is not confirmed{% else %}not captured yet{% endif %}.</li>
+      <li>&#9744; <b>{{ c.name }}</b> — {% if c.state == 'likely' %}building is on the DHCR list; this unit is not confirmed{% elif desc_read and c.state == 'unclear' %}the description mentions it, but not clearly{% elif desc_read %}not stated in the description{% elif c.focus == 'pet' %}needs a read of the listing text{% else %}not captured yet{% endif %}.</li>
       {% endif %}{% endfor %}
     </ul>
-    {% if listing.url %}<p class="fine"><a href="{{ listing.url }}" target="_blank" rel="noopener">Open the source listing &#8599;</a> to capture its detail page.</p>{% endif %}
+    {% if listing.url %}<p class="fine"><a href="{{ listing.url }}" target="_blank" rel="noopener">Open the source listing &#8599;</a>{% if desc_read %} — its description was read; ask the landlord or agent about what it does not state.{% else %} to capture its detail page.{% endif %}</p>{% endif %}
   </section>
   {% endif %}
 
