@@ -87,10 +87,11 @@
         {% if p.caveat %}<span class="tp-caveat">{{ p.caveat }}</span>{% endif %}
         {% if p.db_unverified %} <span class="tp-badge" title="A deal-breaker (e.g. walk-up floor, bedroom window) is unconfirmed">deal-breaker unverified</span>{% endif %}
       </div>
+      {% if p.inferred_note %}<div class="tp-caveat tp-inferred" title="Read from the listing's own words, not stated outright">&#9432; {{ p.inferred_note }}</div>{% endif %}
       {% if p.chips %}
       <div class="chiprow">
         {% for c in p.chips.values() %}
-        <a class="chip3 is-{{ c.state }}" href="/listings/{{ l.id }}{{ '#complete' if c.state in ['unknown','unclear','likely'] else '' }}" title="{{ c.label }}"><span class="cg" aria-hidden="true"></span><span class="cl">{{ c.name }}</span></a>
+        <a class="chip3 is-{{ c.state }}" href="/listings/{{ l.id }}{{ '#complete' if c.state in ['unknown','unclear','likely'] else ('#facts' if c.state == 'disputed' else '') }}" title="{{ c.label }}{% if c.source %} — {{ c.source }}{% endif %}"><span class="cg" aria-hidden="true"></span><span class="cl">{{ c.name }}</span></a>
         {% endfor %}
       </div>
       {% endif %}

@@ -356,10 +356,20 @@ def assess_listing(listing, config: dict) -> dict:
 
     # --- Positive signal --------------------------------------------------
     if listing.is_rent_stabilized:
-        flags.append(_flag(
-            "info", "rent_stabilized",
-            "Rent-stabilized — a long-term plus, with protected, limited increases.",
-        ))
+        # G18 (D8): a value read from the listing's own text is the listing's claim, not a fact.
+        from ..enrichment.evidence import text_held   # lazy: keeps the domain rules import-light
+        if text_held(listing, "is_rent_stabilized"):
+            flags.append(_flag(
+                "info", "rent_stabilized",
+                "Rent-stabilized (listing says) — a long-term plus, with protected, limited "
+                "increases, once it is confirmed.",
+                rent_stab_text_label(listing),
+            ))
+        else:
+            flags.append(_flag(
+                "info", "rent_stabilized",
+                "Rent-stabilized — a long-term plus, with protected, limited increases.",
+            ))
 
     # --- Fees not yet verified (honesty for unverified / discovery stubs) -
     # If the decisive fee fields are unknown (None), say so plainly rather than

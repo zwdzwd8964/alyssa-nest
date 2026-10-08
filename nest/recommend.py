@@ -16,12 +16,19 @@ tournament's "Confidence-Weighted" winner + grafts):
   the top-N is a browsable cross-section, never 12 near-identical listings.
 - **Honesty travels with every pick:** grounded "why" reasons (never invented) rendered
   separately from the always-shown downsides + coverage caveat.
+- **G18 — where a reason came from:** a reason read from the listing's description says so
+  ("Rent-stabilized (listing says)", "Good natural light (listing says 'bright')"); the caveat
+  counts how many known factors came from the description; a pick whose confidence rests on an
+  inferred fact says which ("confidence includes an inferred fact: cats, from 'pet friendly'").
+  Wording only — the rank, the strata and the fit are untouched.
 """
 from __future__ import annotations
 
 from datetime import datetime, timezone
 
 from . import services
+from .enrichment import evidence as _evidence
+from .enrichment.note_evidence import TARGET_LABELS
 from .scoring.weighted_rule_scorer import MIN_CONFIDENT
 
 RECOMMEND_FLOOR = 55.0     # a picks surface keeps only fits >= this (the over-budget ~30s land below; still on /listings)
@@ -92,9 +99,37 @@ def _flags_split(score):
     return downs, unmet, db_unknown
 
 
-def _why_reasons(listing, score, boost_reasons):
+def _known_dims(score):
+    """The KNOWN must/nice dimensions of a stored breakdown (dicts)."""
+    return [d for d in (score.breakdown if score else []) if d.get("tier") in ("must", "nice")
+            and d.get("state") not in (None, "unknown")]
+
+
+def _text_known(listing, score, fields):
+    """G18: how many known factors were read from the listing's description, and the inferred
+    ones among them ``[(field, label)]`` (D6/D23/D24). ``fields`` maps a preference key to the
+    stored fields it reads; without it nothing is counted (the old wording stands)."""
+    count, inferred = 0, []
+    for d in _known_dims(score) if fields else []:
+        evs = [(f, _evidence.evidence(listing, f)) for f in fields.get(d.get("key"), ())]
+        text = [(f, e) for f, e in evs if e and e["kind"] == _evidence.TEXT]
+        if not text:
+            continue
+        count += 1
+        for f, e in text:
+            if e["inferred"]:
+                inferred.append((f, e["entry"].get("label") or "inferred"))
+    return count, inferred
+
+
+def _from_text(k):
+    return f" ({k} from the listing's description)" if k else ""
+
+
+def _why_reasons(listing, score, boost_reasons, fields=None):
     """1-2 grounded positive reasons from the SAME breakdown that produced the rank (never
-    invented). The honest downsides/caveats are rendered SEPARATELY, never as a 'reason'."""
+    invented). The honest downsides/caveats are rendered SEPARATELY, never as a 'reason'.
+    G18: a reason whose value came from the description / the map / a hand edit says so."""
     reasons = list(boost_reasons)                       # behaviour is the truest reason today
     m = score.metrics if score else {}
     # the stored breakdown is a list of dicts (JSON-deserialized), not DimensionScore objects
@@ -102,31 +137,52 @@ def _why_reasons(listing, score, boost_reasons):
            and d.get("state") in ("good", "ok") and (d.get("earned") or 0) > 0]
     met.sort(key=lambda d: d.get("earned") or 0, reverse=True)
     if met:
-        reasons.append(met[0].get("label"))
+        tags = [t for t in (_evidence.reason_tag(listing, f) for f in (fields or {}).get(met[0].get("key"), ()))
+                if t]
+        reasons.append(met[0].get("label") + (f" ({tags[0]})" if tags else ""))
     if int(m.get("known_dims", 0)) >= MIN_CONFIDENT:
-        reasons.append(f"well-documented — {m.get('known_dims')} of {m.get('active_dims', 9)} factors known")
+        k, _inf = _text_known(listing, score, fields)
+        reasons.append(f"well-documented — {m.get('known_dims')} of {m.get('active_dims', 9)} factors known"
+                       + _from_text(k))
     if not reasons:
         reasons.append("within budget — the one thing we know so far")
     return reasons[:2]
 
 
-def _pick_row(listing, score, rank):
+def _inferred_note(m, inferred):
+    """G18: when the pick's CONFIDENT tier rests on an inferred fact (without it, it would be
+    thin), say which: "confidence includes an inferred fact: cats, from 'pet friendly'"."""
+    if m.get("confidence") != "confident" or not inferred \
+            or int(m.get("known_dims", 0)) - len(inferred) >= MIN_CONFIDENT:
+        return None
+    parts = []
+    for f, label in inferred:
+        how = label[len("inferred "):] if label.startswith("inferred ") else label
+        parts.append(f"{TARGET_LABELS.get(f, f.replace('_', ' '))}, {how}")
+    noun = "an inferred fact" if len(parts) == 1 else "inferred facts"
+    return f"confidence includes {noun}: " + "; ".join(parts)
+
+
+def _pick_row(listing, score, rank, fields=None):
     m = score.metrics
     boost, boost_reasons = _behavior_boost(listing)
     downs, _unmet, db_unknown = _flags_split(score)
+    from_text, inferred = _text_known(listing, score, fields)
     # The coverage caveat is the primary honesty signal (it subsumes "we can't verify the
     # unknown deal-breakers"); the unverified-deal-breaker is a small secondary badge, not the
     # headline — otherwise it repeats on every thin pick and becomes noise.
     caveat = None
     if m.get("confidence") != "confident":
-        caveat = f"Based on {m.get('known_dims')} of {m.get('active_dims', 9)} factors — more detail sharpens this."
+        caveat = (f"Based on {m.get('known_dims')} of {m.get('active_dims', 9)} factors{_from_text(from_text)}"
+                  " — more detail sharpens this.")
     return {
         "listing": listing, "score": score, "rank": rank,
         "shrunk_fit": score.total, "known_dims": int(m.get("known_dims", 0)),
         "confidence": m.get("confidence"), "band": m.get("band"),
         "boost": boost, "boost_reasons": boost_reasons,
-        "why_reasons": _why_reasons(listing, score, boost_reasons),
+        "why_reasons": _why_reasons(listing, score, boost_reasons, fields),
         "downsides": downs, "caveat": caveat, "db_unverified": db_unknown,
+        "from_text": from_text, "inferred_note": _inferred_note(m, inferred),
         "hood": listing.neighborhood or "?", "price_b": _price_bucket(listing.rent),
         "beds_b": _beds_bucket(listing.bedrooms),
         "url": listing.url or None,
@@ -141,6 +197,8 @@ def top_picks(repo, n=N_DEFAULT, sort="smart"):
     listing whose shrunk fit is under ``RECOMMEND_FLOOR``, for ANY reason. Over-budget places
     are today's usual cause, but the page must not claim a reason the counter doesn't check."""
     pairs = services.ranked(repo, statuses=["active", "liked", "saved", "undecided"])
+    # G18: which stored fields each preference reads (for the reasons' source labels).
+    fields = {p.key: _evidence.pref_fields(p) for p in repo.list_preferences()}
     excluded = {"blocked": 0, "rejected": 0, "muted": 0, "below_floor": 0, "unmet_must": 0}
     eligible = []
     for listing, score in pairs:
@@ -168,7 +226,7 @@ def top_picks(repo, n=N_DEFAULT, sort="smart"):
         return 0 if s.metrics.get("confidence") == "confident" else 1
 
     eligible.sort(key=lambda ls: (conf_rank(ls[1]), -ls[1].total, -int(ls[1].metrics.get("known_dims", 0)), ls[0].id))
-    rows = [_pick_row(l, s, 0) for l, s in eligible]
+    rows = [_pick_row(l, s, 0, fields) for l, s in eligible]
 
     if sort != "fit":
         rows = _diversify(rows)

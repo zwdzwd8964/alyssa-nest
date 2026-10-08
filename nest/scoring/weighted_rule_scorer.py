@@ -25,6 +25,7 @@ Tier semantics:
 from __future__ import annotations
 
 from ..domain import nyc_rules
+from ..enrichment import evidence as _evidence
 from ..enrichment import note_evidence
 from ..models import get_field
 from .base import DimensionScore, ScoreResult, ScoringEngine
@@ -82,7 +83,7 @@ def _estimate_basis(listing, field, val):
 
 
 # G18: the stored fields a rule-condition deal-breaker reads (for its evidence and conflicts).
-RULE_FIELDS = {"high_walkup": ("walkup_or_elevator", "floor")}
+RULE_FIELDS = _evidence.RULE_FIELDS
 
 
 def _text_conflict_flags(listing):
@@ -234,17 +235,24 @@ class WeightedRuleScorer(ScoringEngine):
     def _score_dealbreaker(self, pref, listing, config):
         cond = pref.params.get("cond", {})
         triggered = self._eval_cond(cond, listing, config)
+        # G18 (§3.8): a deal-breaker line cites where its fields came from (the quote, the map,
+        # a hand-set value) — "Triggered: … — from the listing text: '6th floor walk up. No
+        # elevator.'". Presentation only: the block itself is decided above.
+        ev = _evidence.labels_for(listing, _evidence.pref_fields(pref))
         if triggered is True:
+            why = pref.rationale or pref.label
             dim = DimensionScore(pref.key, pref.label, pref.tier, "triggered", 0.0, 0.0,
-                                 f"Triggered: {pref.rationale or pref.label}.")
+                                 f"Triggered: {why.rstrip('.')} — {ev}" if ev else f"Triggered: {why}.")
         elif triggered is None:
             ambiguous = _ambiguous_fields(pref, listing)
             dim = DimensionScore(pref.key, pref.label, pref.tier, "unknown", 0.0, 0.0,
                                  f"The description is ambiguous about {' and '.join(ambiguous)} — see "
-                                 "What we read." if ambiguous else "Could not check — data missing.")
+                                 "What we read." if ambiguous else
+                                 (f"Could not check — data missing ({ev})." if ev else
+                                  "Could not check — data missing."))
         else:
             dim = DimensionScore(pref.key, pref.label, pref.tier, "clear", 0.0, 0.0,
-                                 "Clear — not triggered.")
+                                 f"Clear — not triggered ({ev})." if ev else "Clear — not triggered.")
         return dim, triggered
 
     # -- must / nice evaluation --------------------------------------------
@@ -254,13 +262,17 @@ class WeightedRuleScorer(ScoringEngine):
         if mode == "category":
             field = params["field"]
             val = get_field(listing, field)
+            # G18 (§3.12): where the value came from — laundry showed no provenance before.
+            ev = _evidence.evidence_label(listing, field)
+            src = f"; {ev}" if ev else ""
+            disputed = _evidence.dispute_suffix(listing, (field,))
             if val in (None, "", "unknown"):
-                return "unknown", None, f"{field} unknown"
+                return "unknown", None, f"{field} unknown" + (f" ({ev})" if ev else "") + disputed
             if val in params.get("good", []):
-                return "good", 1.0, f"{field}: {val} (great)"
+                return "good", 1.0, f"{field}: {val} (great{src})" + disputed
             if val in params.get("ok", []):
-                return "ok", 0.5, f"{field}: {val} (acceptable)"
-            return "bad", 0.0, f"{field}: {val} (not ideal)"
+                return "ok", 0.5, f"{field}: {val} (acceptable{src})" + disputed
+            return "bad", 0.0, f"{field}: {val} (not ideal{src})" + disputed
 
         # condition mode
         cond = params.get("cond", {})
@@ -269,13 +281,18 @@ class WeightedRuleScorer(ScoringEngine):
         val = get_field(listing, field) if field else None
         tag = f" ({field}={val})" if field else ""
         basis = _estimate_basis(listing, field, val)
+        ev = _evidence.evidence_label(listing, field) if field else None
         if basis:
-            tag = f" ({field}≈{val}, {basis})"      # G15.3: an estimate says it is one (I2)
+            # G15.3: an estimate says it is one (I2); G18: the map estimate names its station.
+            tag = f" ({field}≈{val}, {ev or basis})"
+        elif ev:
+            tag = f" ({field}={val}, {ev})"          # G18: the listing text / a hand-set value
+        disputed = _evidence.dispute_suffix(listing, _evidence.pref_fields(pref))
         if res is None:
-            return "unknown", None, f"not enough data to check{tag}"
+            return "unknown", None, f"not enough data to check{tag}{disputed}"
         if res:
-            return "good", 1.0, f"met{tag}"
-        return "bad", 0.0, f"not met{tag}"
+            return "good", 1.0, f"met{tag}{disputed}"
+        return "bad", 0.0, f"not met{tag}{disputed}"
 
     # -- condition evaluator (returns True / False / None=unknown) ----------
     def _eval_cond(self, cond: dict, listing, config: dict):

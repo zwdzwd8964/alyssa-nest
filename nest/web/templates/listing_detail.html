@@ -47,8 +47,12 @@
         <div class="kn-body">
           <span class="kn-label">{{ c.label }}</span>
           {% if c.state == 'likely' %}<span class="kn-cav">building-level signal — confirm this unit with DHCR</span>{% endif %}
-          {% if c.focus == 'pet' and c.state in ['yes','no','unclear'] and c.evidence %}<span class="kn-ev">&ldquo;{{ c.evidence }}&rdquo;</span>{% endif %}
+          {# G18: every chip quotes the listing's own words and says where its value came from #}
+          {% if c.quote %}<span class="kn-ev">&ldquo;{{ c.quote }}&rdquo;</span>
+          {% elif c.focus == 'pet' and c.state in ['yes','no','unclear'] and c.evidence %}<span class="kn-ev">&ldquo;{{ c.evidence }}&rdquo;</span>{% endif %}
+          {% if c.source %}<span class="kn-cav kn-src">{{ c.source }}</span>{% endif %}
           {% if c.state in ['unknown','unclear','likely'] %}<a class="kn-capture" href="#complete">Capture to confirm &rarr;</a>{% endif %}
+          {% if c.state == 'disputed' %}<a class="kn-capture" href="#facts">See what we read &rarr;</a>{% endif %}
         </div>
       </li>
       {% endfor %}
@@ -187,12 +191,83 @@
         {% for d in dims %}
         <li class="dim dim-{{ d.state }}">
           <span class="dim-label">{{ d.label }}</span>
-          <span class="dim-detail">{{ d.detail }}</span>
+          <span class="dim-detail">{{ d.detail }}{% if unknown_hints and unknown_hints.get(d.key) %} <span class="dim-hint">&middot; {{ unknown_hints[d.key] }}</span>{% endif %}</span>
         </li>
         {% endfor %}
       </ul>
       {% endif %}
     {% endfor %}
+  </section>
+  {% endif %}
+
+  {# G18 (§3.12, D14/D18): what the listing's own description states — each fact with how it was read,
+     its quote and a correction; anything set by hand can be undone. The description is page text:
+     every piece of it is escaped (facts_view.highlight). #}
+  {% if facts %}
+  <section class="panel facts" id="facts">
+    <h3>What we read in the description</h3>
+    {% if fact_toast %}<div class="toast fx-{{ fact_toast_key }}">{{ fact_toast }}</div>{% endif %}
+    <p class="facts-status st-{{ facts.status_key }}">{{ facts.status }}</p>
+    {% if facts.rows %}
+    <ul class="fact-list">
+      {% for r in facts.rows %}
+      <li class="fact fs-{{ r.state or 'none' }}" id="fact-{{ r.target }}">
+        <div class="fact-head">
+          <span class="fact-name">{{ r.name }}</span>
+          <span class="fact-val">{{ r.value }}</span>
+          {% if r.method %}<span class="fbadge">{{ r.method }}</span>{% endif %}
+          {% if r.inferred %}<span class="fbadge inf">inferred</span>{% endif %}
+          {% if r.badge %}<span class="fbadge dim">{{ r.badge }}</span>{% endif %}
+        </div>
+        {% if r.quote %}<p class="fact-quote">&ldquo;{{ r.quote }}&rdquo;{% if r.label %} <span class="fact-label">&mdash; {{ r.label }}</span>{% endif %}</p>{% endif %}
+        {% if r.status_text %}<p class="fact-status">{{ r.status_text }}</p>{% endif %}
+        {% if r.weight_changes %}<p class="fact-trace">This reading was used in {{ r.weight_changes }} weight change{{ 's' if r.weight_changes != 1 }} (see <a href="/memory">Memory</a>).</p>{% endif %}
+        {% if r.human %}
+        <div class="fact-human">Set by hand on {{ r.human.date }}: <b>{{ r.human.value }}</b>{% if r.human.verdict %} ({{ r.human.verdict }}){% endif %}.
+          {% if r.human.undoable %}
+          <form method="post" action="/listings/{{ listing.id }}/facts/undo" class="fact-undo">
+            <input type="hidden" name="target" value="{{ r.target }}">
+            <input type="hidden" name="at" value="{{ r.human.at }}">
+            <button class="link" type="submit">Undo</button>
+          </form>
+          {% endif %}
+        </div>
+        {% for s in r.suggestions %}<p class="fact-sugg">{{ s.from[:1]|upper }}{{ s.from[1:] }} on {{ s.date }} shows {{ s.seen }} &mdash; not written; the value set by hand stands.</p>{% endfor %}
+        {% elif r.fact and r.can_confirm %}
+        <form method="post" action="/listings/{{ listing.id }}/facts" class="fact-fix">
+          <input type="hidden" name="target" value="{{ r.target }}">
+          <input type="hidden" name="seen" value="{{ r.token }}">
+          <span class="fix-q">Is &ldquo;{{ r.reading }}&rdquo; right?</span>
+          <button class="fixbtn" name="verdict" value="confirm" title="Yes — keep it, set by hand">Yes</button>
+          <button class="fixbtn" name="verdict" value="wrong"
+            title="{% if r.can_reverse %}No — it is the opposite{% else %}No — it is wrong (pick the right value, or leave it blank for unknown){% endif %}">No</button>
+          {% if r.choices %}
+          <select name="value" aria-label="The right value (optional)"><option value="">the right value (optional)</option>{% for c in r.choices %}<option value="{{ c }}">{{ c.replace('_', ' ') }}</option>{% endfor %}</select>
+          {% elif r.numeric %}
+          <input name="value" inputmode="decimal" placeholder="the right number (optional)" aria-label="The right number (optional)">
+          {% endif %}
+          <button class="fixbtn ghost" name="verdict" value="unknown" title="We cannot tell — set it to unknown by hand">Unknown</button>
+        </form>
+        {% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+    {% if facts.display %}
+    <p class="fact-sub">Also stated, not scored:</p>
+    <ul class="fact-also">{% for d in facts.display %}<li><b>{{ d.name }}:</b> {{ d.value }}{% if d.quote %} &mdash; &ldquo;{{ d.quote }}&rdquo;{% endif %}</li>{% endfor %}</ul>
+    {% endif %}
+    {% if facts.other_unit %}<p class="fine">This text describes unit {{ facts.other_unit }}, so facts about the apartment itself were not taken from it.</p>{% endif %}
+    {% if facts.rejected %}
+    <details class="fold fact-rejected"><summary>{{ facts.rejected|length }} reading{{ 's' if facts.rejected|length != 1 }} not used</summary>
+      <ul>{% for x in facts.rejected %}<li><b>{{ x.name }}</b> ({{ x.by }}): {{ x.reason }}{% if x.quote %} &mdash; &ldquo;{{ x.quote }}&rdquo;{% endif %}</li>{% endfor %}</ul>
+    </details>
+    {% endif %}
+    {% if facts.has_text %}
+    <details class="fold fact-text"{% if not facts.rows %} open{% endif %}><summary>Listing description{% if facts.captured %} as captured {{ facts.captured }}{% endif %}</summary>
+      <div class="mined">{{ facts.text_html }}</div>
+    </details>
+    {% endif %}
   </section>
   {% endif %}
 
@@ -246,7 +321,8 @@
   </section>
   {% endif %}
 
-  {% if listing.notes %}
+  {# G18: a description the panel above shows (the text actually read) is not repeated here #}
+  {% if listing.notes and not (facts and facts.has_text) %}
   <section class="panel"><h3>Notes</h3><p class="notes">{{ listing.notes }}</p></section>
   {% endif %}
 </article>

@@ -9,6 +9,18 @@
   <small class="cmppartial" style="display:block;color:var(--muted);font-size:.72rem" title="{{ cell.hint }}">partial &middot; some costs unknown</small>
   {%- endif -%}
 {%- endmacro %}
+{# G18: where a value came from ("listing says", "set by hand", ...) and a HEDGED win — a win that
+   rests only on the listing's own words is marked, never presented as a verified fact. #}
+{% macro source_mark(cell) -%}
+  {%- if cell.source -%}
+  <small class="cmpsrc" title="{{ cell.source_title or cell.source }}">{{ cell.source }}</small>
+  {%- endif -%}
+{%- endmacro %}
+{% macro win_tag(cell, d) -%}
+  {%- if cell.win and d.reason -%}
+  <span class="wintag{{ ' hedged' if cell.hedge }}"{% if cell.hedge %} title="{{ cell.hedge }}"{% endif %}>{% if cell.hedge %}&#9651;{% else %}&#9650;{% endif %} {{ d.reason }}{% if cell.hedge %} &middot; {{ cell.hedge }}{% endif %}</span>
+  {%- endif -%}
+{%- endmacro %}
 <a class="back" href="/">&larr; all places</a>
 <div class="cmphead">
   <h1>Side by side</h1>
@@ -36,8 +48,8 @@
     <td class="cmpdim">{{ d.label }}</td>
     {% for cell in d.cells %}
       <td class="{{ 'win' if cell.win }}{{ ' unk' if cell.unknown }}">
-        <span class="cval">{{ cell.text }}</span>{{ partial_mark(cell) }}
-        {% if cell.win and d.reason %}<span class="wintag">&#9650; {{ d.reason }}</span>{% endif %}
+        <span class="cval">{{ cell.text }}</span>{{ partial_mark(cell) }}{{ source_mark(cell) }}
+        {{ win_tag(cell, d) }}
       </td>
     {% endfor %}
   </tr>
@@ -60,8 +72,8 @@
       <div class="cmpdlrow">
         <dt>{{ d.label }}</dt>
         <dd class="{{ 'win' if cell.win }}{{ ' unk' if cell.unknown }}">
-          <span class="cval">{{ cell.text }}</span>{{ partial_mark(cell) }}
-          {% if cell.win and d.reason %}<span class="wintag">&#9650; {{ d.reason }}</span>{% endif %}
+          <span class="cval">{{ cell.text }}</span>{{ partial_mark(cell) }}{{ source_mark(cell) }}
+          {{ win_tag(cell, d) }}
         </dd>
       </div>
       {% endfor %}

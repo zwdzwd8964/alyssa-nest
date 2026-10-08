@@ -2499,3 +2499,235 @@ def audit_note_conflicts(conn, kind="intake_no_provenance") -> list:
                              "target": c.get("target"), "kept": c.get("kept"), "text": c.get("text"),
                              "quote": c.get("quote"), "opened_at": c.get("at")})
     return rows
+
+
+# --- the correction control (§3.12, D14) ------------------------------------------------- #
+CORRECTION_EVENT = "correction"            # decision_log event_type of a hand-set value / its undo
+VERDICTS = ("confirm", "wrong", "unknown")
+UNDO_REFUSED = "this value changed since; nothing was undone"
+_VERDICT_WORDS = {"confirm": "confirmed the description's reading", "wrong": "the reading was wrong",
+                  "unknown": "marked unknown"}
+
+
+class CorrectionError(ValueError):
+    """A correction that cannot be applied (an unknown fact or choice, a stale page)."""
+
+
+def _scored_form(target, value, rent):
+    """``value`` as its field stores it (a deposit in months becomes dollars at ``rent``), or None."""
+    from types import SimpleNamespace
+
+    if value is None:
+        return None
+    return _scored_value(target, SimpleNamespace(value=value), rent)[0]
+
+
+def fact_reading(attrs, target, rent=None):
+    """What the facts panel asks about for ``target`` — the description's reading in its scored
+    form (the stored form of an accepted reading; for a rule-vs-AI disagreement the rule's
+    reading, else the AI's), or None when there is none (or a deposit in months with no rent)."""
+    ne_ = attrs.get("note_evidence") if isinstance(attrs, dict) else None
+    facts = ne_.get("facts") if isinstance(ne_, dict) else None
+    f = facts.get(target) if isinstance(facts, dict) else None
+    if not isinstance(f, dict):
+        return None
+    if f.get("stored_as") is not None:
+        return f["stored_as"]
+    llm = f.get("llm") if isinstance(f.get("llm"), dict) else {}
+    for v in (f.get("value"), f.get("rule_value"), llm.get("value")):
+        if v is not None:
+            return _scored_form(target, v, rent)
+    return None
+
+
+def reading_token(value) -> str:
+    """A canonical text of a reading, carried by the correction form so a reading that changed
+    after the page loaded is refused instead of being confirmed blind."""
+    return json.dumps(value, sort_keys=True, default=str)
+
+
+def _picked(target, raw, reading):
+    """The value picked for a 'wrong' categorical / numeric reading, typed and range-checked."""
+    kind = _ne.TARGET_KIND.get(target)
+    raw = str(raw).strip()
+    if kind == "category":
+        if raw not in _ne.CATEGORY_VALUES.get(target, ()):
+            raise CorrectionError("not one of this fact's values")
+        val = raw
+    elif kind == "int":
+        try:
+            val = int(raw)
+        except ValueError:
+            raise CorrectionError("not a whole number") from None
+        lo, hi = _ne.INT_RANGE.get(target, (0, 10 ** 6))
+        if not lo <= val <= hi:
+            raise CorrectionError("out of range")
+    elif kind in ("money", "deposit"):
+        try:
+            val = float(raw.replace("$", "").replace(",", ""))
+        except ValueError:
+            raise CorrectionError("not an amount") from None
+        if not math.isfinite(val) or val < 0 or val > _ne.MONEY_MAX:
+            raise CorrectionError("out of range")
+    else:
+        raise CorrectionError("this fact takes no picked value")
+    if same_value(val, reading):
+        raise CorrectionError("the picked value is the reading itself")
+    return val
+
+
+def _write_field(attrs_out, col_sets, target, value):
+    """Put ``value`` (None / an unknown sentinel = unknown) into ``target``'s real field."""
+    if target in _ne.ATTRIBUTE_TARGETS:
+        if is_unknown(target, value):
+            attrs_out.pop(target, None)
+        else:
+            attrs_out[target] = value
+    else:
+        col_sets[target] = _UNKNOWN_COLUMN.get(target) if is_unknown(target, value) \
+            else _column_value(target, value)
+
+
+def _save(conn, listing_id, col_sets, attrs_out):
+    sets = dict(col_sets)
+    sets["attributes"] = json.dumps(attrs_out, ensure_ascii=False)
+    conn.execute(f"UPDATE listings SET {', '.join(f'{k} = ?' for k in sets)} WHERE id = ?",
+                 list(sets.values()) + [listing_id])
+
+
+def correct_fact(conn, listing_id, target, verdict, value=None, *, seen=None, when=None) -> dict:
+    """G18 §3.12 (D14) — a person sets ``target`` by hand from the facts panel.
+
+    ``verdict`` 'confirm' = the description's reading is right (it is locked as read); 'wrong' =
+    it is not: a boolean takes the opposite value, a category / number takes the picked
+    ``value`` when one was picked, else becomes a hand-set UNKNOWN — never an invented
+    complement (a wrong 'in-unit' never becomes 'none'); 'unknown' = a hand-set unknown.
+    ``seen`` (``reading_token`` of the reading the page showed) refuses a reading that changed
+    since the page loaded.
+
+    Stored: the value in its real field AND ``attributes.derived[target] = {from: 'human',
+    value, verdict, prior, at}`` — every writer then leaves it alone (``human_locked``).
+    ``prior`` = ``{value, entry, conflicts, fact_status}`` is exactly what Undo restores. The
+    target's open conflicts close (they move into ``prior``; decision_log keeps them, I6). One
+    ``correction`` decision_log entry. Never commits. Raises ``CorrectionError``."""
+    if target not in _ne.TARGETS:
+        raise CorrectionError("not a fact read from the description")
+    if verdict not in VERDICTS:
+        raise CorrectionError("not a valid choice")
+    row = conn.execute("SELECT * FROM listings WHERE id = ?", (listing_id,)).fetchone()
+    if row is None:
+        raise CorrectionError("no such listing")
+    attrs = _load_attrs(row["attributes"])
+    if attrs is None:
+        raise CorrectionError("this listing's stored data could not be read")
+    stored = _field_value(row, attrs, target)
+    rent = float(row["rent"]) if _known_value("rent", row["rent"]) else None
+    reading = fact_reading(attrs, target, rent)
+    if reading is None and not is_unknown(target, stored):
+        reading = stored
+    if seen is not None and seen != reading_token(reading):
+        raise CorrectionError("the reading changed since the page was loaded")
+    kind = _ne.TARGET_KIND.get(target)
+    if verdict == "confirm":
+        if is_unknown(target, reading):
+            raise CorrectionError("there is no reading to confirm")
+        new = reading
+    elif verdict == "wrong":
+        if kind == "bool":
+            if not isinstance(reading, bool):
+                raise CorrectionError("there is no yes/no reading to reverse")
+            new = not reading
+        else:
+            new = _picked(target, value, reading) if value not in (None, "") else None
+    else:
+        new = None
+    now = when or utcnow_iso()
+    attrs_out = dict(attrs)
+    derived = dict(attrs["derived"]) if isinstance(attrs.get("derived"), dict) else {}
+    ne_ = dict(attrs["note_evidence"]) if isinstance(attrs.get("note_evidence"), dict) else {}
+    conflicts = [c for c in (ne_.get("conflicts") or []) if isinstance(c, dict)]
+    closed = [c for c in conflicts if c.get("target") == target]
+    facts = dict(ne_["facts"]) if isinstance(ne_.get("facts"), dict) else {}
+    fact_status = facts[target].get("status") if isinstance(facts.get(target), dict) else None
+    derived[target] = {"from": HUMAN_SOURCE, "value": new, "verdict": verdict,
+                       "prior": {"value": stored, "entry": provenance(attrs, target), "conflicts": closed,
+                                 "fact_status": fact_status},
+                       "at": now}
+    attrs_out["derived"] = derived
+    if ne_:
+        if closed:
+            ne_["conflicts"] = [c for c in conflicts if c.get("target") != target]
+        if isinstance(facts.get(target), dict):
+            facts[target] = {**facts[target], "status": "locked"}
+            ne_["facts"] = facts
+        attrs_out["note_evidence"] = ne_
+    col_sets = {}
+    _write_field(attrs_out, col_sets, target, new)
+    _save(conn, listing_id, col_sets, attrs_out)
+    label = _ne.TARGET_LABELS.get(target, target)
+    _log(conn, CORRECTION_EVENT,
+         f"Listing {listing_id}: {label} set by hand to {_ne.show_value(new)} "
+         f"({_VERDICT_WORDS[verdict]}); it was {_ne.show_value(stored)}"
+         + (f"; {len(closed)} disagreement(s) with the description closed" if closed else "") + ".",
+         payload={"target": target, "verdict": verdict, "value": new, "prior": stored,
+                  "reading": reading, "closed_conflicts": closed, "at": now},
+         listing_id=listing_id)
+    return {"listing_id": listing_id, "target": target, "verdict": verdict, "value": new,
+            "prior": stored, "closed": len(closed), "at": now}
+
+
+def undo_fact_correction(conn, listing_id, target, at, *, when=None) -> dict:
+    """G18 §3.12 — Undo a hand-set value: a COMPARE-AND-SWAP. Only while the field still holds
+    the hand-set value AND its provenance is still that correction (``at``) does it restore the
+    prior value AND its prior provenance entry, reopen the conflicts the correction closed and
+    log one ``correction`` entry; otherwise nothing changes and the result says
+    "this value changed since; nothing was undone". Never commits.
+    Returns ``{ok, reason, listing_id, target, value}``."""
+    out = {"ok": False, "reason": UNDO_REFUSED, "listing_id": listing_id, "target": target, "value": None}
+    if target not in _ne.TARGETS:
+        return out
+    row = conn.execute("SELECT * FROM listings WHERE id = ?", (listing_id,)).fetchone()
+    attrs = _load_attrs(row["attributes"]) if row is not None else None
+    if attrs is None:
+        return out
+    entry = provenance(attrs, target)
+    stored = _field_value(row, attrs, target)
+    if entry is None or entry.get("from") != HUMAN_SOURCE or not at or entry.get("at") != at:
+        return out                              # the provenance moved
+    held = is_unknown(target, stored) if entry.get("value") is None else same_value(entry.get("value"), stored)
+    prior = entry.get("prior")
+    if not held or not isinstance(prior, dict):
+        return out                              # the value moved (or there is nothing to restore)
+    attrs_out = dict(attrs)
+    derived = dict(attrs["derived"])
+    if isinstance(prior.get("entry"), dict):
+        derived[target] = prior["entry"]
+    else:
+        derived.pop(target, None)
+    attrs_out["derived"] = derived
+    ne_ = dict(attrs["note_evidence"]) if isinstance(attrs.get("note_evidence"), dict) else {}
+    if ne_:
+        conflicts = [c for c in (ne_.get("conflicts") or []) if isinstance(c, dict)]
+        have = {_conflict_key(c) for c in conflicts}
+        conflicts += [c for c in prior.get("conflicts") or []
+                      if isinstance(c, dict) and _conflict_key(c) not in have]
+        ne_["conflicts"] = conflicts
+        facts = dict(ne_["facts"]) if isinstance(ne_.get("facts"), dict) else {}
+        if isinstance(facts.get(target), dict):
+            facts[target] = {**facts[target], "status": prior.get("fact_status")}
+            ne_["facts"] = facts
+        attrs_out["note_evidence"] = ne_
+    col_sets = {}
+    _write_field(attrs_out, col_sets, target, prior.get("value"))
+    _save(conn, listing_id, col_sets, attrs_out)
+    prior_entry = prior.get("entry") if isinstance(prior.get("entry"), dict) else {}
+    _log(conn, CORRECTION_EVENT,
+         f"Listing {listing_id}: undid the hand-set {_ne.TARGET_LABELS.get(target, target)} "
+         f"({_ne.show_value(entry.get('value'))}); {_ne.show_value(prior.get('value'))} and its "
+         "earlier source are back.",
+         payload={"target": target, "undo_of": at, "restored": prior.get("value"),
+                  "restored_from": prior_entry.get("from"),
+                  "reopened_conflicts": len(prior.get("conflicts") or []), "at": when or utcnow_iso()},
+         listing_id=listing_id)
+    out.update(ok=True, reason=None, value=prior.get("value"))
+    return out

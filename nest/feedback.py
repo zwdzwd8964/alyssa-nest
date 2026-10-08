@@ -156,6 +156,24 @@ def reason_mentions(reason: str, prefs: Iterable) -> set:
     return mentioned
 
 
+def _reading_trace(listing, pref) -> dict:
+    """G18 (§3.12, logging only — learning is unchanged): the value the nudged dimension read
+    and where it came from, so a reading later retracted or corrected can be traced to the
+    weight changes it took part in ("this reading was used in N weight changes")."""
+    from .enrichment import evidence
+
+    fields = evidence.pref_fields(pref)
+    if not fields:
+        return {}
+    field_ = fields[0]
+    entry = evidence.current_entry(listing, field_)
+    prov = None
+    if entry is not None:
+        prov = {k: entry.get(k) for k in ("from", "method", "rule", "quote", "inferred", "label",
+                                          "text_hash", "at") if entry.get(k) is not None}
+    return {"field": field_, "value": evidence.stored(listing, field_), "provenance": prov}
+
+
 def apply_feedback(
     repo: Repository,
     listing_id: int,
@@ -225,7 +243,8 @@ def apply_feedback(
                 event_type="weight_change",
                 summary=f"'{pref.label}' weight {old_w:g} → {new_w:g} after {kind}{note}.",
                 listing_id=listing_id,
-                payload={"pref": pref.key, "old": old_w, "new": new_w, "kind": kind, "cited": cited},
+                payload={"pref": pref.key, "old": old_w, "new": new_w, "kind": kind, "cited": cited,
+                         **_reading_trace(listing, pref)},
             ))
             changes.append({"pref": pref.label, "old": old_w, "new": new_w, "cited": cited})
 

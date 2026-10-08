@@ -2601,8 +2601,16 @@ def conflict_message(c: dict) -> str:
         return (f"The description is ambiguous about {label} ({c.get('reason') or 'the readings disagree'}); "
                 "neither reading was used.")
     kept_from = c.get("kept_from") or "no recorded source"
-    return (f"Disputed {label}: the listing text says {show_value(c.get('text'))}; "
-            f"we kept {show_value(c.get('kept'))} ({kept_from}).")
+    show = show_money if TARGET_KIND.get(c.get("target")) in ("money", "deposit") else show_value
+    return (f"Disputed {label}: the listing text says {show(c.get('text'))}; "
+            f"we kept {show(c.get('kept'))} ({kept_from}).")
+
+
+def show_money(v) -> str:
+    """A dollar amount as a person reads it ("$20", "$2,925", "$12.50"); else ``show_value``."""
+    if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v):
+        return "$" + (format(round(v), ",") if abs(v - round(v)) < 0.005 else format(v, ",.2f"))
+    return show_value(v)
 
 
 def open_conflicts(attrs) -> list:

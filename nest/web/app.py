@@ -1010,8 +1010,18 @@ def _rent_history(observations) -> list:
     return list(reversed(out))
 
 
+# G18 (§3.12): what the correction route says back on the listing page (?fx=...).
+_FACT_TOASTS = {
+    "saved": "Saved — set by hand. No capture or description reading will change it; Undo puts it back.",
+    "undone": "Undone — the earlier value and its source are back.",
+    "moved": "this value changed since; nothing was undone",
+    "stale": "The reading changed since this page was loaded, so nothing was saved. Look again and retry.",
+    "bad": "Nothing was saved — that choice does not fit this fact.",
+}
+
+
 @app.get("/listings/{listing_id}", response_class=HTMLResponse)
-def listing_detail(request: Request, listing_id: int, fb: str = ""):
+def listing_detail(request: Request, listing_id: int, fb: str = "", fx: str = ""):
     r = repo()
     listing = r.get_listing(listing_id)
     if listing is None:
@@ -1021,20 +1031,25 @@ def listing_detail(request: Request, listing_id: int, fb: str = ""):
     score = r.latest_score(listing_id)
     from ..vision import present as _present
     from . import chips as _chips
+    from . import facts_view as _facts
     conn = r._conn()
     try:
         vision = _present.listing_view(conn, listing)   # G14: read-side vision; None when absent
         photos = _photos_for(r, listing)                # gen9.1: full gallery (local-first)
         if _present._profile(listing) is not None:      # G15: interior-first display order (order only)
             photos = _present.interior_first(photos, _present.room_by_media(conn, listing.id))
+        facts = _facts.panel(conn, listing)             # G18: "What we read in the description"
     finally:
         conn.close()
     chips = _chips.chip_states(listing)                 # G15: the four tri-state chips (display-only)
+    prefs = {p.key: p for p in r.list_preferences()}
     return templates.TemplateResponse(request, "listing_detail.html", _ctx(
         request, listing=listing, score=score,
         photos=photos,
         vision=vision,                             # G14: coverage hero + per-photo reads + marker
         chips=chips, chip_order=_chips.CHIP_ORDER, gap_count=_chips.gap_count(chips),   # G15
+        facts=facts, unknown_hints=_facts.unknown_hints(listing, score, prefs, facts),  # G18
+        fact_toast=_FACT_TOASTS.get(fx), fact_toast_key=fx if fx in _FACT_TOASTS else "",
         groups=_breakdown_by_tier(score),
         # G16: how the listing changed over its captures (newest-wins history + kept conflicts)
         rent_history=_rent_history(r.list_observations([listing_id]).get(listing_id, [])),
@@ -1058,6 +1073,69 @@ async def submit_feedback(listing_id: int, request: Request):
         return RedirectResponse(f"/listings/{listing_id}", status_code=303)
     apply_feedback(r, listing_id, kind, reason)
     return RedirectResponse(f"/listings/{listing_id}?fb=ok", status_code=303)
+
+
+def _facts_back(listing_id: int, key: str) -> RedirectResponse:
+    return RedirectResponse(f"/listings/{listing_id}?fx={key}#facts", status_code=303)
+
+
+@app.post("/listings/{listing_id}/facts")
+async def correct_listing_fact(listing_id: int, request: Request):
+    """G18 §3.12 (D14): Alyssa corrects a value read from the description — yes (the reading
+    is right), no (it is wrong: a yes/no flips, a category / number takes the optional picked
+    value, else becomes unknown) or unknown. PUBLIC like /reconsider (the Human's G15.3 access
+    model), so this handler refuses a form posted by another site itself; the page's dataset
+    stamp is checked by the G17 middleware. The hand-set value outranks every writer (I7);
+    only this listing is rescored."""
+    if not auth.same_origin(request):
+        return JSONResponse({"ok": False, "error": "cross-site request refused"}, status_code=403)
+    form = await request.form()
+    r = repo()
+    if r.get_listing(listing_id) is None:
+        return RedirectResponse(f"/listings/{listing_id}", status_code=303)
+    from .. import data_foundation as _df
+
+    conn = r._conn()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        _df.correct_fact(conn, listing_id, (form.get("target") or "").strip(),
+                         (form.get("verdict") or "").strip(), (form.get("value") or "").strip() or None,
+                         seen=form.get("seen"))
+        conn.commit()
+    except _df.CorrectionError as exc:
+        conn.rollback()
+        return _facts_back(listing_id, "stale" if "changed since" in str(exc) else "bad")
+    finally:
+        conn.close()
+    services.score_and_store(r, r.get_listing(listing_id), log=False)
+    return _facts_back(listing_id, "saved")
+
+
+@app.post("/listings/{listing_id}/facts/undo")
+async def undo_listing_fact(listing_id: int, request: Request):
+    """G18 §3.12: Undo a hand-set value — a compare-and-swap that restores the prior value AND
+    its prior source, or refuses ("this value changed since; nothing was undone"). PUBLIC,
+    same-origin checked here, dataset-stamped; rescores only this listing."""
+    if not auth.same_origin(request):
+        return JSONResponse({"ok": False, "error": "cross-site request refused"}, status_code=403)
+    form = await request.form()
+    r = repo()
+    if r.get_listing(listing_id) is None:
+        return RedirectResponse(f"/listings/{listing_id}", status_code=303)
+    from .. import data_foundation as _df
+
+    conn = r._conn()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        out = _df.undo_fact_correction(conn, listing_id, (form.get("target") or "").strip(),
+                                       (form.get("at") or "").strip())
+        conn.commit()
+    finally:
+        conn.close()
+    if not out["ok"]:
+        return _facts_back(listing_id, "moved")
+    services.score_and_store(r, r.get_listing(listing_id), log=False)
+    return _facts_back(listing_id, "undone")
 
 
 @app.post("/listings/{listing_id}/reconsider")
@@ -1552,8 +1630,22 @@ def _compare_view(rows: list) -> dict:
         except (TypeError, ValueError):
             return "—"
 
-    def cell(text, unknown=False, win=False, partial=False, hint=""):
-        return {"text": text, "unknown": unknown, "win": win, "partial": partial, "hint": hint}
+    def cell(text, unknown=False, win=False, partial=False, hint="", source=None, source_title=None,
+             hedge=None):
+        return {"text": text, "unknown": unknown, "win": win, "partial": partial, "hint": hint,
+                "source": source, "source_title": source_title, "hedge": hedge}
+
+    # G18 (§3.12): where a cell's value came from ("listing says", "set by hand", ...); a win
+    # that rests only on the listing's own words is a HEDGED win (shown, never hidden).
+    from ..domain.nyc_rules import rent_stab_text_label
+    from ..enrichment import evidence as _evidence
+
+    def src(i, *fields):
+        short, full = _evidence.cell_source(L[i], fields)
+        return {"source": short, "source_title": full}
+
+    def hedged(i, *fields):
+        return any(_evidence.text_held(L[i], f) for f in fields)
 
     dims = []
 
@@ -1593,17 +1685,23 @@ def _compare_view(rows: list) -> dict:
              unknown=(C[i].get("minutes") is None), win=(i in cw)) for i in range(n)]})
 
     # tri-state broker fee — "none" wins; None is UNKNOWN, never a silent "no".
+    fee_w = _cmp_cat_win([j for j in range(n) if L[j].tenant_broker_fee == 0], n)
     dims.append({"label": "Broker fee", "reason": "no fee", "cells": [
         cell("unknown" if L[i].tenant_broker_fee is None
              else ("none" if L[i].tenant_broker_fee == 0 else _m(L[i].tenant_broker_fee)),
              unknown=(L[i].tenant_broker_fee is None),
-             win=(i in _cmp_cat_win([j for j in range(n) if L[j].tenant_broker_fee == 0], n))) for i in range(n)]})
+             win=(i in fee_w),
+             hedge=("listing says — verify" if i in fee_w and hedged(i, "tenant_broker_fee") else None),
+             **src(i, "tenant_broker_fee")) for i in range(n)]})
 
     # tri-state rent-stabilized — None is UNKNOWN (fixes the old 'yes/no' that lied).
+    rs_w = _cmp_cat_win([j for j in range(n) if L[j].is_rent_stabilized is True], n)
     dims.append({"label": "Rent-stabilized", "reason": "stabilized", "cells": [
         cell("unknown" if L[i].is_rent_stabilized is None else ("yes" if L[i].is_rent_stabilized else "no"),
              unknown=(L[i].is_rent_stabilized is None),
-             win=(i in _cmp_cat_win([j for j in range(n) if L[j].is_rent_stabilized is True], n))) for i in range(n)]})
+             win=(i in rs_w),
+             hedge=(rent_stab_text_label(L[i]) if i in rs_w and hedged(i, "is_rent_stabilized") else None),
+             **src(i, "is_rent_stabilized")) for i in range(n)]})
 
     for label, fn in (("Neighborhood", lambda i: L[i].neighborhood),
                       ("Subway", lambda i: L[i].nearest_subway)):
@@ -1615,10 +1713,11 @@ def _compare_view(rows: list) -> dict:
              unknown=not L[i].unit_type) for i in range(n)]})
     dims.append({"label": "Laundry", "reason": "", "cells": [
         cell(L[i].laundry.replace("_", " ") if (L[i].laundry and L[i].laundry != "unknown") else "unknown",
-             unknown=(not L[i].laundry or L[i].laundry == "unknown")) for i in range(n)]})
+             unknown=(not L[i].laundry or L[i].laundry == "unknown"), **src(i, "laundry")) for i in range(n)]})
     dims.append({"label": "Building", "reason": "", "cells": [
         cell((L[i].walkup_or_elevator or "—") + ((", fl " + str(L[i].floor)) if L[i].floor else ""),
-             unknown=(not L[i].walkup_or_elevator or L[i].walkup_or_elevator == "unknown")) for i in range(n)]})
+             unknown=(not L[i].walkup_or_elevator or L[i].walkup_or_elevator == "unknown"),
+             **src(i, "walkup_or_elevator", "floor")) for i in range(n)]})
 
     # honesty state — verified 'wins'; blocked/unverified stay clearly marked.
     def hon(i):
