@@ -12,12 +12,16 @@ Major platforms (StreetEasy, Zillow, Apartments.com, …) embed schema.org JSON-
 which parses far more reliably than free text. We read that first, then fall back
 to the paste heuristics for anything the structured data didn't cover. As always,
 unknown fields are left blank — never invented (honesty, I2).
+
+G18 (§3.10, D15): amenity names are read by the negation-aware reader (``intake_reader``),
+not by substrings, and a feature the page marks ``value: false`` is not read as present.
 """
 from __future__ import annotations
 
 import json
 
 from .base import ListingSource
+from .intake_reader import amenity_facts
 from .paste import PasteParseSource
 
 # schema.org @types that indicate a place/offer worth reading.
@@ -26,9 +30,18 @@ _LISTING_TYPES = {
     "realestatelisting", "offer", "rentaction", "accommodation", "place",
 }
 
-# amenityFeature name -> how it maps onto our fields.
-_AMENITY_LAUNDRY_IN_UNIT = ("in-unit laundry", "washer/dryer", "washer / dryer", "in unit laundry")
-_AMENITY_LAUNDRY_BUILDING = ("laundry in building", "laundry room", "on-site laundry", "shared laundry")
+# A schema.org amenityFeature whose ``value`` says the feature is ABSENT.
+_FALSE_VALUES = ("false", "no", "0", "none")
+
+
+def _feature_absent(am: dict) -> bool:
+    """True when an amenityFeature node states the feature is NOT there (value false)."""
+    v = am.get("value")
+    if isinstance(v, bool):
+        return v is False
+    if isinstance(v, (int, float)):
+        return v == 0
+    return isinstance(v, str) and v.strip().lower() in _FALSE_VALUES
 
 
 def _iter_nodes(obj):
@@ -89,6 +102,7 @@ def _from_jsonld(jsonld_raw: str) -> dict:
 
     fields: dict = {}
     attributes: dict = {}
+    amenity_names: list = []
 
     for block in blocks:
         try:
@@ -139,22 +153,24 @@ def _from_jsonld(jsonld_raw: str) -> dict:
                 if sf and sf > 100:
                     fields["sqft"] = int(sf)
 
-            # Amenities
+            # Amenities (collected over every node, read once below)
             amenities = node.get("amenityFeature")
             for am in (amenities if isinstance(amenities, list) else [amenities]):
-                if not isinstance(am, dict):
+                if not isinstance(am, dict) or _feature_absent(am):
                     continue
-                name = str(am.get("name", "")).strip().lower()
-                if not name:
-                    continue
-                if any(k in name for k in _AMENITY_LAUNDRY_IN_UNIT):
-                    fields.setdefault("laundry", "in_unit")
-                elif any(k in name for k in _AMENITY_LAUNDRY_BUILDING):
-                    fields.setdefault("laundry", "in_building")
-                if "dishwasher" in name:
-                    attributes.setdefault("dishwasher", True)
-                if "elevator" in name:
-                    fields.setdefault("walkup_or_elevator", "elevator")
+                name = str(am.get("name", "")).strip()
+                if name:
+                    amenity_names.append(name)
+
+    # G18: exact labels first, else the negation-aware reader; names that disagree leave
+    # the field unknown ("No elevator" is a stated walk-up, never an elevator).
+    amen = amenity_facts(amenity_names)
+    if "laundry" in amen:
+        fields["laundry"] = amen["laundry"]
+    if "walkup_or_elevator" in amen:
+        fields["walkup_or_elevator"] = amen["walkup_or_elevator"]
+    if "dishwasher" in amen:
+        attributes["dishwasher"] = amen["dishwasher"]
 
     if attributes:
         fields["attributes"] = attributes

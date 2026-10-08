@@ -13,10 +13,15 @@ Honesty (I2), made concrete for capture:
 
 Everything se_parser found that has no Nest column (baths, broker, geo, photo,
 net-effective rent) is preserved in the flexible ``attributes`` bag.
+
+G18 (§3.10, D15): the page's free-text laundry value and its amenity labels are read by the
+negation-aware reader (``intake_reader``), not by substrings: "No laundry in building" is no
+laundry, "no washer/dryer" is not in-unit laundry, "No elevator" is not an elevator.
 """
 from __future__ import annotations
 
 from . import se_parser
+from .intake_reader import amenity_facts, laundry_value
 
 
 def _unit_type(beds):
@@ -26,16 +31,10 @@ def _unit_type(beds):
 
 
 def _laundry(value):
+    """The laundry the page's own laundry field states, or None (G18: negation-aware)."""
     if not value:
         return None
-    t = str(value).lower()
-    if "in unit" in t or "in-unit" in t or ("washer" in t and "dryer" in t):
-        return "in_unit"
-    if "building" in t or "on-site" in t or "on site" in t:
-        return "in_building"
-    if "no laundry" in t:
-        return "none"
-    return None
+    return laundry_value(value)
 
 
 def map_parsed(p: dict) -> dict:
@@ -96,14 +95,15 @@ def map_parsed(p: dict) -> dict:
         fields["is_rent_stabilized"] = bool(p["is_rent_stabilized"])
 
     # --- amenities -> known Nest attribute flags / columns ---
-    for a in (p.get("amenities") or []):
-        al = str(a).lower()
-        if "dishwasher" in al:
-            attrs["dishwasher"] = True
-        if "elevator" in al:
-            fields.setdefault("walkup_or_elevator", "elevator")
-        if "washer" in al and "dryer" in al and "laundry" not in fields:
-            fields["laundry"] = "in_unit"
+    # G18: exact labels / slugs first, else the negation-aware reader; labels that disagree
+    # leave the field unknown. The page's own laundry field still wins over the list.
+    amen = amenity_facts([str(a) for a in (p.get("amenities") or []) if a is not None])
+    if "dishwasher" in amen:
+        attrs["dishwasher"] = amen["dishwasher"]
+    if "walkup_or_elevator" in amen:
+        fields.setdefault("walkup_or_elevator", amen["walkup_or_elevator"])
+    if "laundry" in amen and "laundry" not in fields:
+        fields["laundry"] = amen["laundry"]
 
     # --- soft signals with no Nest column -> attributes bag ---
     for src, dst in (("baths", "baths"), ("listed_by", "listed_by"),

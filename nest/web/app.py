@@ -1613,8 +1613,19 @@ def _compare_view(rows: list) -> dict:
     dims.append({"label": "Red flags", "reason": "fewest flags", "cells": [
         cell(str(v) if S[i] else "unknown", unknown=(S[i] is None), win=(i in rw2)) for i, (_, v) in enumerate(reds)]})
 
+    # G18 (D13): "clear" only when every deal-breaker was actually checked. One we could not
+    # verify (its data is missing) reads "unverified", and an unscored listing "unknown" (I2).
+    def deal(i):
+        if S[i] is None:
+            return "unknown"
+        if S[i].blocked:
+            return "BLOCKED"
+        if any(str(f.get("code", "")).startswith("dealbreaker_unknown_") for f in S[i].flags):
+            return "unverified"
+        return "clear"
+    ds = [deal(i) for i in range(n)]
     dims.append({"label": "Deal-breaker", "reason": "", "cells": [
-        cell("BLOCKED" if (S[i] and S[i].blocked) else "clear", unknown=False) for i in range(n)]})
+        cell(ds[i], unknown=ds[i] in ("unknown", "unverified")) for i in range(n)]})
 
     cols = [{"id": L[i].id, "title": L[i].title or L[i].address or ("listing " + str(L[i].id)),
              "blocked": bool(S[i] and S[i].blocked)} for i in range(n)]

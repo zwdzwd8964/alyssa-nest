@@ -5,12 +5,18 @@ confident, and leaves everything else blank for Alyssa to hand-fill. It never
 invents data (honesty hard limit). The original text is kept in ``notes`` so
 nothing is lost. StreetEasy now shows an itemized cost breakdown, which makes
 this paste-first approach both easy and legitimate.
+
+G18 (§3.10, D15): the broker fee, rent stabilization, laundry, building type and floor are
+read by the negation-aware rule reader (``intake_reader.read_text``), not by substrings —
+"No elevator" is not an elevator, "in unit 4B" is not in-unit laundry, "not rent
+stabilized" is not rent-stabilized, "1st floor commercial space" is not the unit's floor.
 """
 from __future__ import annotations
 
 import re
 
 from .base import ListingSource
+from .intake_reader import read_text
 
 _MONEY = r"\$?\s*([\d]{1,3}(?:,\d{3})+|\d{3,6})(?:\.\d{2})?"
 
@@ -36,6 +42,7 @@ class PasteParseSource(ListingSource):
         if not text:
             return fields
         low = text.lower()
+        stated = read_text(text)        # G18: what the text states, negation-aware
 
         # --- Rent (only when explicitly priced — never guess) -------------
         # We require a "/mo", "per month", or "rent:" cue. A bare number is left
@@ -49,18 +56,19 @@ class PasteParseSource(ListingSource):
             fields["rent"] = rent
 
         # --- Broker fee ---------------------------------------------------
-        if "no fee" in low or "no broker fee" in low or "fee-free" in low:
-            fields["is_no_fee"] = True
-            fields["tenant_broker_fee"] = 0.0
-        elif "broker fee" in low or "broker's fee" in low:
-            fields["is_no_fee"] = False
-            fee = _find_money(r"broker[’'`s ]*fee[:\s]*" + _MONEY, text)
-            if fee is not None:
-                fields["tenant_broker_fee"] = fee
+        # "No fee" -> 0 + is_no_fee True; a stated amount -> that fee + is_no_fee False; "a
+        # broker fee applies" with no amount -> is_no_fee False only. "Broker fee: none" is
+        # no fee (the old substring rule read it as a fee).
+        if stated.get("tenant_broker_fee") is not None:
+            fields["tenant_broker_fee"] = float(stated["tenant_broker_fee"])
+        if stated.get("is_no_fee") is not None:
+            fields["is_no_fee"] = bool(stated["is_no_fee"])
 
         # --- Rent stabilized ---------------------------------------------
-        if "rent stabilized" in low or "rent-stabilized" in low:
-            fields["is_rent_stabilized"] = True
+        # A unit- or lease-level statement only; "not rent stabilized" is a stated False, and
+        # "a rent-stabilized building" alone says nothing about this unit (D8).
+        if stated.get("is_rent_stabilized") is not None:
+            fields["is_rent_stabilized"] = bool(stated["is_rent_stabilized"])
 
         # --- Unit type / bedrooms ----------------------------------------
         if re.search(r"\bstudio\b", low):
@@ -80,21 +88,16 @@ class PasteParseSource(ListingSource):
                 pass
 
         # --- Laundry ------------------------------------------------------
-        if "in-unit" in low or "in unit" in low or "washer/dryer" in low or "washer / dryer" in low:
-            fields["laundry"] = "in_unit"
-        elif "laundry in building" in low or "laundry room" in low or "on-site laundry" in low:
-            fields["laundry"] = "in_building"
-        elif "no laundry" in low:
-            fields["laundry"] = "none"
+        if stated.get("laundry"):
+            fields["laundry"] = stated["laundry"]
 
         # --- Walk-up / elevator + floor ----------------------------------
-        if "elevator" in low:
-            fields["walkup_or_elevator"] = "elevator"
-        elif "walk-up" in low or "walkup" in low or "walk up" in low:
-            fields["walkup_or_elevator"] = "walkup"
-        mf = re.search(r"(\d+)(?:st|nd|rd|th)\s*floor", low)
-        if mf:
-            fields["floor"] = int(mf.group(1))
+        # "No elevator" is a stated walk-up (D2); a room or amenity floor ("2nd floor
+        # kitchen", "second-floor lounge", "1st floor commercial space") is not the unit's.
+        if stated.get("walkup_or_elevator"):
+            fields["walkup_or_elevator"] = stated["walkup_or_elevator"]
+        if stated.get("floor") is not None:
+            fields["floor"] = int(stated["floor"])
 
         # --- Subway -------------------------------------------------------
         ms = re.search(r"(?:near(?:est)?|steps to|close to)\s+the\s+([A-Z0-9/ ,\-]+?)\s+train", text, re.IGNORECASE)

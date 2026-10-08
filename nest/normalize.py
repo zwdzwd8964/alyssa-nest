@@ -254,6 +254,23 @@ def locality(url=None, neighborhood=None):
     return _locality_name(neighborhood)
 
 
+# G18 (D21): New York City's laws (the FARE Act, the one-month deposit cap, the $20
+# application-fee cap, DHCR) are tested against the five boroughs, the localities
+# ``locality`` resolves every NYC neighborhood to.
+NYC_BOROUGHS = frozenset(_BOROUGH_NEIGHBORHOODS)
+
+
+def in_five_boroughs(url=None, neighborhood=None):
+    """PURE: True when the listing's locality is one of the five boroughs, False when it is
+    a known place outside New York City (a New Jersey municipality or Jersey City
+    neighborhood), None when the locality is unknown — the caller keeps its old behaviour
+    then, never guesses."""
+    loc = locality(url, neighborhood)
+    if not loc:
+        return None
+    return loc in NYC_BOROUGHS
+
+
 def address_key(address, loc):
     """``'<identity address>|<locality>'`` — the building's natural key — or '' when
     either part is unknown (an unkeyed building never merges by key)."""

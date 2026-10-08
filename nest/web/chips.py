@@ -19,6 +19,8 @@ honesty crack G9 fixed; it must not reappear as a chip. Branching is by IDENTITY
 """
 from __future__ import annotations
 
+from ..domain.nyc_rules import dhcr_applies
+
 # Pet grounded-value thresholds mirror the scorer's OWN semantics (lean_minimal HIGH/LOW/CONF_GATE):
 # a grounded-but-ambiguous reading ("cats case-by-case" ~0.45, or a low-confidence conditional) is a
 # distinct 'unclear' state — NEVER a confident "No pets" (the is_no_fee=False crack in disguise).
@@ -86,7 +88,9 @@ def _rent_stab(listing) -> dict:
     if v is False:
         return {"state": "no", "label": "Not rent-stabilized", "evidence": None, "focus": "rent_stab"}
     sig = (listing.attributes or {}).get("rentstab_building_signal")
-    if isinstance(sig, dict):
+    # G18 (D21): the DHCR list is New York's; a same-street match on a listing KNOWN to be
+    # outside the five boroughs (a New Jersey "Broadway") is not a signal for it.
+    if isinstance(sig, dict) and dhcr_applies(listing):
         return {"state": "likely", "label": "Rent-stab: likely (building)", "evidence": sig.get("note"),
                 "as_of": sig.get("as_of"), "units": sig.get("units"), "focus": "rent_stab"}
     return {"state": "unknown", "label": "Rent-stabilized", "evidence": None, "focus": "rent_stab"}

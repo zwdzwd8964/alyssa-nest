@@ -8,7 +8,10 @@ red flag here is meant to be surfaced, never hidden.
 """
 from __future__ import annotations
 
+import math
 from typing import Optional
+
+from .. import normalize
 
 # FARE Act took effect 2025-06-11: a tenant-paid broker fee is now the exception.
 FARE_ACT_EFFECTIVE = "2025-06-11"
@@ -31,9 +34,41 @@ def _flag(level: str, code: str, message: str, verify_hint: str = "") -> dict:
 # ---------------------------------------------------------------------------
 # Named rules referenced by preferences (see scoring.weighted_rule_scorer).
 # ---------------------------------------------------------------------------
-def is_high_walkup(listing, config: Optional[dict] = None) -> bool:
-    limit = (config or {}).get("walkup_floor_limit", WALKUP_FLOOR_LIMIT)
-    return listing.walkup_or_elevator == "walkup" and (listing.floor or 0) >= limit
+def _known_number(value) -> Optional[float]:
+    """A finite number, or None for a missing / boolean / non-numeric value (never a guess)."""
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        num = float(value)
+    except (TypeError, ValueError):
+        return None
+    return num if math.isfinite(num) else None
+
+
+def is_high_walkup(listing, config: Optional[dict] = None) -> Optional[bool]:
+    """True / False / None(unknown) — is this a walk-up at or above the floor limit?
+
+    G18 (D13): this used to answer False whenever the building type or floor was unknown,
+    so the deal-breaker read "Clear — not triggered" for listings we knew nothing about
+    (I2). Tri-state now, decided in this order:
+      1. an elevator building -> False;
+      2. a known floor below the limit -> False, whatever the building type (a 1st-4th
+         floor unit can never be a 5th-floor walk-up);
+      3. a walk-up on a known floor at or above the limit -> True;
+      4. anything else -> None, so the scorer says "Could not verify ..." like every other
+         unknown deal-breaker."""
+    limit = _known_number((config or {}).get("walkup_floor_limit"))
+    if limit is None:
+        limit = WALKUP_FLOOR_LIMIT
+    kind = getattr(listing, "walkup_or_elevator", None)
+    floor = _known_number(getattr(listing, "floor", None))
+    if kind == "elevator":
+        return False
+    if floor is not None and floor < limit:
+        return False
+    if kind == "walkup" and floor is not None:
+        return True
+    return None
 
 
 def tenant_owes_broker_fee(listing) -> Optional[bool]:
@@ -44,6 +79,45 @@ def tenant_owes_broker_fee(listing) -> Optional[bool]:
     if fee is None:
         return None
     return fee > 0
+
+
+# ---------------------------------------------------------------------------
+# G18 (D21): New York law only inside New York City.
+# ---------------------------------------------------------------------------
+# The FARE Act, the one-month deposit cap, the $20 application-fee cap and the DHCR
+# wording are New York rules. 29% of the archive's descriptions are New Jersey listings,
+# where a 1.5-month deposit or a $50 application fee is lawful, so those flags fire only
+# in the five boroughs. The facts themselves are still stored and still count toward the
+# move-in total; an UNKNOWN locality keeps the old behaviour (the flags fire).
+LABEL_RENT_STAB_OUTSIDE_NYC = "listing says rent-stabilized — verify with the local rent office"
+
+
+def in_five_boroughs(listing) -> Optional[bool]:
+    """True (one of the five boroughs) / False (a known place outside NYC) / None (unknown),
+    from the listing's G16 locality (its StreetEasy building slug, else its neighborhood)."""
+    return normalize.in_five_boroughs(getattr(listing, "url", None),
+                                      getattr(listing, "neighborhood", None))
+
+
+def nyc_law_applies(listing) -> bool:
+    """Whether the NYC-law flags may fire: everywhere except a listing KNOWN to be outside
+    the five boroughs (an unknown locality keeps today's behaviour)."""
+    return in_five_boroughs(listing) is not False
+
+
+def dhcr_applies(listing) -> bool:
+    """Whether "verify with DHCR" / the DHCR building signal may be shown for this listing.
+    DHCR is New York's rent agency; it says nothing about a New Jersey apartment."""
+    return nyc_law_applies(listing)
+
+
+def rent_stab_text_label(listing) -> str:
+    """The D8 caveat for a rent-stabilized claim read from the listing's own text: the DHCR
+    wording in New York City (or an unknown locality), a neutral one outside it."""
+    if dhcr_applies(listing):
+        from ..enrichment.note_evidence import LABEL_RENT_STAB
+        return LABEL_RENT_STAB
+    return LABEL_RENT_STAB_OUTSIDE_NYC
 
 
 RULES = {
@@ -67,8 +141,14 @@ def legitimate_broker_fee(listing) -> float:
     """Post-FARE, a broker fee is only legitimately owed if Alyssa herself hired
     the broker. Otherwise it should not be part of her move-in cost. An unknown
     fee (None) contributes 0 to the *known* cost; honesty about the unknown is
-    carried by the ``fees_unverified`` flag, not by pretending the fee is zero."""
-    if listing.tenant_hired_broker and listing.tenant_broker_fee:
+    carried by the ``fees_unverified`` flag, not by pretending the fee is zero.
+
+    G18 (D21): the FARE Act is a New York City law. Outside the five boroughs a broker fee
+    charged to the tenant is owed, so it counts toward the move-in total (leaving it out
+    would make a New Jersey listing look falsely cheap)."""
+    if not listing.tenant_broker_fee:
+        return 0.0
+    if listing.tenant_hired_broker or not nyc_law_applies(listing):
         return float(listing.tenant_broker_fee)
     return 0.0
 
@@ -198,8 +278,11 @@ def assess_listing(listing, config: dict) -> dict:
     flags: list = []
     rent = float(listing.rent or 0)
 
+    # G18 (D21): the NYC-law flags fire only in the five boroughs (or an unknown locality).
+    nyc_law = nyc_law_applies(listing)
+
     # --- Broker fee / FARE Act (only fires when the fee is actually known) -
-    owes_broker = tenant_owes_broker_fee(listing)
+    owes_broker = tenant_owes_broker_fee(listing) if nyc_law else None
     if owes_broker is True and not listing.tenant_hired_broker:
         flags.append(_flag(
             "red", "broker_fee_fare",
@@ -227,7 +310,8 @@ def assess_listing(listing, config: dict) -> dict:
         ))
 
     # --- Security deposit cap (only when the deposit is known) -----------
-    if rent > 0 and listing.security_deposit is not None and listing.security_deposit > rent + 0.5:
+    if (nyc_law and rent > 0 and listing.security_deposit is not None
+            and listing.security_deposit > rent + 0.5):
         flags.append(_flag(
             "red", "deposit_over_cap",
             f"Security deposit is ${listing.security_deposit:,.0f}, more than one month's rent "
@@ -236,7 +320,7 @@ def assess_listing(listing, config: dict) -> dict:
         ))
 
     # --- Application / credit-check fee (only when known) ----------------
-    if listing.application_fee is not None and listing.application_fee > APPLICATION_FEE_CAP:
+    if nyc_law and listing.application_fee is not None and listing.application_fee > APPLICATION_FEE_CAP:
         flags.append(_flag(
             "warn", "application_fee_high",
             f"Application fee is ${listing.application_fee:,.0f}. NY generally caps application / "
