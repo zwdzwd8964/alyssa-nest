@@ -751,6 +751,153 @@ def test_v3_gate_negator_check_stays_in_its_clause():
 
 
 # --------------------------------------------------------------------------- #
+#  v4 (VERIFY V6): the rehearsal's findings, paraphrased (D22)                 #
+# --------------------------------------------------------------------------- #
+# The rehearsal on copies with real LLM readings: all 6 LLM-only bedroom windows were inferred
+# from the APARTMENT's light ("a bright one-bedroom"), a co-op move-in deposit was read as the
+# security deposit, two subway minute counts both halves agreed on became disputes, and 3 of the
+# 9 commercial ads were read.
+def _raw(*facts):
+    return {"facts": [dict(zip(("target", "value", "scope", "quote"), f)) for f in facts]}
+
+
+def test_v4_an_llm_bedroom_window_is_adopted_only_as_a_confirmation():
+    # LLM alone: rejected with the reason (kept for the panel), never a value
+    text = "This bright and stylish one-bedroom offers an open floor plan filled with natural light."
+    r = ne.read_rules(text)
+    assert "has_bedroom_window" not in r.results                  # D24 needs a bedroom noun
+    gated = ne.gate_llm(text, _raw(("has_bedroom_window", "true", "this_unit", text)))
+    d = ne.reconcile(r, gated, "read")["has_bedroom_window"]
+    assert d.outcome == "none" and d.value is None and d.method is None
+    [rej] = d.rejections
+    assert rej.status == "rejected" and rej.reason == ne.RULE_NEEDED_REASON
+    assert ne.RULE_NEEDED_REASON == "a deal-breaker inference needs the rule reading"
+    # a "no window" from the LLM alone is not adopted either
+    d = ne.reconcile(ne.read_rules(TEXT), [_llm("has_bedroom_window", False)], "read")["has_bedroom_window"]
+    assert d.outcome == "none" and [x.reason for x in d.rejections] == [ne.RULE_NEEDED_REASON]
+    # the rules' own value, confirmed: rule+llm with the rule's D24 label
+    text = "Quiet one-bedroom apartment. Relax in a sunny bedroom."
+    gated = ne.gate_llm(text, _raw(("has_bedroom_window", "true", "this_unit", "Relax in a sunny bedroom.")))
+    d = ne.reconcile(ne.read_rules(text), gated, "read")["has_bedroom_window"]
+    assert (d.outcome, d.value, d.method, d.inferred) == ("accept", True, "rule+llm", True)
+    assert d.label == "inferred from 'sunny bedroom'"
+    # another value than the rules' stays a conflict (D1)
+    text = "Note: windowless bedroom."
+    gated = ne.gate_llm(text, _raw(("has_bedroom_window", "true", "this_unit", text)))
+    assert ne.reconcile(ne.read_rules(text), gated, "read")["has_bedroom_window"].outcome == "conflict"
+    # other targets keep §3.5's "silent rule + LLM -> accept, method llm"
+    d = ne.reconcile(ne.read_rules(TEXT), [_llm("dishwasher", True)], "read")["dishwasher"]
+    assert (d.outcome, d.method) == ("accept", "llm")
+
+
+@pytest.mark.parametrize("text", [
+    "This bright and stylish one-bedroom is filled with natural light.",
+    "A massive, sunlit one-bedroom apartment near the park.",
+    "Charming, sunny, fully renovated 1-bedroom on the ground floor.",
+    "Sunny 1 bedroom apartment with great natural light.",
+    "Spacious three-bedroom with lots of natural light.",
+    "Renovated 4-bedroom with plenty of sun.",
+    "Bright 2 bedroom, 1 bath with natural light throughout.",
+    "Sunny bedroom apartment on a quiet block.",
+])
+def test_v4_d24_never_reads_the_unit_type_compound(text):
+    assert ne.read_rules(text).results.get("has_bedroom_window") is None
+
+
+@pytest.mark.parametrize("text,quote,value", [
+    ("Co-op in Fort Lee. There is a $300 non-refundable board processing fee and a $250 refundable "
+     "move-in deposit.", "There is a $300 non-refundable board processing fee and a $250 refundable "
+     "move-in deposit.", "$250"),
+    ("No Pets allowed. Consumer/credit report, ($500. Move-in Coordination Deposit, $450. will be "
+     "refunded and $50. will be kept as an administrative Fee).",
+     "($500. Move-in Coordination Deposit, $450. will be refunded", "$500"),
+    ("A $300 pet deposit applies. Heat included.", "A $300 pet deposit applies.", "$300"),
+    ("A holding deposit of $500 reserves the unit.", "A holding deposit of $500 reserves the unit.", "$500"),
+    ("Key deposit: $100. Security deposit: $1,800.", "Key deposit: $100. Security deposit: $1,800.", "$100"),
+])
+def test_v4_an_llm_security_deposit_is_never_another_kind_of_deposit(text, quote, value):
+    [g] = ne.gate_llm(text, _raw(("security_deposit", value, "this_unit", quote)))
+    assert g.status == "rejected", g
+    d = ne.reconcile(ne.read_rules(text), [g], "read").get("security_deposit")
+    assert d is None or d.outcome != "accept" or d.value != g.value, d
+
+
+def test_v4_a_security_deposit_beside_another_deposit_is_still_read():
+    text = "Key deposit: $100. Security deposit: $1,800."
+    assert ne.read_rules(text).fact("security_deposit").value == {"dollars": 1800.0}
+    [g] = ne.gate_llm(text, _raw(("security_deposit", "$1,800", "this_unit", "Security deposit: $1,800.")))
+    assert g.status == "accepted"
+    d = ne.reconcile(ne.read_rules(text), [g], "read")["security_deposit"]
+    assert (d.outcome, d.method) == ("accept", "rule+llm")
+    text = "First month's rent and one month security deposit due at move-in."
+    [g] = ne.gate_llm(text, _raw(("security_deposit", "1 month", "this_unit", text)))
+    assert g.status == "accepted" and g.value == {"months": 1.0}
+
+
+@pytest.mark.parametrize("text,quote,minutes", [
+    ("Studio in Briarwood. Just a 7-minute walk to the Briarwood E & F subway station. Laundry on site.",
+     "Just a 7-minute walk to the Briarwood E & F subway station.", 7),
+    ("LAUNDRY IN THE BUILDING! 3 minutes to M/J/Z Myrtle Ave. Stores within 2 blocks.",
+     "3 minutes to M/J/Z Myrtle Ave.", 3),
+])
+def test_v4_an_llm_subway_count_scoped_nearby_agrees_with_the_rules(text, quote, minutes):
+    """A station is always 'nearby': the same minute count from both halves is rule+llm, not a
+    dispute (archive #255, #438)."""
+    r = ne.read_rules(text)
+    assert r.fact("subway_walk_min").value == minutes
+    [g] = ne.gate_llm(text, _raw(("subway_walk_min", str(minutes), "nearby", quote)))
+    assert g.status == "accepted", g
+    d = ne.reconcile(r, [g], "read")["subway_walk_min"]
+    assert (d.outcome, d.value, d.method) == ("accept", minutes, "rule+llm")
+
+
+def test_v4_a_different_nearby_subway_count_is_still_a_conflict():
+    text = "A 7-minute walk to the E train. The F train is 9 minutes away."
+    r = ne.read_rules(text)
+    assert r.fact("subway_walk_min").value == 7
+    [g] = ne.gate_llm(text, _raw(("subway_walk_min", "9", "nearby", "The F train is 9 minutes away.")))
+    assert g.status == "accepted"
+    assert ne.reconcile(r, [g], "read")["subway_walk_min"].outcome == "conflict"
+    # "nearby" stays a dissent for the targets it never fits
+    [g] = ne.gate_llm("Elevator building.", _raw(("walkup_or_elevator", "elevator", "nearby",
+                                                  "Elevator building.")))
+    assert g.status == "dissent" and g.reason == "scope: nearby"
+
+
+# The 9 commercial ads of the archive (New Jersey offices, retail, a warehouse, a corner store).
+ARCHIVE_COMMERCIAL = {192, 209, 296, 305, 313, 343, 354, 365, 434}
+
+
+def test_v4_every_commercial_archive_ad_is_skipped_and_no_residential_one():
+    path = _dev_db("archive.db")
+    if path is None:
+        pytest.skip("no local read-only copy of archive.db (set G18_DEV_DB_DIR); the committed "
+                    "synthetic fixture still covers the gate")
+    con = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)
+    try:
+        rows = con.execute("SELECT id, source, notes FROM listings").fetchall()
+    finally:
+        con.close()
+    read = {lid: notes for lid, src, notes in rows if ne.source_excluded(src, notes) is None}
+    skipped = {lid for lid, notes in read.items() if ne.non_residential(notes)}
+    assert skipped == ARCHIVE_COMMERCIAL, (sorted(skipped - ARCHIVE_COMMERCIAL),
+                                           sorted(ARCHIVE_COMMERCIAL - skipped))
+
+
+@pytest.mark.parametrize("text,skipped", [
+    ("Office-retail-professional space. Hardwood floors, central air.", True),
+    ("Retail/office space on a busy avenue, 1,140 sq ft.", True),
+    ("Prime commercial space, surrounded by shops and residential buildings.", True),
+    ("Commercial space. Surrounded by a strong mix of residential and retail activity.", True),
+    ("Residential unit above a retail space. Heat included.", False),
+    ("Commercial space on the ground floor; the one-bedroom apartment is upstairs.", False),
+    ("Quiet, residential block. Bright studio with a home office space.", False),
+])
+def test_v4_non_residential_gate(text, skipped):
+    assert bool(ne.non_residential(text)) is skipped
+
+
+# --------------------------------------------------------------------------- #
 #  Versions (§3.14) and purity                                                 #
 # --------------------------------------------------------------------------- #
 # Changing the prompt, schema or LLM vocabulary changes this hash: bump PROMPT_VERSION and
@@ -762,7 +909,9 @@ PROMPT_PIN = (1, "f02d61ed7bc2cd6d516bd0145a20427b7fea2df0e6e2d42e40b18f905a3067
 # the outputs on the local dev + held-out texts too).
 # v3: VERIFY V4-1/V4-2 negation forms + the polarity guard (47 cases added to the fixture; the
 # 192 earlier cases read exactly as under v2).
-RULES_PIN = (3, "a9ef51b19a6f3ee6d772f232b7bd834f7ea960cb4ec632ed92c7f45d739e5084")
+# v4: VERIFY V6, the rehearsal's findings (20 cases added: bedroom-noun D24, other deposits,
+# the non-residential gate; the 239 earlier cases read exactly as under v3).
+RULES_PIN = (4, "d79fa4ef0ec7dcbbced8a59c0eaf29ade9933f602f4ac36c58fb7d431598396f")
 
 
 def test_prompt_version_pin():

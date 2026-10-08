@@ -23,7 +23,8 @@ Design (evolution/G18-note-evidence.md §3.2–§3.5, decisions D1–D26):
 - **LLM half, pure pieces** (§3.4): the strict schema and prompt for purpose
   ``note_evidence``, quote -> segment snapping, the polarity / scope / boilerplate gates,
   typed coercion and the dissent classification. No call is made here.
-- **Reconciler** (§3.5): rule x LLM per target. A disagreement adopts NEITHER (D1).
+- **Reconciler** (§3.5): rule x LLM per target. A disagreement adopts NEITHER (D1). The
+  bedroom window (a deal-breaker inference) is adopted from the LLM only as a confirmation.
 
 A missing mention is unknown, never "no" (D2). English only (I8).
 """
@@ -49,7 +50,13 @@ from typing import Any, Optional
 # have an elevator", "Washer/dryer not permitted", "Not pet friendly", "Rent stabilized: No",
 # "This is not a no-fee apartment"), a polarity guard that abstains on any other negated
 # positive cue, and gate 3's "a negator near the target's words" check for LLM-only readings.
-RULES_VERSION = 3
+# v4 (2026-10-08, VERIFY V6, the rehearsal's findings): an LLM bedroom window is adopted only
+# when the rules read the same value; D24 needs a bedroom NOUN (never "one-bedroom", "three-
+# bedroom", "1 bedroom apartment"); a move-in / pet / key / holding / coordination / admin
+# deposit is never the security deposit (rules and gate 2); an LLM subway minute count may be
+# scoped "nearby"; the non-residential gate reads hyphenated use lists ("Office-retail") and
+# lets "residential" cancel a skip only when it describes the offered space.
+RULES_VERSION = 4
 PROMPT_VERSION = 1
 LLM_PURPOSE = "note_evidence"
 
@@ -463,12 +470,19 @@ def source_excluded(source, text) -> Optional[str]:
 
 _COMMERCIAL_RE = re.compile(
     r"\b(?:office space|retail space|commercial space|warehouse|corner store|your business|"
-    r"storefront|store front)\b")
+    r"storefront|store front|"
+    # v4 (VERIFY V6): a hyphenated use list ("Office-retail-professional space", "retail/office")
+    r"(?:office|retail|commercial)(?:\s?[-/]\s?(?:office|retail|commercial|professional|medical))+"
+    r"(?:\s+space)?)\b")
 _COMMERCIAL_SUBJECT = re.compile(
     r"(?:\b(?:\d{1,2}(?:st|nd|rd|th)|first|second|ground|street|lobby)[- ]?(?:floor|level)?|"
     r"\bhome|\bco-?working|\bbelow|\bbuilding's|\bwith)\s*$")
+# Words that offer residential space. "Residential" counts only when it describes the offered
+# space ("residential unit", "for residential use") — never the surroundings ("residential
+# buildings", "a mix of residential and retail activity", "a quiet, residential block"), v4.
 _RESIDENTIAL_RE = re.compile(
-    r"\b(?:bedrooms?|bdrms?|studios?|apartments?|apts?|residences?|residential|\d ?br|"
+    r"\b(?:bedrooms?|bdrms?|studios?|apartments?|apts?|residences?|\d ?br|"
+    r"residential (?:units?|apartments?|rentals?|homes?|lease|living|use|space|tenants?)|"
     r"one-bedroom|1-bedroom|two-bedroom|2-bedroom|living room)\b")
 
 
@@ -1471,7 +1485,20 @@ def _resolve_app_fee(nt: NormText, hits: list):
 _HALF = r"(?:1\.5|one and (?:a |one )?half|1 1/2|one-and-a-half)"
 _QMONTHS = (rf"(?P<q>{_HALF}|\d+(?:\.\d+)?|one|two|three|a|an)[- ]months?'?(?:'?s)?(?: (?:of )?rent)?|"
             r"(?P<h>months?(?: and| &)? (?:a |one )?half)")
-_DEP_WORD = r"(?:security(?: deposit)?|(?<!pet )(?<!key )(?<!holding )(?<!move-in )(?<!move in )deposit)"
+_DEP_WORD = r"(?:security(?: deposit)?|deposit)"
+# Deposits that are NOT the security deposit (v4, VERIFY V6): a deposit qualified by move-in /
+# pet / key / holding / coordination / admin wording ("$250 refundable move-in deposit", "$500.
+# Move-in Coordination Deposit", "pet deposit: $300", "deposit for the keys"), masked together
+# with the amount bound to it — by the rules before reading a deposit, and in an LLM's quote
+# (gate 2) before checking that it mentions a deposit and writes the value.
+_AMT = r"\$\s?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?(?![\d,])"
+_DEP_QUAL = (r"(?:move[- ]?in|pets?|keys?|holding|coordination|admin(?:istrative|istration)?|"
+             r"good[- ]faith|reservation|fob)")
+_DEP_FALSE_RE = re.compile(
+    rf"(?:{_AMT}\.?\s+)?(?:(?:non-?)?refundable\s+)?\b{_DEP_QUAL}"
+    rf"(?:\s+(?:{_DEP_QUAL}|(?:non-?)?refundable))*\s+deposits?\b"
+    rf"(?:\s*[:,=(-]?\s*(?:of\s+|is\s+)?{_AMT})?|"
+    rf"\bdeposits?\s+(?:for|on)\s+(?:the\s+|your\s+|a\s+|any\s+)?{_DEP_QUAL}\b")
 _DEP_RES = (
     ("deposit.months", re.compile(rf"\b(?:{_QMONTHS})\s+(?:as\s+)?{_DEP_WORD}\b")),
     ("deposit.months", re.compile(rf"\b{_DEP_WORD}\s*(?:deposit\s*)?(?::|-|is|of|equal to|equals|"
@@ -1504,8 +1531,9 @@ def _deposit_value(m) -> Optional[dict]:
 
 def _deposit_hits(seg: Segment) -> list:
     hits, seen = [], []
+    work = _mask(seg.norm, (_DEP_FALSE_RE,))
     for rule, rx in _DEP_RES:
-        for m in rx.finditer(seg.norm):
+        for m in rx.finditer(work):
             if _overlaps(m.start(), m.end(), seen):
                 continue
             val = _deposit_value(m)
@@ -1567,7 +1595,12 @@ def _rent_stab_hits(seg: Segment) -> list:
 # --------------------------------------------------------------------------- #
 #  Bedroom window (D24) and ground floor on a busy street                      #
 # --------------------------------------------------------------------------- #
-_BEDROOM = r"(?<![\w-])(?<!\d )(?<!one )(?<!two )(?<!three )(?<!1-)(?<!2-)(?<!3-)(?<!one-)(?<!two-)bedroom"
+# A bedroom NOUN, never the unit-type compound: no hyphen or count before it ("one-bedroom",
+# "3-bedroom", "1 bedroom", "four bedroom", "1.5 bedroom"; "2BR" has no "bedroom" at all) and, where
+# a pattern says so, no apartment noun after it ("bedroom apartment"). v4 (VERIFY V6): every
+# count word up to six, and the "sunny bedroom" form uses it too.
+_COUNTS = ("one", "two", "three", "four", "five", "six")
+_BEDROOM = r"(?<![\w-])(?<!\d )" + "".join(f"(?<!{w} )" for w in _COUNTS) + "bedroom"
 _NOT_APT_AFTER = r"(?!\s+(?:apartment|unit|home|residence|apt|flat|condo|co-?op|rental|layout|gem))"
 _BEDWIN_NEG_RE = re.compile(
     rf"\b(?:windowless|interior|no[- ]window) bedroom\b|{_BEDROOM}s?{_NOT_APT_AFTER}\s+"
@@ -1580,8 +1613,11 @@ _BEDWIN_POS_RE = re.compile(
     rf"{_BEDROOM}s?{_NOT_APT_AFTER}\s+(?:has|with|features|offers|boasts|gets)\s+(?:a |an |two |three |"
     r"\d+ |large |big |oversized |huge |its own |multiple |several |double |tall )*windows?\b|"
     rf"{_BEDROOM}{_NOT_APT_AFTER}\b[^.;:]{{0,60}}\bits own windows?\b")
+# D24 needs the light stated about the bedroom itself: "a sunny bedroom", "bedroom with tons of
+# natural light" — never "a bright one-bedroom", "sunny 1 bedroom apartment" (the apartment's light).
 _BEDWIN_INFER_RE = re.compile(
-    r"\b(?:sunny|bright|sun[- ]?(?:lit|filled|drenched)|light[- ]filled|sunlit)\s+bedroom\b|"
+    r"\b(?:sunny|bright|sun[- ]?(?:lit|filled|drenched)|light[- ]filled|sunlit)\s+"
+    rf"{_BEDROOM}{_NOT_APT_AFTER}\b|"
     rf"{_BEDROOM}{_NOT_APT_AFTER}\s+(?:with|has|gets|enjoys|filled with|offers|boasts|is flooded "
     r"with)\s+(?:\w+\s+){0,3}?(?:natural (?:sun)?light|sunlight|sun|light)\b")
 _OTHER_ROOM_RE = re.compile(r"\b(?:kitchen|bathroom|bath|living room|living area|dining)\b")
@@ -2398,7 +2434,9 @@ def _scope_ok(target: str, value, scope: str, quote_norm: str) -> Optional[str]:
     if scope == "other_units_or_optional":
         return "scope: other units or optional"
     if scope == "nearby":
-        if target == "laundry" and value == "none":
+        # Laundry "none" is a nearby place by definition (D7); a station is always nearby, so
+        # minutes on foot to it are not another unit's or an optional fact (v4, VERIFY V6).
+        if (target == "laundry" and value == "none") or target == "subway_walk_min":
             return None
         return "scope: nearby"
     if scope == "building":
@@ -2444,6 +2482,7 @@ _QUOTE_FALSE_FRIENDS = {
                           re.compile(r"\b(?:pet|application|app|move-?in|amenity|parking|storage|"
                                      r"processing|admin|key|late|credit check)\s+fees?\b"),
                           re.compile(r"\bno brokers\b(?! fee)")),
+    "security_deposit": (_DEP_FALSE_RE,),        # v4: a move-in / pet / key / holding deposit
     "cat_friendly": _PET_FALSE_FRIENDS,
     "good_light": _LIGHT_FALSE_FRIENDS + (re.compile(r"\bsunnyside\b"),
                                           re.compile(r"\blighting\b"),
@@ -2468,6 +2507,18 @@ def _quote_support(target: str, value, quote_norm: str) -> Optional[str]:
         return "the quote does not mention this target"
     if t == "subway_walk_min" and (_VEHICLE_RE.search(quote_norm) or _DEST_RE.search(quote_norm)):
         return "the minutes are not on foot to a subway line or station"
+    return None
+
+
+def _other_deposit(target: str, value, quote_norm: str) -> Optional[str]:
+    """Gate 2 for a deposit (v4): an amount the quote writes only as ANOTHER kind of deposit's
+    ("$250 refundable move-in deposit", "Key deposit: $100") never grounds the security deposit
+    — a grounding failure (rejected), so it cannot veto the rules' reading of the real one."""
+    if target != "security_deposit" or not isinstance(value, dict) or "dollars" not in value:
+        return None
+    if _value_in_text("application_fee", value["dollars"], quote_norm) and \
+            not _value_in_text(target, value, quote_norm):       # the deposit check masks them
+        return "the amount belongs to another kind of deposit"
     return None
 
 
@@ -2506,6 +2557,7 @@ def _value_in_text(target: str, value, norm: str) -> bool:
         forms = {str(whole), f"{whole:,}"}
         return any(re.search(rf"(?<![\d,]){re.escape(f)}(?![\d,])", norm) for f in forms)
     if kind == "deposit":
+        norm = _mask(norm, (_DEP_FALSE_RE,))    # v4: the amount of another kind of deposit
         if "dollars" in value:
             return _value_in_text("application_fee", value["dollars"], norm)
         return bool(re.search(r"\bmonths?\b", norm))
@@ -2576,6 +2628,8 @@ def gate_llm(text: str, raw, unit=None) -> list:
         why = _quote_support(target, value, normalize(_strip_quote(quote)))
         if why is None and target == "floor":
             why = _floor_unsupported(places[0][0], value)
+        if why is None:
+            why = _other_deposit(target, value, normalize(_strip_quote(quote)))
         if why:
             span = places[0][1]
             out.append(mk("rejected", why, value=value, span=span,
@@ -2715,6 +2769,12 @@ def _llm_inference(target, value, seg_norm, rr):
 LLM_STATUSES = ("read", "pending", "unavailable", "failed", "off")
 _STATUS_BADGE = {"pending": "LLM pending", "unavailable": "LLM unavailable",
                  "off": "LLM unavailable", "failed": "LLM failed"}
+# v4 (VERIFY V6): targets the LLM may only CONFIRM. The bedroom window feeds a deal-breaker and
+# the LLM inferred it from the apartment's light ("a bright one-bedroom") in 6 of 6 LLM-only
+# readings of the archive rehearsal — a false "Clear — not triggered". Such a fact is adopted only
+# as rule+llm (same value); an LLM-only one is rejected with this reason (kept in `rejected`).
+RULE_CONFIRMED_TARGETS = frozenset({"has_bedroom_window"})
+RULE_NEEDED_REASON = "a deal-breaker inference needs the rule reading"
 
 
 @dataclass(frozen=True)
@@ -2831,6 +2891,10 @@ def reconcile(rules: RuleReading, llm_facts=None, llm_status: str = "pending") -
                                        rejections=rejected + tuple(dissent))
             continue
         # silent rules
+        if read and accepted and target in RULE_CONFIRMED_TARGETS:
+            rejected += tuple(replace(x, status="rejected", reason=RULE_NEEDED_REASON)
+                              for x in accepted)
+            accepted = []
         if read and accepted:
             values = []
             for x in accepted:

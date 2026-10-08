@@ -73,15 +73,19 @@ MUST_CATCH = {"W4070": {"laundry": "none", "walkup_or_elevator": "walkup", "cat_
 # Pinned at the lexicon freeze (commit 2e6b51b): dev, then held-out. v3 (VERIFY V5, negation
 # forms + polarity guard): every reading and decision on both splits is identical to v2's; the
 # digests moved only because a reading records its rules_version.
-GOLD_RULES_PIN = (3, "b7cc6c24668e67830289fabe5a1d94ffb58a6d99e5d59a50fee87bce57e54c6d",
-                  "37eff782918036e09f8661eb78720ee49bcdcdb502f860131473570736b90106")
+# v4 (VERIFY V6): again identical to v3 apart from the version stamp (checked by recomputing the
+# v4 digests with RULES_VERSION forced to 3 -> the v3 pin).
+GOLD_RULES_PIN = (4, "1d8dacd86481e6213b7e051af8280f13e4312be7d7dce8bb2cc3b8ec36360b9b",
+                  "78259042d6c5084265d6a5e999f34f9e51650a5d4e027cd78fa7f36608c616f1")
 # The hybrid replay (gated LLM facts + decisions) on the recorded outputs: RULES_VERSION,
 # PROMPT_VERSION, model, then the dev and held-out digests. Re-pin after a RULES_VERSION bump
 # or a re-record.
 # v3: the gated facts and hybrid decisions are unchanged (same digests as v2).
-GOLD_HYBRID_PIN = (3, 1, "gpt-5-mini",
-                   "4c81c97ef3eab13d579200ca61cb2d222c27261460c04bf0f5b50da4feb26d1c",
-                   "f27af63f812ebde14f4da29f9de5a220ebfbe7ebe5e424cc997fb05ebef069ac")
+# v4: dev A237 subway 7 (LLM, scope "nearby") accepted, dev A438 subway 3 rule+llm (was a
+# conflict), held-out A238's LLM-only bedroom window rejected (it was the hybrid's one error).
+GOLD_HYBRID_PIN = (4, 1, "gpt-5-mini",
+                   "b2978942aa35924c65084ac251bf06e6e685d4088bf0ebf00999bc763b5cc105",
+                   "3ec93a86f77bc691de61cd8dcdb37a41a44569ad416dcd0436cc166c437ef619")
 
 
 def _rows(path: Path) -> list:

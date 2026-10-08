@@ -477,6 +477,45 @@ def test_an_llm_result_for_another_text_is_ignored(repo, monkeypatch):
     assert repo.get_listing(l.id).walkup_or_elevator == "walkup"
 
 
+def test_v4_an_llm_only_bedroom_window_is_never_written_and_shows_why(repo, monkeypatch):
+    """VERIFY V6: the rehearsal's 6 LLM-only bedroom windows were all wrong and each turned the
+    no-window deal-breaker into a false "clear". An LLM-only reading is kept as a rejection the
+    facts panel shows; the deal-breaker still reads "could not check"; a move-in deposit is not
+    the security deposit; a subway count both halves agree on is no dispute."""
+    from nest.web import facts_view
+
+    _seed(repo)
+    text = ("This bright one-bedroom is filled with natural light. There is a $250 refundable move-in "
+            "deposit. Just a 7-minute walk to the E train.")
+    l = _capture(repo, monkeypatch, description=text)
+    raw = {"facts": [
+        {"target": "has_bedroom_window", "value": "true", "scope": "this_unit",
+         "quote": "This bright one-bedroom is filled with natural light."},
+        {"target": "security_deposit", "value": "$250", "scope": "this_unit",
+         "quote": "There is a $250 refundable move-in deposit."},
+        {"target": "subway_walk_min", "value": "7", "scope": "nearby",
+         "quote": "Just a 7-minute walk to the E train."}]}
+    _run(df.apply_note_evidence, l.id, llm={"status": "read", "model": "m-test", "raw": raw})
+    l = repo.get_listing(l.id)
+    assert "has_bedroom_window" not in l.attributes and "has_bedroom_window" not in l.attributes["derived"]
+    assert l.security_deposit is None and "security_deposit" not in l.attributes["derived"]
+    rejected = {r["target"]: r for r in _ne(l)["rejected"]}
+    assert rejected["has_bedroom_window"]["by"] == "llm"
+    assert rejected["has_bedroom_window"]["reason"] == ne.RULE_NEEDED_REASON
+    assert rejected["security_deposit"]["reason"] == "the quote is a false friend for this target"
+    assert _ne(l)["facts"]["subway_walk_min"]["method"] == "rule+llm"
+    assert not [c for c in _ne(l)["conflicts"] if c["target"] == "subway_walk_min"]
+    s = services.score_and_store(repo, l, log=False)
+    assert _dim(s, "no_bedroom_window")["detail"].startswith("Could not check")
+    assert "text_conflict_subway_walk_min" not in _codes(s)
+    conn = db.connect()
+    try:
+        panel = facts_view.panel(conn, l)
+    finally:
+        conn.close()
+    assert any(r["by"] == "AI" and r["reason"] == ne.RULE_NEEDED_REASON for r in panel["rejected"])
+
+
 # --- the Human's spot-check rulings (D25, D26) ------------------------------------------------------------
 def test_d25_a_floor_the_unit_disputes_stays_unknown_with_a_recorded_conflict(repo):
     _seed(repo)
