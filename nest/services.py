@@ -254,21 +254,50 @@ def _known(field: str, val) -> bool:
 def _merge_enrich(existing, new_fields: dict):
     """Fill only currently-UNKNOWN columns of ``existing`` with new known values,
     and merge new attribute keys. Never clobbers a known value. Returns
-    (merged_listing, changed)."""
+    (merged_listing, changed).
+
+    G18: a field set by hand (``data_foundation.human_locked``) is never filled or replaced —
+    a page value that disagrees is recorded as a suggestion (I7) — and a value only the
+    listing text or the map estimate holds is replaced by the page's own known value (the
+    source-strength ladder; the weak entry kept flat under ``supersedes``)."""
     import copy
+
+    from . import data_foundation as df
 
     merged = copy.deepcopy(existing)
     changed = False
+    when = utcnow_iso()
+    attrs = merged.attributes
     for field, val in new_fields.items():
         if field == "attributes":
             for ak, av in (val or {}).items():
-                if av is not None and ak not in merged.attributes:
-                    merged.attributes[ak] = av
+                if av is None:
+                    continue
+                if df.human_locked(attrs, ak):
+                    if not df.same_value(attrs.get(ak), av):
+                        changed = df.record_suggestion(attrs, ak, attrs.get(ak), av, "page capture",
+                                                       when) or changed
+                    continue
+                if ak not in attrs:
+                    attrs[ak] = av
+                    changed = True
+                elif df.weak_held(attrs, ak, attrs.get(ak)):
+                    attrs[ak] = av
+                    df.take_over(attrs, ak, av, df.STRUCTURED_SOURCE, when)
                     changed = True
             continue
         if field in ("id", "status", "source", "created_at") or not hasattr(merged, field):
             continue
-        if _known(field, getattr(merged, field)):
+        cur = getattr(merged, field)
+        if df.human_locked(attrs, field):
+            if _known(field, val) and not df.same_value(cur, val):
+                changed = df.record_suggestion(attrs, field, cur, val, "page capture", when) or changed
+            continue
+        if _known(field, cur):
+            if _known(field, val) and df.weak_held(attrs, field, cur):
+                setattr(merged, field, val)   # G18 ladder: a page field outranks the text / map
+                df.take_over(attrs, field, val, df.STRUCTURED_SOURCE, when)
+                changed = True
             continue                      # already known — never clobber
         if _known(field, val):
             setattr(merged, field, val)
@@ -306,6 +335,7 @@ def _merge_capture(existing, new_fields: dict, newest_wins: bool, rent_locked: b
     changes, conflicts = [], []
     when = utcnow_iso()
     new_rent = new_fields.get("rent")
+    rent_locked = rent_locked or data_foundation.human_locked(existing.attributes, "rent")
     if newest_wins and not rent_locked and _known("rent", new_rent) and \
             _known("rent", existing.rent) and abs(float(new_rent) - float(existing.rent)) > 0.5:
         merged.rent = float(new_rent)
@@ -330,6 +360,34 @@ def _merge_capture(existing, new_fields: dict, newest_wins: bool, rent_locked: b
     if data_foundation.record_conflicts(merged.attributes, conflicts):
         changed = True
     return merged, changed, changes, conflicts
+
+
+def apply_evidence(repo: Repository, listing_id, config=None, derive=True, rescore=True,
+                   log=True) -> dict:
+    """G18: the $0 evidence pass (``data_foundation.apply_listing_evidence``: the amenity /
+    station derivation, the map estimate, the rules on the recorded text) for ONE stored
+    listing on a path with no description in hand — a search-card capture, a hub pull. Its own
+    committed connection; rescores that listing when anything changed. NEVER raises: a failure
+    is logged and the capture or pull goes on (the next pass retries)."""
+    import logging
+
+    from . import data_foundation
+
+    try:
+        conn = repo._conn()
+        try:
+            res = data_foundation.apply_listing_evidence(conn, listing_id, derive=derive, log=log)
+            conn.commit()
+        finally:
+            conn.close()
+    except Exception:
+        logging.getLogger("nest").exception("G18 evidence pass failed for listing %s", listing_id)
+        return {"listing_id": listing_id, "changes": {}, "wrote": False, "error": True}
+    if res["wrote"] and rescore:
+        listing = repo.get_listing(listing_id)
+        if listing is not None:
+            score_and_store(repo, listing, config=config, log=False)
+    return res
 
 
 def _record_capture(repo: Repository, listing_id, url, page_kind, observed=None, changes=None):
@@ -437,6 +495,11 @@ def ingest_capture(repo: Repository, url, title, kind, html) -> dict:
         if _known("rent", seen) and _known("rent", held) and abs(float(seen) - float(held)) > 0.5:
             observed["seen_rent"] = seen
         _record_capture(repo, lid, u, "search", observed=observed, changes=changes)
+        # G18 (§3.1): now that the card is linked to its unit and building, derive what the store
+        # already holds (that building's StreetEasy station rows), estimate the subway walk from
+        # the map, and re-read any recorded description (a new rent recomputes a deposit stated
+        # in months) — $0, no LLM; that listing is rescored when anything changed.
+        apply_evidence(repo, lid, config=config)
 
     # G9 (§3): a DETAIL capture ALSO writes an immutable snapshot and seeds the rich
     # RSC/ld+json blocks (property-history / transit / media) + fills any grounded
@@ -887,6 +950,10 @@ def pull_sync(repo: Repository, hub_url: str, since_id=None, limit: int = 500,
         listing.id = None
         listing.status = "active"
         listing.id = repo.add_listing(listing)
+        # G18 (§3.1): the rules read a pulled description at once and the map estimates its
+        # subway walk ($0); the LLM half reads it only through the maker's button.
+        apply_evidence(repo, listing.id, rescore=False)
+        listing = repo.get_listing(listing.id) or listing
         score_and_store(repo, listing, log=False)
         added += 1
     repo.set_setting("last_sync_id", max_id)
@@ -1225,3 +1292,81 @@ def run_g16_startup(repo: Repository) -> dict:
         except Exception:
             pass
         return {"error": repr(exc), "stage": "migration (rolled back)"}
+
+
+# ---------------------------------------------------------------------------
+# G18 — read the listing (rules + map estimate, $0; never an LLM call at start-up)
+# ---------------------------------------------------------------------------
+G18_BACKUP_LABEL = "g18"
+
+
+def _g18_needs_backup(conn) -> bool:
+    """True while the one-time G18 pass is due for the CURRENT rules version (a bump re-runs it,
+    so it is backed up again) AND there are listings to protect."""
+    from . import data_foundation
+
+    if not data_foundation.g18_due(conn):
+        return False
+    return conn.execute("SELECT EXISTS (SELECT 1 FROM listings)").fetchone()[0] == 1
+
+
+def run_g18_startup(repo: Repository) -> dict:
+    """Run the one-time G18 pass (``data_foundation.run_g18_migration``) on app start and in
+    ``databases.prepare``, the G15.3 way. It WAITS (Python logging "G18 waiting for ...", never
+    a FAILED entry) until the G15.3 and G16 passes have run, so text never lands before
+    amenities. Before its run a verified safety copy is written (``nest.pre-[<id>-]g18-*.db``);
+    if the copy fails nothing changes this start (logged) and the next start retries. Then the
+    rescore, tracked by ``g18_rescore_pending``. Never calls an LLM. NEVER raises."""
+    import logging
+
+    from . import data_foundation
+
+    log = logging.getLogger("nest")
+    report: dict = {}
+    try:
+        conn = repo._conn()
+        try:
+            if data_foundation.g18_due(conn):
+                waiting = data_foundation.g18_waiting(conn)
+                if waiting:
+                    log.info("G18 waiting for %s: the note-evidence pass runs after them",
+                             "/".join(waiting))
+                    return {"deferred": True, "waiting": waiting}
+            backup = None
+            if _g18_needs_backup(conn):
+                try:
+                    backup = backup_database(conn, db_backup_label(G18_BACKUP_LABEL))
+                except Exception as exc:
+                    log.exception("G18 safety backup failed; the pass is deferred to the next start")
+                    try:
+                        repo.log_decision(DecisionLog(
+                            event_type="migration",
+                            summary=("G18 note evidence DEFERRED: the pre-pass safety backup failed, "
+                                     f"so nothing was changed — will retry on next start: {exc!r}")[:500],
+                            payload={"stage": "backup", "deferred": True, "error": repr(exc)[:500]},
+                        ))
+                    except Exception:
+                        pass
+                    return {"deferred": True, "stage": "backup", "error": repr(exc)}
+                log.info("G18 safety backup written: %s (%s bytes)", backup["path"], backup["bytes"])
+            report = data_foundation.run_g18_migration(conn, backup=backup)
+            if backup:
+                report["backup"] = backup
+        finally:
+            conn.close()
+        if repo.get_settings().get(data_foundation.G18_RESCORE_PENDING):
+            report["rescored"] = rescore_all(repo, reason="G18 note evidence")
+            repo.set_setting(data_foundation.G18_RESCORE_PENDING, False)
+        return report
+    except Exception as exc:                          # boot must survive a bad pass
+        stage = "rescore" if report else "migration (rolled back)"
+        log.exception("G18 startup %s failed", stage)
+        try:
+            repo.log_decision(DecisionLog(
+                event_type="migration",
+                summary=f"G18 note evidence {stage} FAILED — will retry on next start: {exc!r}"[:500],
+                payload={"error": repr(exc)[:500], "stage": stage},
+            ))
+        except Exception:
+            pass
+        return {"error": repr(exc), "stage": stage}

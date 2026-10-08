@@ -2550,3 +2550,72 @@ def _fmt_llm(x: LLMFact) -> str:
     if TARGET_KIND.get(x.target) == "utilities":
         return ", ".join(x.value)
     return _fmt(x.value)
+
+
+# --------------------------------------------------------------------------- #
+#  Conflicts as people read them (§3.6) — shared by the writer, scorer and UI  #
+# --------------------------------------------------------------------------- #
+# Plain names of the targets, for conflict flags, decision-log summaries and the facts panel.
+TARGET_LABELS = {
+    "walkup_or_elevator": "elevator / walk-up", "floor": "floor", "laundry": "laundry",
+    "tenant_broker_fee": "broker fee", "is_no_fee": "no-fee status",
+    "application_fee": "application fee", "security_deposit": "security deposit",
+    "is_rent_stabilized": "rent stabilization", "utilities_included": "utilities",
+    "cat_friendly": "cats", "good_light": "natural light", "dishwasher": "dishwasher",
+    "has_bedroom_window": "bedroom window",
+    "ground_floor_busy_street": "ground floor on a busy street",
+    "subway_walk_min": "subway walk", "other_move_in_fees": "other move-in fees",
+}
+# Display / move-in-cost-only targets: a conflict on them is shown in the facts panel but raises
+# no flag (D9). Every other target is scored or feeds a deal-breaker or an NYC fee flag.
+UNFLAGGED_TARGETS = frozenset({"utilities_included", "other_move_in_fees"})
+CONFLICT_FLAG_PREFIX = "text_conflict_"
+# Conflict kinds (attributes.note_evidence.conflicts[].kind): the rule and the LLM disagree
+# ("reading"); the text contradicts a value derived from amenities / transit ("derived"), a
+# structured page field ("structured"), a value parsed at intake with no provenance
+# ("intake_no_provenance", the D15 report) or a value someone changed after G18 wrote it
+# ("changed_since").
+CONFLICT_KINDS = ("reading", "derived", "structured", "intake_no_provenance", "changed_since")
+
+
+def show_value(v) -> str:
+    """A stored or read value as a person reads it."""
+    if v is None or v == "" or v == "unknown":
+        return "unknown"
+    if isinstance(v, bool):
+        return "yes" if v else "no"
+    if isinstance(v, dict):
+        return _fmt(v)
+    if isinstance(v, list):
+        return "; ".join(str(x.get("label") if isinstance(x, dict) else x) for x in v) or "none"
+    if isinstance(v, float):
+        return _g(v)
+    return str(v).replace("_", " ")
+
+
+def conflict_message(c: dict) -> str:
+    """One open conflict as a sentence ("Disputed laundry: the listing text says none; we kept
+    in building (from amenities)."), the copy of its ``text_conflict_<target>`` flag."""
+    label = TARGET_LABELS.get(c.get("target"), str(c.get("target")))
+    if c.get("kind") == "reading":
+        return (f"The description is ambiguous about {label} ({c.get('reason') or 'the readings disagree'}); "
+                "neither reading was used.")
+    kept_from = c.get("kept_from") or "no recorded source"
+    return (f"Disputed {label}: the listing text says {show_value(c.get('text'))}; "
+            f"we kept {show_value(c.get('kept'))} ({kept_from}).")
+
+
+def open_conflicts(attrs) -> list:
+    """The open G18 conflicts that raise a flag, one per target (the first recorded wins), from
+    ``attributes['note_evidence']['conflicts']``. Pure; [] for anything malformed."""
+    ne_ = attrs.get("note_evidence") if isinstance(attrs, dict) else None
+    raw = ne_.get("conflicts") if isinstance(ne_, dict) else None
+    out, seen = [], set()
+    for c in raw if isinstance(raw, list) else []:
+        if not isinstance(c, dict):
+            continue
+        t = c.get("target")
+        if t in TARGETS and t not in UNFLAGGED_TARGETS and t not in seen:
+            seen.add(t)
+            out.append(c)
+    return out

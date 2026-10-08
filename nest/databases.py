@@ -71,6 +71,8 @@ UNREADABLE_LABEL = "nest.db (dataset registry unreadable)"
 PER_DATABASE_SETTINGS = frozenset({
     "g9_no_fee_backfilled", "g15_3_signals_derived", "g15_3_rescore_pending",
     "g16_unit_identity", "vision_corpus_report",
+    # G18: its one-time pass marker / rescore flag, and the dataset's own LLM switch.
+    "g18_note_evidence", "g18_rescore_pending", "note_evidence_llm",
     "dataset_uid", "sync_not_before", "sync_hub_dataset_uid", "sync_hub_dataset_label",
     "sync_hub_paused", "sync_cursors",
 })
@@ -910,7 +912,7 @@ def rename_database(db_id, label, actor="the maker") -> dict:
 
 def prepare(path) -> dict:
     """Bring a database up to date before it becomes active: the schema plus the
-    marker-gated G15.3 and G16 migrations, each with its own safety backup, run exactly as
+    marker-gated G15.3, G16 and G18 passes, each with its own safety backup, run exactly as
     on the live database at start-up; missing default settings are seeded; its identity is
     set and its id sequences are raised above every other dataset's. Never raises for a
     migration (they log and retry next time); raises DatasetError for a file that is not a
@@ -926,6 +928,7 @@ def prepare(path) -> dict:
         ensure_seeded(repo)
         g153 = services.run_g15_3_startup(repo)
         g16 = services.run_g16_startup(repo)
+        g18 = services.run_g18_startup(repo)          # rules + map estimate, $0; never an LLM call
         conn = db.connect(path)
         try:
             ensure_identity(conn)
@@ -933,7 +936,7 @@ def prepare(path) -> dict:
             conn.commit()
         finally:
             conn.close()
-    return {"g15_3": g153, "g16": g16, "aligned": aligned}
+    return {"g15_3": g153, "g16": g16, "g18": g18, "aligned": aligned}
 
 
 @contextmanager

@@ -25,6 +25,7 @@ Tier semantics:
 from __future__ import annotations
 
 from ..domain import nyc_rules
+from ..enrichment import note_evidence
 from ..models import get_field
 from .base import DimensionScore, ScoreResult, ScoringEngine
 from .registry import register
@@ -78,6 +79,28 @@ def _estimate_basis(listing, field, val):
     if not isinstance(entry, dict) or not entry.get("estimate") or entry.get("value") != val:
         return None
     return "est. from station distance" if entry.get("from") == "transit_proximity" else "estimate"
+
+
+# G18: the stored fields a rule-condition deal-breaker reads (for its evidence and conflicts).
+RULE_FIELDS = {"high_walkup": ("walkup_or_elevator", "floor")}
+
+
+def _text_conflict_flags(listing):
+    """G18 (§3.6): every open conflict between the listing's description and a stored value
+    becomes a ZERO-weight ``warn`` flag ``text_conflict_<target>`` (cards and Top Picks list it as
+    a downside). Presentation only — never a point, a weight or a block."""
+    return [{"level": "warn", "code": note_evidence.CONFLICT_FLAG_PREFIX + c["target"],
+             "message": note_evidence.conflict_message(c),
+             "verify_hint": "See 'What we read in the description' on the listing page."}
+            for c in note_evidence.open_conflicts(getattr(listing, "attributes", None))]
+
+
+def _ambiguous_fields(pref, listing):
+    """G18: the plain names of a deal-breaker's fields that an open text conflict left unknown."""
+    cond = (pref.params or {}).get("cond", {})
+    fields = RULE_FIELDS.get(cond.get("rule"), ()) if cond.get("kind") == "rule" else (cond.get("field"),)
+    disputed = {c["target"] for c in note_evidence.open_conflicts(getattr(listing, "attributes", None))}
+    return [note_evidence.TARGET_LABELS.get(f, f) for f in fields if f in disputed]
 
 
 def confidence_tier(known_dims):
@@ -175,6 +198,8 @@ class WeightedRuleScorer(ScoringEngine):
                         "verify_hint": pref.rationale,
                     })
 
+        flags.extend(_text_conflict_flags(listing))   # G18: zero-weight, visible (I2)
+
         # G11 honest fit: divide by the KNOWN weight, not the full (missing-data-inflated) one.
         # G13: shrink toward the neutral prior instead of the raw known-fraction (no fake 100s).
         fit = shrink_fit(earned, known_possible, known_dims)
@@ -213,8 +238,10 @@ class WeightedRuleScorer(ScoringEngine):
             dim = DimensionScore(pref.key, pref.label, pref.tier, "triggered", 0.0, 0.0,
                                  f"Triggered: {pref.rationale or pref.label}.")
         elif triggered is None:
+            ambiguous = _ambiguous_fields(pref, listing)
             dim = DimensionScore(pref.key, pref.label, pref.tier, "unknown", 0.0, 0.0,
-                                 "Could not check — data missing.")
+                                 f"The description is ambiguous about {' and '.join(ambiguous)} — see "
+                                 "What we read." if ambiguous else "Could not check — data missing.")
         else:
             dim = DimensionScore(pref.key, pref.label, pref.tier, "clear", 0.0, 0.0,
                                  "Clear — not triggered.")

@@ -17,6 +17,10 @@ DB-side operations the data sub-charter (§4) defines:
     subway station, the application fee parked in attributes) into the scorer's
     signals, fill-only, with provenance; plus the one-time re-link of listings filed
     under a fake "rental" unit.
+  * G18 ``apply_note_evidence`` / ``apply_mta_estimate`` / ``run_g18_migration`` —
+    write what the listing's own description states (and the subway walk estimated
+    from its map position) under the source-strength ladder, the currency rule and the
+    human lock every writer here honours (``human_locked``).
 
 Honesty (I2): a field is linked/promoted only when grounded in the source; unknown
 stays NULL, and an unresolvable (building, unit) is left unlinked (an honest gap,
@@ -31,6 +35,7 @@ import re
 from fractions import Fraction
 
 from . import normalize
+from .enrichment import note_evidence as _ne
 from .models import utcnow_iso
 
 # The gate marker for the one-time destructive half (the is_no_fee backfill).
@@ -491,23 +496,60 @@ def _apply_fills(conn, row, parsed, newest_wins=False, seen_at=None):
     Without ``newest_wins`` (the archive backfill, which replays OLD pages) it is the
     G9 behaviour: fill only what is empty, never clobber. With it (a live capture) the
     market fields take the newest known value (G16); a detail page is the strongest
-    source, so its rent also marks ``attributes['rent_source'] = 'detail'``."""
+    source, so its rent also marks ``attributes['rent_source'] = 'detail'``.
+
+    G18: a field set by hand (``human_locked``) is never written — a page value that
+    disagrees is kept as a suggestion (I7); a value held by a WEAKER source (the listing
+    text, the map estimate) is replaced by the page's own field, whose provenance then
+    holds it (``take_over``, the old entry kept flat under ``supersedes``)."""
     sets, changed, changes, conflicts = {}, [], [], []
     keys = row.keys()
     when = seen_at or utcnow_iso()
+    # attributes bag (read first: the human lock and the provenance live in it)
+    try:
+        attrs = json.loads(row["attributes"] or "{}")
+    except (TypeError, ValueError):
+        attrs = {}
+    before = json.dumps(attrs, sort_keys=True)
+
+    def locked(col, new):
+        """I7: a hand-set field is skipped; a known page value that differs is a suggestion."""
+        if not human_locked(attrs, col):
+            return False
+        cur = _shown(col, row[col]) if col in keys else attrs.get(col)
+        seen = _shown(col, _column_value(col, new)) if col in keys else new
+        if _known_value(col, seen) and not same_value(cur, seen):
+            record_suggestion(attrs, col, cur, seen, "detail page", when)
+        return True
+
     for col in _FILL_IF_EMPTY:
         val = parsed.get(col)
         cur = row[col] if col in keys else None
-        if cur in (None, "", 0, 0.0) and val not in (None, "", 0, 0.0):
+        if val in (None, "", 0, 0.0) or locked(col, val):
+            continue
+        if cur in (None, "", 0, 0.0):
             sets[col] = val
     for col in _FILL_IF_NULL:
-        if row[col] is None and parsed.get(col) is not None:
-            sets[col] = _column_value(col, parsed[col])
+        new = parsed.get(col)
+        if new is None or locked(col, new):
+            continue
+        newv = _column_value(col, new)
+        if row[col] is None:
+            sets[col] = newv
+        elif weak_held(attrs, col, _shown(col, row[col])):
+            # G18 ladder: the page's own field outranks the description / the map estimate.
+            if _differs(row[col], newv):
+                sets[col] = newv
+                if newest_wins and col in MARKET_COLUMNS:
+                    changes.append({"field": col, "old": _shown(col, row[col]),
+                                    "new": _shown(col, newv)})
+            take_over(attrs, col, _shown(col, newv), STRUCTURED_SOURCE, when)
     if newest_wins:
         for col in MARKET_COLUMNS:
             new = _column_value(col, parsed.get(col))
             cur = row[col] if col in keys else None
-            if col in sets or not _known_value(col, new) or not _known_value(col, cur):
+            if col in sets or not _known_value(col, new) or not _known_value(col, cur) \
+                    or human_locked(attrs, col):
                 continue
             if _differs(cur, new):
                 sets[col] = new
@@ -515,8 +557,8 @@ def _apply_fills(conn, row, parsed, newest_wins=False, seen_at=None):
     for col in PHYSICAL_COLUMNS:
         new = _column_value(col, parsed.get(col))
         cur = row[col] if col in keys else None
-        if col not in sets and _known_value(col, new) and _known_value(col, cur) and \
-                not (col == "bedrooms" and not cur) and _differs(cur, new):
+        if col not in sets and not human_locked(attrs, col) and _known_value(col, new) and \
+                _known_value(col, cur) and not (col == "bedrooms" and not cur) and _differs(cur, new):
             conflicts.append({"field": col, "kept": _shown(col, cur), "seen": _shown(col, new),
                               "seen_at": when, "page_kind": "detail"})
     # description -> notes (fill when empty); the #1 brain fuel
@@ -524,11 +566,6 @@ def _apply_fills(conn, row, parsed, newest_wins=False, seen_at=None):
         sets["notes"] = parsed["description"]
 
     # attributes bag: lat/lng/amenities + grounded extras (fill-if-absent)
-    try:
-        attrs = json.loads(row["attributes"] or "{}")
-    except (TypeError, ValueError):
-        attrs = {}
-    before = json.dumps(attrs, sort_keys=True)
     if parsed.get("lat") is not None and attrs.get("lat") is None:
         attrs["lat"], attrs["lng"] = parsed["lat"], parsed.get("lng")
     if parsed.get("amenities") and not attrs.get("amenities"):
@@ -536,12 +573,19 @@ def _apply_fills(conn, row, parsed, newest_wins=False, seen_at=None):
     if parsed.get("baths") is not None and attrs.get("baths") is None:
         attrs["baths"] = parsed["baths"]
     for k in _ATTR_KEYS:
-        if parsed.get(k) is not None and attrs.get(k) is None:
-            attrs[k] = parsed[k]
+        new = parsed.get(k)
+        if new is None or (k in _ne.ATTRIBUTE_TARGETS and locked(k, new)):
+            continue
+        if attrs.get(k) is None:
+            attrs[k] = new
+        elif k in _ne.ATTRIBUTE_TARGETS and weak_held(attrs, k, attrs.get(k)):
+            attrs[k] = new                        # G18 ladder (other move-in fees)
+            take_over(attrs, k, new, STRUCTURED_SOURCE, when)
     if newest_wins:
         for k in MARKET_ATTRS:
             new, cur = parsed.get(k), attrs.get(k)
-            if new is not None and cur is not None and _differs(cur, new):
+            if new is not None and cur is not None and _differs(cur, new) and \
+                    not (k in _ne.ATTRIBUTE_TARGETS and human_locked(attrs, k)):
                 attrs[k] = new
                 changes.append({"field": k, "old": cur, "new": new})
         if _known_value("rent", parsed.get("rent")):
@@ -684,11 +728,23 @@ def ingest_detail(conn, url, html, listing_id=None, parsed=None, live=False):
             observed["seen_rent"] = observed["rent"]
         observed["rent"] = held
         record_capture(conn, lid, key_url, "detail", observed=observed, changes=changes)
+    # G18 (§3.1/§3.2): read THIS capture's own description (rules, $0) after its snapshot,
+    # and estimate the subway walk from the map when StreetEasy gave no station. A replay
+    # (the archive backfill) never overrides a text a live capture read. Each of its steps
+    # writes in ONE statement, so a failure leaves nothing half-written and never costs the
+    # capture itself (logged; the next pass retries).
+    try:
+        evidence = apply_listing_evidence(conn, lid, text=parsed.get("description"), live=live,
+                                          derive=False, snapshot_id=snap["snapshot_id"], log=live)
+    except Exception:
+        import logging
+        logging.getLogger("nest").exception("G18 evidence pass failed for listing %s", lid)
+        evidence = None
 
     return {"listing_id": lid, "created": created, "changed": changed,
             "derived": derived, "changes": changes, "conflicts": conflicts,
             "raw_only": parsed.get("_parse_status") == "raw_only",
-            "snapshot": snap["action"], "blocks": added}
+            "snapshot": snap["action"], "blocks": added, "note_evidence": evidence}
 
 
 def backfill_from_archive(conn, capture_files):
@@ -703,7 +759,7 @@ def backfill_from_archive(conn, capture_files):
     tally = {"pages": 0, "detail": 0, "matched": 0, "created": 0, "filled": 0,
              "raw_only": 0, "snapshots_new": 0, "snapshots_dup": 0,
              "history": 0, "transit": 0, "media": 0, "fields_filled": {},
-             "signals_derived": {}}
+             "signals_derived": {}, "note_evidence": {}}
 
     for path in capture_files:
         tally["pages"] += 1
@@ -726,6 +782,8 @@ def backfill_from_archive(conn, capture_files):
                 tally["fields_filled"][k] = tally["fields_filled"].get(k, 0) + 1
         for k in res.get("derived") or []:
             tally["signals_derived"][k] = tally["signals_derived"].get(k, 0) + 1
+        for k in ((res.get("note_evidence") or {}).get("changes") or {}):
+            tally["note_evidence"][k] = tally["note_evidence"].get(k, 0) + 1
         tally["snapshots_new" if res["snapshot"] == "inserted" else "snapshots_dup"] += 1
         for b in ("history", "transit", "media"):
             tally[b] += res["blocks"][b]
@@ -920,7 +978,13 @@ def apply_derived_signals(conn, listing_id):
     units.building_id. Writes only when something is filled (merging provenance into
     attributes['derived']) and returns the sorted filled targets; ``[]`` means nothing
     to do, which is what makes every caller idempotent. A listing whose attributes
-    cell is unreadable is skipped rather than rewritten."""
+    cell is unreadable is skipped rather than rewritten.
+
+    G18 (``derive_fills`` itself is unchanged): a target set by hand is dropped from the
+    fills BEFORE the update — a derivation that disagrees with it is recorded as a
+    suggestion (I7) — and a value held by a WEAKER source (the listing text, the MTA map
+    estimate) is offered to ``derive_fills`` as unknown, so an amenity slug or StreetEasy's
+    own station row replaces it, the old entry kept flat under ``supersedes``."""
     row = conn.execute(
         "SELECT id, unit_id, walkup_or_elevator, laundry, nearest_subway, subway_lines, "
         "application_fee, attributes FROM listings WHERE id = ?", (listing_id,),
@@ -930,15 +994,41 @@ def apply_derived_signals(conn, listing_id):
     attrs = _load_attrs(row["attributes"])
     if attrs is None:
         return []
-    col_sets, attr_sets, prov = derive_fills(dict(row), attrs,
-                                             nearest_station(conn, row["unit_id"]))
-    if not prov:
-        return []
+    # What derive_fills sees: a hand-set target as unknown (so it says what it WOULD fill, for
+    # the suggestion) and a weak source's value as unknown (so the stronger source replaces it).
+    cols, view, weak = dict(row), dict(attrs), set()
+    for t in ("walkup_or_elevator", "laundry", "nearest_subway", "subway_lines", "application_fee",
+              "dishwasher", "subway_walk_min"):
+        stored = attrs.get(t) if t in ("dishwasher", "subway_walk_min") else _shown(t, row[t])
+        lock = human_locked(attrs, t)
+        if not lock and not _derivation_may_replace(attrs, t, stored):
+            continue
+        if not lock:
+            weak.add(t)
+        if t in ("dishwasher", "subway_walk_min"):
+            view.pop(t, None)
+        else:
+            cols[t] = _UNKNOWN_COLUMN.get(t)
+    col_sets, attr_sets, prov = derive_fills(cols, view, nearest_station(conn, row["unit_id"]))
     new_attrs = dict(attrs)
+    suggested = False
+    for t in list(prov):
+        if human_locked(attrs, t):
+            seen = col_sets.pop(t) if t in col_sets else attr_sets.pop(t, None)
+            entry = prov.pop(t)
+            cur = attrs.get(t) if t in ("dishwasher", "subway_walk_min") else _shown(t, row[t])
+            if not same_value(cur, seen):
+                suggested = record_suggestion(new_attrs, t, cur, seen, entry.get("from"),
+                                              utcnow_iso()) or suggested
+        elif t in weak:
+            prov[t] = {**prov[t], "supersedes": _flat(provenance(attrs, t))}
+    if not prov and not suggested:
+        return []
     new_attrs.update(attr_sets)
-    derived = dict(attrs["derived"]) if isinstance(attrs.get("derived"), dict) else {}
-    derived.update(prov)                     # a re-derived target replaces its stale entry
-    new_attrs["derived"] = derived
+    if prov:
+        derived = dict(attrs["derived"]) if isinstance(attrs.get("derived"), dict) else {}
+        derived.update(prov)                 # a re-derived target replaces its stale entry
+        new_attrs["derived"] = derived
     sets = dict(col_sets)
     sets["attributes"] = json.dumps(new_attrs, ensure_ascii=False)
     cols = ", ".join(f"{k} = ?" for k in sets)
@@ -1514,3 +1604,898 @@ def run_g16_migration(conn, force=False, backup=None, dry_run=False):
         conn.rollback()
         raise
     return report
+
+
+# --------------------------------------------------------------------------- #
+#  G18 — read the listing: grounded evidence from the description text         #
+# --------------------------------------------------------------------------- #
+# The Human's decisions D1–D24 (evolution/G18-note-evidence.md). The pure reading lives in
+# ``enrichment.note_evidence`` (rules, LLM gates, reconciler) and ``enrichment.mta`` (the
+# subway walk from map coordinates); this section WRITES their results (§3.6):
+#
+#   * the source-strength ladder — human > structured page field / amenity slug / StreetEasy
+#     transit row > MTA estimate > listing text > nothing; a weaker value never locks out a
+#     stronger one (``weak_held`` / ``take_over``, honoured by every writer above);
+#   * the currency rule — a provenance entry governs its field only while
+#     ``entry.value == the stored value`` (the test ``_estimate_basis`` uses); G18 never
+#     refreshes or retracts a value someone else changed since (a compare-and-swap);
+#   * the human lock — ONE predicate, ``human_locked``; a source that disagrees with a
+#     hand-set value is recorded as a suggestion, never written (I7);
+#   * conflicts are visible (``attributes.note_evidence.conflicts`` + a zero-weight scorer
+#     flag) and every change is in decision_log (I6). A run that changes nothing writes
+#     nothing. No LLM call is ever made here: the LLM half hands in its result (S6).
+G18_MARKER = "g18_note_evidence"           # value: the RULES_VERSION the one-time pass ran with
+G18_RESCORE_PENDING = "g18_rescore_pending"
+NOTE_LLM_SETTING = "note_evidence_llm"     # per dataset; absent = on
+NOTE_EVENT = "note_evidence"               # decision_log event_type of one listing's change
+TEXT_SOURCE = "listing_text"
+MTA_SOURCE = "mta_stations"
+HUMAN_SOURCE = "human"
+STRUCTURED_SOURCE = "structured"           # a page field that replaced a weaker value
+WEAK_SOURCES = frozenset({TEXT_SOURCE, MTA_SOURCE})
+DERIVED_SOURCES = frozenset({"amenities", "transit_proximity", "attributes.application_fee"})
+SUGGESTIONS_KEY = "lock_suggestions"       # attributes key: what disagreeing sources said
+SUPERSEDED_CAP = 20
+# The unknown sentinel of each TEXT column a retraction may clear (other columns -> NULL).
+_UNKNOWN_COLUMN = {"walkup_or_elevator": "unknown", "laundry": "unknown", "nearest_subway": "",
+                   "subway_lines": "", "utilities_included": ""}
+_SUBWAY_FIELDS = ("subway_walk_min", "nearest_subway", "subway_lines")
+EVIDENCE_FIELDS = _ne.TARGETS + ("nearest_subway", "subway_lines")
+# How a kept value's source reads in a conflict ("we kept X (from the amenity list)").
+_KEPT_FROM = {"amenities": "from the amenity list", "transit_proximity": "from StreetEasy's station list",
+              "attributes.application_fee": "from the fee schedule", STRUCTURED_SOURCE: "from the listing page",
+              MTA_SOURCE: "est. from map distance"}
+# llm state (attributes.note_evidence.llm.status) -> the reconciler's llm_status.
+_LLM_TO_RECONCILE = {"read": "read", "owed": "pending", "not_read": "pending", "failed": "failed",
+                     "unavailable": "unavailable", "off": "off"}
+
+
+# --- the ladder, shared by every writer -------------------------------------------------- #
+def same_value(a, b) -> bool:
+    """Do two stored / read values say the same thing? 0/1 columns equal booleans, numbers
+    compare to a millionth, lists and dicts by content, text by its stripped form."""
+    if a is None or b is None:
+        return a is None and b is None
+    if isinstance(a, (int, float)) and isinstance(b, (int, float)):
+        return abs(float(a) - float(b)) <= 1e-6
+    if isinstance(a, str) and isinstance(b, str):
+        return a.strip() == b.strip()
+    if isinstance(a, (list, dict)) or isinstance(b, (list, dict)):
+        return json.dumps(a, sort_keys=True, default=str) == json.dumps(b, sort_keys=True, default=str)
+    return a == b
+
+
+def is_unknown(target, val) -> bool:
+    """The unknown state of a G18 field (NULL, '', 'unknown')."""
+    return val is None or (isinstance(val, str) and val.strip() in ("", "unknown"))
+
+
+def provenance(attrs, target):
+    """The provenance entry ``attributes['derived'][target]``, or None."""
+    derived = attrs.get("derived") if isinstance(attrs, dict) else None
+    entry = derived.get(target) if isinstance(derived, dict) else None
+    return entry if isinstance(entry, dict) else None
+
+
+def human_locked(attrs, target) -> bool:
+    """I7: True when a person set ``target`` by hand (``{from: 'human', value, verdict, prior,
+    at}``), an explicit 'unknown' included. EVERY writer honours it — G18, the G15.3
+    derivation, detail and search-card merges, the map estimate — and records a source that
+    disagrees as a suggestion instead of writing it."""
+    entry = provenance(attrs, target)
+    return entry is not None and entry.get("from") == HUMAN_SOURCE
+
+
+def is_current(entry, stored) -> bool:
+    """The currency rule: an entry governs its field only while its value is the stored one."""
+    return isinstance(entry, dict) and not is_unknown(None, stored) and same_value(entry.get("value"), stored)
+
+
+def weak_held(attrs, target, stored) -> bool:
+    """True when ``target``'s stored value is held, still current, by a WEAK source (the
+    listing text or the MTA map estimate): a stronger source may replace it."""
+    entry = provenance(attrs, target)
+    return entry is not None and entry.get("from") in WEAK_SOURCES and is_current(entry, stored)
+
+
+def _flat(entry):
+    """``supersedes`` is flat: the one value replaced, never a chain."""
+    return {k: v for k, v in entry.items() if k != "supersedes"} if isinstance(entry, dict) else None
+
+
+def take_over(attrs, target, value, source=STRUCTURED_SOURCE, when=None):
+    """A stronger source now holds ``target``: its entry replaces the weak one, which is kept
+    flat under ``supersedes`` (decision_log keeps the full history, I6)."""
+    old = provenance(attrs, target)
+    derived = dict(attrs["derived"]) if isinstance(attrs.get("derived"), dict) else {}
+    derived[target] = {"from": source, "value": value, "at": when or utcnow_iso(),
+                       "supersedes": _flat(old)}
+    attrs["derived"] = derived
+
+
+def record_suggestion(attrs, target, kept, seen, source, when=None) -> bool:
+    """I7: a source that disagrees with a hand-set value is RECORDED under
+    ``attributes['lock_suggestions']`` ("a capture on <date> shows X"), never written.
+    Deduplicated by (field, seen, source), newest kept, capped. True when one was added."""
+    have = [x for x in (attrs.get(SUGGESTIONS_KEY) or []) if isinstance(x, dict)]
+    key = (target, json.dumps(seen, sort_keys=True, default=str), source)
+    if any((x.get("field"), json.dumps(x.get("seen"), sort_keys=True, default=str), x.get("from")) == key
+           for x in have):
+        return False
+    have.append({"field": target, "kept": kept, "seen": seen, "from": source,
+                 "seen_at": when or utcnow_iso()})
+    attrs[SUGGESTIONS_KEY] = have[-CONFLICTS_CAP:]
+    return True
+
+
+def _derivation_may_replace(attrs, target, stored) -> bool:
+    """May an amenity slug / StreetEasy station row replace ``target``'s value? Only one a
+    WEAK source holds — and not a reading that already upgraded a derived value (D5), nor a
+    stated in-unit washer over a building's bare 'laundry' slug (more specific, same way)."""
+    if not weak_held(attrs, target, stored):
+        return False
+    sup = provenance(attrs, target).get("supersedes")
+    if isinstance(sup, dict) and sup.get("from") in DERIVED_SOURCES:
+        return False
+    if target == "laundry" and stored == "in_unit":
+        amen = amenity_signals(attrs.get("amenities")).get("laundry")
+        if amen and amen[0] == "in_building":
+            return False
+    return True
+
+
+def _same_entry(a, b) -> bool:
+    def strip(e):
+        return {k: v for k, v in (e or {}).items() if k != "at"}
+    return json.dumps(strip(a), sort_keys=True, default=str) == json.dumps(strip(b), sort_keys=True,
+                                                                            default=str)
+
+
+def _field_value(row, attrs, target):
+    """A G18 field as the scorer reads it (0/1 columns back to booleans)."""
+    if target in _ne.ATTRIBUTE_TARGETS:
+        return attrs.get(target)
+    return _shown(target, row[target])
+
+
+def listing_coords(conn, unit_id, attrs):
+    """``(lat, lng)`` of a listing: its own attributes, else its building's (following
+    ``merged_into``); None when neither is a real coordinate."""
+    from .enrichment import mta
+
+    own = mta._coords((attrs or {}).get("lat"), (attrs or {}).get("lng"))
+    if own is not None or unit_id is None:
+        return own
+    u = conn.execute("SELECT building_id FROM units WHERE id = ?",
+                     (resolve_merged(conn, "units", int(unit_id)),)).fetchone()
+    if u is None or u["building_id"] is None:
+        return None
+    b = conn.execute("SELECT lat, lng FROM buildings WHERE id = ?",
+                     (resolve_merged(conn, "buildings", int(u["building_id"])),)).fetchone()
+    return mta._coords(b["lat"], b["lng"]) if b is not None else None
+
+
+def _unit_number(conn, unit_id):
+    """The listing's G16 unit number (the other-unit gate's reference), or None."""
+    if unit_id is None:
+        return None
+    u = conn.execute("SELECT unit_number FROM units WHERE id = ?",
+                     (resolve_merged(conn, "units", int(unit_id)),)).fetchone()
+    return u["unit_number"] if u is not None and u["unit_number"] else None
+
+
+def note_llm_enabled(conn) -> bool:
+    """The per-dataset ``note_evidence_llm`` setting (absent = on). Off ignores the LLM half."""
+    row = conn.execute("SELECT value FROM settings WHERE key = ?", (NOTE_LLM_SETTING,)).fetchone()
+    if row is None:
+        return True
+    try:
+        val = json.loads(row["value"])
+    except (TypeError, ValueError):
+        return True
+    if isinstance(val, str):
+        return val.strip().lower() not in ("off", "false", "no", "0", "")
+    return bool(val)
+
+
+# --- the subway walk from the map (§3.7) ------------------------------------------------- #
+def apply_mta_estimate(conn, listing_id) -> dict:
+    """G18 §3.7 (D10): for a listing with coordinates (its own, else its building's) and NO
+    StreetEasy transit row, estimate the subway walk from the nearest station of the vendored
+    MTA table ($0, offline; nothing beyond a mile, nothing known to be outside the five
+    boroughs). Fills ``subway_walk_min`` when blank, refreshes its own still-current estimate,
+    and replaces a value only the listing text holds (the ladder); ``nearest_subway`` /
+    ``subway_lines`` are filled as a coherent pair when blank. A StreetEasy row replaces the
+    estimate later (``apply_derived_signals``); an estimate that no longer applies is
+    retracted. Never over a human lock. Returns ``{field: [prior, new]}`` of what changed."""
+    from .enrichment import mta
+
+    row = conn.execute("SELECT id, unit_id, url, neighborhood, nearest_subway, subway_lines, "
+                       "attributes FROM listings WHERE id = ?", (listing_id,)).fetchone()
+    if row is None:
+        return {}
+    attrs = _load_attrs(row["attributes"])
+    if attrs is None or nearest_station(conn, row["unit_id"]) is not None:
+        return {}                              # StreetEasy's own station distance governs
+    coords = listing_coords(conn, row["unit_id"], attrs)
+    est = mta.estimate_for(coords[0], coords[1], row["url"], row["neighborhood"]) if coords else None
+    now = utcnow_iso()
+    new_attrs = dict(attrs)
+    derived = dict(attrs["derived"]) if isinstance(attrs.get("derived"), dict) else {}
+    stored = {"subway_walk_min": attrs.get("subway_walk_min"),
+              "nearest_subway": (row["nearest_subway"] or "").strip(),
+              "subway_lines": (row["subway_lines"] or "").strip()}
+    col_sets, changes = {}, {}
+
+    def held_by(t, sources):
+        e = derived.get(t)
+        return isinstance(e, dict) and e.get("from") in sources and is_current(e, stored[t])
+
+    def put(t, value, entry):
+        if t == "subway_walk_min":
+            if value is None:
+                new_attrs.pop(t, None)
+            else:
+                new_attrs[t] = value
+        else:
+            col_sets[t] = value if value is not None else ""
+        if entry is None:
+            derived.pop(t, None)
+        else:
+            derived[t] = entry
+        if not same_value(stored[t], value) and not (is_unknown(t, stored[t]) and is_unknown(t, value)):
+            changes[t] = [stored[t], value]
+
+    def retract(t):
+        sup = derived[t].get("supersedes")
+        if isinstance(sup, dict) and sup.get("from") != MTA_SOURCE and not is_unknown(t, sup.get("value")):
+            put(t, sup["value"], dict(sup))
+        else:
+            put(t, None, None)
+
+    mine = {t: held_by(t, {MTA_SOURCE}) for t in _SUBWAY_FIELDS}
+    locked = {t: human_locked(attrs, t) for t in _SUBWAY_FIELDS}
+    for t in _SUBWAY_FIELDS:
+        if locked[t] and est is not None and not same_value(stored[t], est[t]):
+            record_suggestion(new_attrs, t, stored[t], est[t], MTA_SOURCE, now)
+    if est is None:
+        for t in _SUBWAY_FIELDS:
+            if mine[t] and not locked[t]:
+                retract(t)                     # the estimate no longer applies
+    else:
+        t = "subway_walk_min"
+        entry = est["provenance"][t]
+        if not locked[t]:
+            if is_unknown(t, stored[t]):
+                put(t, est[t], {**entry, "supersedes": None})
+            elif mine[t]:
+                new = {**entry, "supersedes": derived[t].get("supersedes")}
+                if not same_value(stored[t], est[t]) or not _same_entry(derived[t], new):
+                    put(t, est[t], new)
+            elif held_by(t, {TEXT_SOURCE}):
+                put(t, est[t], {**entry, "supersedes": _flat(derived[t])})   # map > listing text
+        # The station name + its lines are one fact (derive_fills' coherent-pair rule); a value
+        # this estimate itself wrote counts as blank so a moved pin refreshes both halves.
+        eff = {f: ("" if mine[f] else stored[f]) for f in ("nearest_subway", "subway_lines")}
+        name, lines = est["nearest_subway"], est["subway_lines"]
+        for f, other, mine_val, other_val in (("nearest_subway", "subway_lines", name, lines),
+                                              ("subway_lines", "nearest_subway", lines, name)):
+            if locked[f] or not mine_val or eff[f] or (eff[other] and eff[other] != other_val):
+                continue
+            new = {**est["provenance"][f],
+                   "supersedes": derived[f].get("supersedes") if mine[f] else None}
+            if not mine[f] or not same_value(stored[f], mine_val) or not _same_entry(derived[f], new):
+                put(f, mine_val, new)
+    if derived or "derived" in attrs:
+        new_attrs["derived"] = derived
+    if not col_sets and json.dumps(new_attrs, sort_keys=True) == json.dumps(attrs, sort_keys=True):
+        return {}
+    sets = dict(col_sets)
+    sets["attributes"] = json.dumps(new_attrs, ensure_ascii=False)
+    conn.execute(f"UPDATE listings SET {', '.join(f'{k} = ?' for k in sets)} WHERE id = ?",
+                 list(sets.values()) + [listing_id])
+    return changes
+
+
+# --- the description (§3.2, §3.6) -------------------------------------------------------- #
+def _choose_text(row, ne_old, text, live, snapshot_id, captured_at):
+    """§3.2: the text G18 reads — this capture's own description (a live capture; a replay only
+    while the listing has no recorded G18 text), else the text recorded at the last read, else
+    ``listings.notes`` (never a manual note, a search-card stub or a seed demo)."""
+    if text is not None and _ne.source_excluded(None, text) is None and (live or not ne_old.get("text")):
+        return {"text": text, "source_field": "description", "snapshot_id": snapshot_id,
+                "captured_at": captured_at, "live": bool(live)}
+    if isinstance(ne_old.get("text"), str) and ne_old["text"].strip():
+        return {k: ne_old.get(k) for k in ("text", "source_field", "snapshot_id", "captured_at", "live")}
+    notes = row["notes"] or ""
+    if _ne.source_excluded(row["source"], notes) is None:
+        return {"text": notes, "source_field": "notes", "snapshot_id": None,
+                "captured_at": row["created_at"], "live": False}
+    return None
+
+
+def _llm_inputs(conn, ne_old, thash, text, unit, llm):
+    """(reconcile status, gated LLM facts or None, the llm state to store) for THIS text.
+    ``llm`` is the LLM half's hand-in (S6); without it a cached raw output of this text is
+    re-gated at $0. A text change resets the state to 'not_read' (only a live capture marks a
+    row 'owed', after its commit — S6)."""
+    old = ne_old.get("llm") if isinstance(ne_old.get("llm"), dict) else {}
+    state = dict(old) if old.get("text_hash") == thash else {"status": "not_read", "text_hash": thash}
+    given = None
+    if isinstance(llm, dict) and llm.get("text_hash") in (None, thash):
+        status = llm.get("status") or "read"
+        if status == "read":
+            state = {"status": "read", "text_hash": thash,
+                     "prompt_version": llm.get("prompt_version", _ne.PROMPT_VERSION),
+                     "model": llm.get("model"), "raw": llm.get("raw"),
+                     "at": llm.get("at") or utcnow_iso()}
+            given = llm.get("facts")
+        else:
+            state = {**{k: v for k, v in llm.items() if k != "facts"}, "status": status,
+                     "text_hash": thash}
+    if not note_llm_enabled(conn):
+        return "off", None, state
+    status = state.get("status")
+    if status == "read":
+        if given is None:
+            given = _ne.gate_llm(text, state.get("raw"), unit) if state.get("raw") is not None else []
+        return "read", list(given), state
+    return _LLM_TO_RECONCILE.get(status, "pending"), None, state
+
+
+def _scored_value(target, d, rent):
+    """The decision's value as the field stores it, or ``(None, why)``: a deposit stated in
+    months becomes dollars at the CURRENT rent; a value of the wrong type is refused (I2)."""
+    v = d.value
+    if target == "security_deposit":
+        if isinstance(v, dict) and v.get("months") is not None:
+            if rent is None:
+                return None, "no_rent"
+            return round(float(v["months"]) * float(rent), 2), None
+        if isinstance(v, dict) and v.get("dollars") is not None:
+            return float(v["dollars"]), None
+        return None, "untyped"
+    kind = _ne.TARGET_KIND.get(target)
+    if kind == "bool":
+        return (v, None) if isinstance(v, bool) else (None, "untyped")
+    if kind == "int":
+        return (int(v), None) if isinstance(v, int) and not isinstance(v, bool) else (None, "untyped")
+    if kind == "money":
+        ok = isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(float(v)) and v >= 0
+        return (float(v), None) if ok else (None, "untyped")
+    if kind == "category":
+        return (v, None) if v in _ne.CATEGORY_VALUES.get(target, ()) else (None, "untyped")
+    if kind == "fee_list":
+        return (v, None) if isinstance(v, list) else (None, "untyped")
+    return (v, None) if isinstance(v, str) and v.strip() else (None, "untyped")
+
+
+def _text_entry(target, d, value, thash, llm_state, supersedes, rent, now):
+    """The provenance entry of a value G18 writes (§3.6)."""
+    with_llm = "llm" in (d.method or "")
+    e = {"from": TEXT_SOURCE, "method": d.method, "quote": d.quote,
+         "span": list(d.span) if d.span else None, "cue": list(d.cue) if d.cue else None,
+         "rule": d.rule, "rules_version": _ne.RULES_VERSION,
+         "prompt_version": llm_state.get("prompt_version") if with_llm else None,
+         "model": llm_state.get("model") if with_llm else None,
+         "inferred": bool(d.inferred), "label": d.label, "value": value, "text_hash": thash,
+         "at": now, "supersedes": supersedes}
+    if target == "security_deposit" and isinstance(d.value, dict) and d.value.get("months") is not None:
+        e["months"], e["rent_at"] = d.value["months"], rent
+    if d.detail:
+        e["detail"] = d.detail
+    return e
+
+
+def _fact_record(d, value, rule_result):
+    """One row of the facts panel (S7): the reading, its quote / highlight spans and badge."""
+    spans = [list(s) for s in getattr(rule_result, "spans", ()) or ()] if isinstance(rule_result, _ne.Fact) \
+        else ([list(d.span)] if d.span else [])
+    rec = {"value": d.value, "method": d.method, "outcome": d.outcome, "quote": d.quote,
+           "span": list(d.span) if d.span else None, "cue": list(d.cue) if d.cue else None,
+           "spans": spans, "rule": d.rule, "inferred": bool(d.inferred), "label": d.label,
+           "detail": d.detail, "badge": d.badge, "status": None}
+    if value is not None and not same_value(value, d.value):
+        rec["stored_as"] = value
+    if d.outcome == "conflict":
+        rec.update({"conflict": d.conflict, "rule_value": d.rule_value,
+                    "llm": d.llm.to_dict() if d.llm else None, "abstained": d.abstained})
+    return rec
+
+
+def _fee_conflict(stored, read) -> bool:
+    """other_move_in_fees by membership (§3.6): a fee the text names with a different amount
+    than the stored schedule's is a conflict; a fee the schedule lacks is never appended."""
+    have = {str(f.get("label") or "").strip().lower(): f.get("amount")
+            for f in (stored if isinstance(stored, list) else []) if isinstance(f, dict)}
+    for f in read if isinstance(read, list) else []:
+        key = str(f.get("label") or "").strip().lower()
+        if key in have and f.get("amount") is not None and have[key] is not None \
+                and not same_value(have[key], f.get("amount")):
+            return True
+    return False
+
+
+def _latest_payload(conn, listing_id) -> dict:
+    row = conn.execute("SELECT raw_json FROM listing_snapshots WHERE listing_id = ? ORDER BY id DESC "
+                       "LIMIT 1", (listing_id,)).fetchone()
+    try:
+        p = json.loads(row["raw_json"]) if row is not None else {}
+    except (TypeError, ValueError):
+        p = {}
+    return p if isinstance(p, dict) else {}
+
+
+def _conflict_key(c):
+    return (c.get("target"), c.get("kind"), json.dumps(c.get("text"), sort_keys=True, default=str),
+            json.dumps(c.get("kept"), sort_keys=True, default=str))
+
+
+def _strip_times(ne_):
+    out = {k: v for k, v in ne_.items() if k != "read_at"}
+    return json.dumps(out, sort_keys=True, default=str)
+
+
+def apply_note_evidence(conn, listing_id, text=None, live=False, llm=None, *, snapshot_id=None,
+                        captured_at=None, log=True) -> dict:
+    """G18 §3.6 — read ONE listing's description and write what it states into the scored
+    fields (columns or attributes, where ``get_field`` reads them), under the ladder, the
+    currency rule and the human lock.
+
+    ``text`` is this capture's own ``parsed['description']`` (§3.2); ``live`` marks a capture
+    a person just made. A replay (``live=False``) reads its text only while the listing has no
+    recorded G18 text, so it never refreshes or retracts what a live capture read. With no
+    text in hand the recorded text (else ``listings.notes`` — never a manual note, a search
+    stub or a seed demo) is read again: that is how a rent change recomputes a deposit stated
+    in months, and how a new RULES_VERSION re-gates the cached LLM output at $0.
+
+    ``llm`` is the LLM half's result for THIS text (S6 — this function never calls a model):
+    ``{"status": "read", "raw": <parsed output>, "facts": [LLMFact] (optional; else gated
+    here), "model", "prompt_version", "text_hash"}``, or ``{"status": "owed" | "failed" |
+    "unavailable", ...}``; a hand-in for another ``text_hash`` is ignored.
+
+    Write policy per target (§3.6): unknown -> fill; G18's own still-current value ->
+    refresh, or retract (restoring the flat ``supersedes`` value and entry, else unknown) when
+    the text changed or the LLM vetoed; G18's value changed since by someone else -> kept, its
+    entry moved to ``note_evidence.superseded``, a disagreeing reading becomes a conflict;
+    laundry in_building from amenities -> upgraded to a stated in_unit (D5); any other known
+    value (derived, structured, parsed at intake) -> kept, a contradiction becomes a conflict;
+    a hand-set value -> never touched (a suggestion). A text subway minute count fills only a
+    listing with no coordinates and no StreetEasy row.
+
+    Writes nothing when nothing changes. ``log`` appends ONE decision_log entry when a field
+    changed or a conflict opened. Returns ``{listing_id, read, changes: {target: [prior, new,
+    method, rule]}, conflicts_new, skipped, llm_status, wrote}``."""
+    report = {"listing_id": listing_id, "read": False, "changes": {}, "conflicts_new": [],
+              "skipped": None, "llm_status": None, "wrote": False}
+    row = conn.execute("SELECT * FROM listings WHERE id = ?", (listing_id,)).fetchone()
+    if row is None:
+        return report
+    attrs = _load_attrs(row["attributes"])
+    if attrs is None:
+        return report                         # an unreadable bag is never rewritten
+    ne_old = attrs.get("note_evidence") if isinstance(attrs.get("note_evidence"), dict) else {}
+    if captured_at is None and live and text is not None:
+        captured_at = utcnow_iso()
+    if captured_at is None and snapshot_id is not None:
+        snap = conn.execute("SELECT captured_at FROM listing_snapshots WHERE id = ?",
+                            (snapshot_id,)).fetchone()
+        captured_at = snap["captured_at"] if snap is not None else None
+    src = _choose_text(row, ne_old, text, live, snapshot_id, captured_at)
+    if src is None:
+        return report
+    txt = src["text"]
+    thash = _ne.text_hash(txt)
+    if ne_old.get("text_hash") == thash:      # the same text: it was first captured back then
+        src.update({k: ne_old.get(k) for k in ("source_field", "snapshot_id", "captured_at")})
+        src["live"] = bool(ne_old.get("live")) or src["live"]
+    unit = _unit_number(conn, row["unit_id"])
+    reading = _ne.read_rules(txt, unit)
+    llm_status, llm_facts, llm_state = _llm_inputs(conn, ne_old, thash, txt, unit, llm)
+    decisions = _ne.reconcile(reading, llm_facts, llm_status)
+    report.update({"read": True, "skipped": reading.skipped, "llm_status": llm_status})
+
+    now = utcnow_iso()
+    new_attrs = dict(attrs)
+    derived = dict(attrs["derived"]) if isinstance(attrs.get("derived"), dict) else {}
+    col_sets, changes, facts, rejected, conflicts = {}, {}, {}, [], []
+    superseded = [e for e in (ne_old.get("superseded") or []) if isinstance(e, dict)]
+    rent = float(row["rent"]) if _known_value("rent", row["rent"]) else None
+    has_coords = listing_coords(conn, row["unit_id"], attrs) is not None
+    has_transit = nearest_station(conn, row["unit_id"]) is not None
+    payload = {}
+
+    def put(t, value, entry):
+        if t in _ne.ATTRIBUTE_TARGETS:
+            if value is None:
+                new_attrs.pop(t, None)
+            else:
+                new_attrs[t] = value
+        else:
+            col_sets[t] = _UNKNOWN_COLUMN.get(t) if value is None else _column_value(t, value)
+        if entry is None:
+            derived.pop(t, None)
+        else:
+            derived[t] = entry
+
+    def restore(t, entry):
+        sup = entry.get("supersedes")
+        if isinstance(sup, dict) and sup.get("from") != TEXT_SOURCE and not is_unknown(t, sup.get("value")):
+            put(t, sup["value"], dict(sup))
+            return sup["value"]
+        put(t, None, None)
+        return None if t in _ne.ATTRIBUTE_TARGETS else _UNKNOWN_COLUMN.get(t)
+
+    def kept_from(entry, t, stored):
+        if entry is not None and is_current(entry, stored):
+            src_ = entry.get("from")
+            return ("derived" if src_ in DERIVED_SOURCES else "structured" if src_ == STRUCTURED_SOURCE
+                    else "derived"), _KEPT_FROM.get(src_, f"from {src_}")
+        if not payload:
+            payload.update(_latest_payload(conn, listing_id) or {"_": None})
+        seen = payload.get(t)
+        if seen is not None:
+            seen = _shown(t, _column_value(t, seen)) if t not in _ne.ATTRIBUTE_TARGETS else seen
+            if same_value(seen, stored):
+                return "structured", _KEPT_FROM[STRUCTURED_SOURCE]
+        return "intake_no_provenance", "recorded at intake, source not recorded"
+
+    def conflict(t, d, kind, stored, from_text, read_value=None):
+        c = {"target": t, "kind": kind, "text": read_value, "kept": stored, "kept_from": from_text,
+             "quote": d.quote, "span": list(d.span) if d.span else None, "rule": d.rule,
+             "method": d.method, "reason": d.conflict or d.abstained}
+        if kind == "reading":
+            c.update({"rule_value": d.rule_value, "llm_value": d.llm.value if d.llm else None})
+        conflicts.append(c)
+        return "conflict"
+
+    for t in _ne.TARGETS:
+        d = decisions.get(t)
+        stored = _field_value(row, attrs, t)
+        entry = provenance(attrs, t)
+        accept = d is not None and d.outcome == "accept"
+        v, why = _scored_value(t, d, rent) if accept else (None, None)
+        if d is not None and d.outcome in ("accept", "conflict"):
+            facts[t] = _fact_record(d, v, reading.results.get(t))
+        if d is not None:
+            if d.outcome == "none" and d.abstained:
+                rejected.append({"target": t, "by": "rules", "reason": d.abstained, "quote": d.quote,
+                                 "span": list(d.span) if d.span else None})
+            for r in d.rejections:
+                rejected.append({"target": r.target, "by": "llm", "reason": r.reason or r.status,
+                                 "quote": r.quote, "value": r.raw_value, "status": r.status})
+        state = None
+        if human_locked(attrs, t):
+            if accept and v is not None and not same_value(stored, v):
+                record_suggestion(new_attrs, t, stored, v, TEXT_SOURCE, now)
+            state = "locked"
+        elif t == "subway_walk_min" and (has_coords or has_transit) and accept:
+            state = "outranked"               # the map / StreetEasy decide (§3.7)
+        else:
+            ours = entry is not None and entry.get("from") == TEXT_SOURCE
+            changed_since = False
+            if ours and not is_current(entry, stored):
+                # The currency rule: someone else changed the field since G18 wrote it.
+                superseded.append(entry)
+                derived.pop(t, None)
+                ours, entry, changed_since = False, None, True
+            if ours:
+                if accept and v is not None:
+                    new = _text_entry(t, d, v, thash, llm_state, entry.get("supersedes"), rent, now)
+                    if not same_value(stored, v):
+                        put(t, v, new)
+                        changes[t] = [stored, v, d.method, d.rule]
+                    elif not _same_entry(entry, new):
+                        derived[t] = new
+                    state = "applied"
+                else:
+                    restored = restore(t, entry)
+                    changes[t] = [stored, restored, "retract", entry.get("rule")]
+                    if d is not None and d.outcome == "conflict":
+                        state = conflict(t, d, "reading", restored, None)
+                    else:
+                        state = why
+            elif is_unknown(t, stored):
+                if accept and v is not None:
+                    put(t, v, _text_entry(t, d, v, thash, llm_state, None, rent, now))
+                    changes[t] = [stored, v, d.method, d.rule]
+                    state = "applied"
+                elif d is not None and d.outcome == "conflict":
+                    state = conflict(t, d, "reading", stored, None)
+                else:
+                    state = why
+            else:
+                held = entry if is_current(entry, stored) else None
+                if changed_since:
+                    kind, from_text = "changed_since", "changed after the description was read"
+                else:
+                    kind, from_text = kept_from(held, t, stored)
+                if accept and v is not None:
+                    if same_value(stored, v):
+                        state = "agrees"
+                    elif t == "laundry" and held is not None and held.get("from") == "amenities" \
+                            and stored == "in_building" and v == "in_unit":
+                        # D5: a more specific statement upgrades a derived value; kept under supersedes.
+                        put(t, v, _text_entry(t, d, v, thash, llm_state, _flat(held), rent, now))
+                        changes[t] = [stored, v, d.method, d.rule]
+                        state = "applied"
+                    elif t == "laundry" and {stored, v} == {"in_unit", "in_building"}:
+                        state = "kept"        # same direction, no contradiction
+                    elif t == "utilities_included":
+                        state = "kept"        # free text, display only
+                    elif t == "other_move_in_fees":
+                        state = conflict(t, d, kind, stored, from_text, v) if _fee_conflict(stored, v) \
+                            else "kept"
+                    else:
+                        state = conflict(t, d, kind, stored, from_text, v)
+                elif d is not None and d.outcome == "conflict":
+                    state = conflict(t, d, "reading", stored, from_text)
+                else:
+                    state = why
+        if t in facts:
+            facts[t]["status"] = state
+
+    old_conflicts = {_conflict_key(c): c for c in (ne_old.get("conflicts") or []) if isinstance(c, dict)}
+    for c in conflicts:
+        prev = old_conflicts.get(_conflict_key(c))
+        c["at"] = prev.get("at") if prev and prev.get("at") else now
+        if prev is None:
+            report["conflicts_new"].append(c)
+    ne_new = {"text": txt, "source_field": src["source_field"], "snapshot_id": src["snapshot_id"],
+              "text_hash": thash, "captured_at": src["captured_at"], "live": bool(src["live"]),
+              "rules_version": _ne.RULES_VERSION, "skipped": reading.skipped,
+              "other_unit": reading.other_unit, "facts": facts,
+              "display": [f.to_dict() for f in reading.display], "rejected": rejected,
+              "conflicts": conflicts, "superseded": superseded[-SUPERSEDED_CAP:], "llm": llm_state,
+              "read_at": now}
+    new_attrs["note_evidence"] = ne_old if ne_old and _strip_times(ne_old) == _strip_times(ne_new) \
+        else ne_new
+    if derived or "derived" in attrs:
+        new_attrs["derived"] = derived
+    report["changes"] = changes
+    if not col_sets and json.dumps(new_attrs, sort_keys=True, default=str) == \
+            json.dumps(attrs, sort_keys=True, default=str):
+        return report                         # a run that changes nothing writes nothing
+    sets = dict(col_sets)
+    sets["attributes"] = json.dumps(new_attrs, ensure_ascii=False)
+    conn.execute(f"UPDATE listings SET {', '.join(f'{k} = ?' for k in sets)} WHERE id = ?",
+                 list(sets.values()) + [listing_id])
+    report["wrote"] = True
+    if log and (changes or report["conflicts_new"]):
+        _log(conn, NOTE_EVENT, _evidence_summary(listing_id, changes, report["conflicts_new"]),
+             payload={"changes": changes, "conflicts": report["conflicts_new"], "text_hash": thash,
+                      "live": bool(live), "rules_version": _ne.RULES_VERSION},
+             listing_id=listing_id)
+    return report
+
+
+def _evidence_summary(listing_id, changes, conflicts_new) -> str:
+    parts = [f"{_ne.TARGET_LABELS.get(t, t.replace('_', ' '))} {_ne.show_value(p)} → {_ne.show_value(n)}"
+             for t, (p, n, *_rest) in sorted(changes.items())]
+    text = f"Listing {listing_id}: " + ("; ".join(parts) if parts else "no field changed")
+    if conflicts_new:
+        text += (f"; {len(conflicts_new)} disagreement(s) with stored values shown ("
+                 + ", ".join(sorted({_ne.TARGET_LABELS.get(c['target'], c['target']) for c in conflicts_new}))
+                 + ")")
+    return (text + " (read from the listing description / map position).")[:500]
+
+
+def _evidence_state(conn, listing_id):
+    row = conn.execute("SELECT * FROM listings WHERE id = ?", (listing_id,)).fetchone()
+    if row is None:
+        return None
+    attrs = _load_attrs(row["attributes"]) or {}
+    derived = attrs.get("derived") if isinstance(attrs.get("derived"), dict) else {}
+    return {"values": {t: _field_value(row, attrs, t) for t in EVIDENCE_FIELDS}, "derived": derived}
+
+
+def _evidence_diff(before, after, note_changes=None) -> dict:
+    """``{field: [prior, new, method, rule]}`` between two evidence states; the method is the
+    holding source ('rule' / 'llm' / 'rule+llm' for the text, else its ``from``) or 'retract'."""
+    out = {}
+    for t in EVIDENCE_FIELDS:
+        a, b = before["values"].get(t), after["values"].get(t)
+        if same_value(a, b) or (is_unknown(t, a) and is_unknown(t, b)):
+            continue
+        if note_changes and t in note_changes:
+            out[t] = list(note_changes[t])
+            continue
+        e = after["derived"].get(t)
+        if isinstance(e, dict) and is_current(e, b):
+            how = e.get("method") if e.get("from") == TEXT_SOURCE else e.get("from")
+            out[t] = [a, b, how, e.get("rule")]
+        else:
+            out[t] = [a, b, "retract" if is_unknown(t, b) else None, None]
+    return out
+
+
+def apply_listing_evidence(conn, listing_id, text=None, live=False, llm=None, *, derive=True,
+                           snapshot_id=None, captured_at=None, log=True) -> dict:
+    """G18 — the $0 evidence pass for ONE listing, on every path that touches it (§3.1): the
+    G15.3 derivation (``derive``; detail ingest has just run it), the MTA map estimate, then
+    the rules on its text (``apply_note_evidence``). ``log`` appends ONE decision_log entry
+    when anything changed (the live paths). Returns ``{listing_id, changes, conflicts_new,
+    note, wrote}`` — ``wrote`` tells the caller to rescore that listing."""
+    before = _evidence_state(conn, listing_id)
+    if before is None:
+        return {"listing_id": listing_id, "changes": {}, "conflicts_new": [], "note": None,
+                "wrote": False}
+    derived = apply_derived_signals(conn, listing_id) if derive else []
+    mta_changes = apply_mta_estimate(conn, listing_id)
+    note = apply_note_evidence(conn, listing_id, text, live, llm, snapshot_id=snapshot_id,
+                               captured_at=captured_at, log=False)
+    after = _evidence_state(conn, listing_id)
+    changes = _evidence_diff(before, after, note["changes"])
+    if log and (changes or note["conflicts_new"]):
+        _log(conn, NOTE_EVENT, _evidence_summary(listing_id, changes, note["conflicts_new"]),
+             payload={"changes": changes, "conflicts": note["conflicts_new"], "live": bool(live),
+                      "rules_version": _ne.RULES_VERSION},
+             listing_id=listing_id)
+    return {"listing_id": listing_id, "changes": changes, "conflicts_new": note["conflicts_new"],
+            "note": note, "wrote": bool(changes or derived or mta_changes or note["wrote"])}
+
+
+# --- the one-time pass (§3.15) ----------------------------------------------------------- #
+def g18_waiting(conn) -> list:
+    """The earlier one-time passes G18 waits for, so text never lands before amenities."""
+    return [label for key, label in ((G15_3_MARKER, "G15.3"), (G16_MARKER, "G16"))
+            if conn.execute("SELECT 1 FROM settings WHERE key = ?", (key,)).fetchone() is None]
+
+
+def g18_marker_version(conn):
+    """The RULES_VERSION the one-time pass last ran with (None = never; 0 = unreadable)."""
+    row = conn.execute("SELECT value FROM settings WHERE key = ?", (G18_MARKER,)).fetchone()
+    if row is None:
+        return None
+    try:
+        val = json.loads(row["value"])
+    except (TypeError, ValueError):
+        return 0
+    return int(val) if isinstance(val, (int, float)) and not isinstance(val, bool) else 0
+
+
+def g18_due(conn) -> bool:
+    """True while the one-time pass has not run with the current RULES_VERSION (a bump re-runs
+    it — and its safety backup)."""
+    ver = g18_marker_version(conn)
+    return ver is None or ver < _ne.RULES_VERSION
+
+
+def run_g18_migration(conn, force=False, backup=None) -> dict:
+    """G18 §3.15 — the one-time pass (rules + map estimate, $0; it never calls an LLM, it
+    re-gates a cached LLM output at $0). Gated by ``g18_note_evidence`` = RULES_VERSION, so a
+    rules bump runs it again. DEFERS (``{"deferred": True, "waiting": [...]}``; nothing
+    written, not a failure) until the G15.3 and G16 markers are set. In ONE transaction, for
+    every listing: the amenity / station derivation, the map estimate and the rules on its
+    recorded text or notes; then the marker, ``g18_rescore_pending`` when anything changed,
+    and ONE decision_log 'migration' entry whose summary starts with "G18" and whose payload
+    holds every listing's ``{field: [prior, new, method, rule]}``. A failure rolls back."""
+    if not force and not g18_due(conn):
+        return {"gated": True, "changed": 0}
+    waiting = g18_waiting(conn)
+    if waiting:
+        return {"deferred": True, "waiting": waiting, "changed": 0}
+    try:
+        per_listing, counts, by_source = {}, {}, {"text": 0, "map": 0, "derived": 0, "retract": 0}
+        read = skipped = conflicts_open = 0
+        for (lid,) in conn.execute("SELECT id FROM listings ORDER BY id").fetchall():
+            res = apply_listing_evidence(conn, int(lid), derive=True, log=False)
+            note = res["note"] or {}
+            read += 1 if note.get("read") else 0
+            skipped += 1 if note.get("skipped") else 0
+            conflicts_open += len(res["conflicts_new"])
+            if not res["changes"]:
+                continue
+            per_listing[str(lid)] = res["changes"]
+            for t, (_p, _n, how, _r) in res["changes"].items():
+                counts[t] = counts.get(t, 0) + 1
+                src = ("retract" if how == "retract" else "map" if how == MTA_SOURCE
+                       else "text" if how in ("rule", "llm", "rule+llm") else "derived")
+                by_source[src] += 1
+        changed = len(per_listing)
+        conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)",
+                     (G18_MARKER, json.dumps(_ne.RULES_VERSION)))
+        if changed or conflicts_open:
+            conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)",
+                         (G18_RESCORE_PENDING, json.dumps(True)))
+        text_parts = ", ".join(f"{_ne.TARGET_LABELS.get(t, t)} {n}" for t, n in sorted(counts.items())
+                               if t not in ("nearest_subway", "subway_lines"))
+        _log(conn, "migration",
+             f"G18 note evidence: {changed} listings gained or changed data ({text_parts or 'none'}); "
+             f"{by_source['text']} values read from descriptions, {by_source['map']} subway values "
+             f"estimated from map distance [estimate, {WALK_RULE}], {by_source['derived']} from "
+             f"amenities / station rows, {by_source['retract']} retracted; {read} descriptions read "
+             f"({skipped} skipped as non-residential); {conflicts_open} disagreements with stored "
+             f"values shown. Rules v{_ne.RULES_VERSION}; no LLM call."
+             + (f" Safety backup first: {backup['path']} ({backup['bytes']:,} bytes)."
+                if backup else ""),
+             payload={"rules_version": _ne.RULES_VERSION, "listings_changed": changed,
+                      "counts": counts, "by_source": by_source, "per_listing": per_listing,
+                      "descriptions_read": read, "skipped": skipped,
+                      "conflicts_opened": conflicts_open, "walk_rule": WALK_RULE,
+                      "forced": bool(force), "backup": dict(backup) if backup else None})
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    return {"gated": False, "changed": changed, "counts": counts, "by_source": by_source,
+            "listings_changed": changed, "descriptions_read": read, "skipped": skipped,
+            "conflicts_opened": conflicts_open, "per_listing": per_listing}
+
+
+# --- rollback and audit (§3.16, §3.10) --------------------------------------------------- #
+def retract_note_evidence(conn, method=None, dry_run=True) -> dict:
+    """G18 §3.16 — the rollback tool's core. For every field whose CURRENT provenance is the
+    listing text (or, without ``method``, the MTA estimate too) — never a hand-set one, never a
+    value someone changed since — restore the flat ``supersedes`` value (when it is not itself a
+    retracted source) or unknown. ``method='llm'`` retracts only values the LLM took part in.
+    ``dry_run`` (the default) changes nothing; otherwise each listing gets a decision_log entry
+    and the transaction is committed (the caller rescores ``listings``). Returns
+    ``{listings: {id: {field: [prior, restored]}}, fields, dry_run, method}``."""
+    sources = {TEXT_SOURCE} if method else {TEXT_SOURCE, MTA_SOURCE}
+    out = {}
+    for r in conn.execute("SELECT * FROM listings ORDER BY id").fetchall():
+        attrs = _load_attrs(r["attributes"])
+        derived = attrs.get("derived") if isinstance(attrs, dict) else None
+        if not isinstance(derived, dict):
+            continue
+        new_attrs, derived, col_sets, changes = dict(attrs), dict(derived), {}, {}
+        for t, e in sorted(derived.items()):
+            if not isinstance(e, dict) or e.get("from") not in sources or t not in EVIDENCE_FIELDS:
+                continue
+            if method == "llm" and "llm" not in (e.get("method") or ""):
+                continue
+            stored = _field_value(r, attrs, t)
+            if not is_current(e, stored):
+                continue                      # currency: not ours any more
+            sup = e.get("supersedes")
+            value = sup.get("value") if isinstance(sup, dict) and sup.get("from") not in sources \
+                and not is_unknown(t, sup.get("value")) else None
+            if value is None:
+                derived.pop(t)
+            else:
+                derived[t] = dict(sup)
+            if t in _ne.ATTRIBUTE_TARGETS:
+                if value is None:
+                    new_attrs.pop(t, None)
+                else:
+                    new_attrs[t] = value
+            else:
+                col_sets[t] = _UNKNOWN_COLUMN.get(t) if value is None else _column_value(t, value)
+            changes[t] = [stored, value]
+        if not changes:
+            continue
+        out[int(r["id"])] = changes
+        if dry_run:
+            continue
+        new_attrs["derived"] = derived
+        sets = dict(col_sets)
+        sets["attributes"] = json.dumps(new_attrs, ensure_ascii=False)
+        conn.execute(f"UPDATE listings SET {', '.join(f'{k} = ?' for k in sets)} WHERE id = ?",
+                     list(sets.values()) + [r["id"]])
+        _log(conn, NOTE_EVENT,
+             f"Listing {r['id']}: retracted {len(changes)} value(s) read from the "
+             f"{'description by the LLM' if method == 'llm' else 'description / map estimate'} "
+             f"({', '.join(sorted(changes))}); the value each replaced is restored, else unknown.",
+             payload={"retracted": changes, "method": method or "all"}, listing_id=int(r["id"]))
+    if not dry_run:
+        conn.commit()
+    return {"listings": out, "fields": sum(len(c) for c in out.values()), "dry_run": bool(dry_run),
+            "method": method or "all"}
+
+
+def audit_note_conflicts(conn, kind="intake_no_provenance") -> list:
+    """G18 §3.10 (D15) — READ-ONLY: the recorded conflicts of ``kind`` (default: a value parsed
+    at intake with no provenance that the description contradicts), one row per conflict. One
+    detector — the reconciler's — never a second one. Changes nothing."""
+    rows = []
+    for r in conn.execute("SELECT id, address, url, attributes FROM listings WHERE attributes LIKE ? "
+                          "ORDER BY id", (f'%"{kind}"%',)).fetchall():
+        attrs = _load_attrs(r["attributes"]) or {}
+        ne_ = attrs.get("note_evidence") if isinstance(attrs.get("note_evidence"), dict) else {}
+        for c in ne_.get("conflicts") or []:
+            if isinstance(c, dict) and c.get("kind") == kind:
+                rows.append({"listing_id": int(r["id"]), "address": r["address"], "url": r["url"],
+                             "target": c.get("target"), "kept": c.get("kept"), "text": c.get("text"),
+                             "quote": c.get("quote"), "opened_at": c.get("at")})
+    return rows

@@ -54,6 +54,13 @@ async def lifespan(app: FastAPI):
     except Exception:
         import logging
         logging.getLogger("nest").exception("G16 startup step failed")
+    # G18: the one-time note-evidence pass (rules + map estimate, $0, never an LLM call; it
+    # waits for G15.3/G16 and takes its own safety backup; a no-op once run for these rules).
+    try:
+        services.run_g18_startup(Repository())
+    except Exception:
+        import logging
+        logging.getLogger("nest").exception("G18 startup step failed")
     # G17: the active dataset's identity, and its ids kept above every other dataset's.
     databases.startup()
     yield
