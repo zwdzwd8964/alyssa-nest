@@ -155,8 +155,10 @@ def test_live_capture_fills_unknowns_with_quoted_provenance(repo, monkeypatch):
     assert e["value"] == 6 and e["supersedes"] is None
     rec = _ne(l)
     assert rec["text"] == text and rec["source_field"] == "description" and rec["live"] is True
-    assert rec["snapshot_id"] and rec["captured_at"] and rec["llm"]["status"] == "not_read"
-    assert rec["facts"]["floor"]["status"] == "applied" and rec["facts"]["floor"]["badge"] == "LLM pending"
+    # S6: a live capture asks for the LLM reading after its commit; the suite has no key, so the
+    # row reads 'unavailable' (with a key it reads 'owed' and the badge 'LLM pending').
+    assert rec["snapshot_id"] and rec["captured_at"] and rec["llm"]["status"] == "unavailable"
+    assert rec["facts"]["floor"]["status"] == "applied" and rec["facts"]["floor"]["badge"] == "LLM unavailable"
     s = repo.latest_score(l.id)
     assert s.blocked is True                                       # 6th-floor walk-up (D13)
     logs = _note_logs(repo, l.id)

@@ -11,7 +11,11 @@ writes it to the append-only ``api_usage`` ledger. Two honesty rules (I2):
   the current table without rewriting the past (I6 append-only).
 
 The ledger is written at RESPONSE time (real usage), complementing the existing
-send-time ``decision_log`` audit (I3); a billed-but-failed call is still recorded.
+send-time ``decision_log`` audit (I3). A reply that comes back is recorded with its real
+usage even when the caller then cannot use it (a reply that is not JSON). A text-LLM request
+that raises before any reply (timeout, network, API error) is recorded too (G18), with zero
+tokens and ``status='failed'``: its cost is unknown and is never invented. Vision and Google
+calls are recorded only when a reply comes back.
 """
 from __future__ import annotations
 
@@ -96,8 +100,9 @@ def record_usage(repo, *, provider, step, model="", tokens_in=0, tokens_out=0, i
 
 
 def usage_from_openai(resp):
-    """(tokens_in, tokens_out) from an OpenAI response's usage, counting reasoning tokens
-    that hide under completion_tokens_details (an honest non-undercount). (0,0) if absent."""
+    """(tokens_in, tokens_out) from an OpenAI response's usage. ``completion_tokens`` already
+    includes the reasoning tokens (``completion_tokens_details`` only breaks them out), so the
+    output count is not an undercount. (0,0) if absent."""
     u = getattr(resp, "usage", None)
     if u is None:
         return (0, 0)
@@ -124,6 +129,8 @@ def dashboard(conn, settings=None):
         "unpriced": conn.execute("SELECT COUNT(*) FROM api_usage WHERE estimated_cost = 0 "
                                  "AND status='ok'").fetchone()[0],
         "errors": conn.execute("SELECT COUNT(*) FROM api_usage WHERE status='error'").fetchone()[0],
+        # G18: requests that raised before any reply (zero tokens; cost unknown, not estimated)
+        "failed": conn.execute("SELECT COUNT(*) FROM api_usage WHERE status='failed'").fetchone()[0],
         "by_provider": rows("SELECT provider, COUNT(*) calls, ROUND(SUM(estimated_cost),4) cost "
                             "FROM api_usage GROUP BY provider ORDER BY cost DESC"),
         "by_step": rows("SELECT step, model, COUNT(*) calls, SUM(tokens_in) ti, SUM(tokens_out) tout, "

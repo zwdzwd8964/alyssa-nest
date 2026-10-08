@@ -71,8 +71,10 @@ UNREADABLE_LABEL = "nest.db (dataset registry unreadable)"
 PER_DATABASE_SETTINGS = frozenset({
     "g9_no_fee_backfilled", "g15_3_signals_derived", "g15_3_rescore_pending",
     "g16_unit_identity", "vision_corpus_report",
-    # G18: its one-time pass marker / rescore flag, and the dataset's own LLM switch.
+    # G18: its one-time pass marker / rescore flag, the dataset's own LLM switch, and the
+    # automatic LLM readings' daily cap and today's count (S6).
     "g18_note_evidence", "g18_rescore_pending", "note_evidence_llm",
+    "note_evidence_daily_cap", "note_evidence_auto_count",
     "dataset_uid", "sync_not_before", "sync_hub_dataset_uid", "sync_hub_dataset_label",
     "sync_hub_paused", "sync_cursors",
 })

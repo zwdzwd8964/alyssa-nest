@@ -59,6 +59,21 @@ def safe_unlink_db(path=None):
         path.unlink()
 
 
+# G18: a live capture never starts the background note job in a test (no thread, no LLM); job
+# tests call ``note_jobs.run_once`` / ``run`` themselves, or turn AUTO_START on with monkeypatch.
+from nest.enrichment import note_jobs  # noqa: E402
+
+note_jobs.AUTO_START = False
+
+
+@pytest.fixture(autouse=True)
+def _no_note_job_left_running():
+    """Stop and join any note job a test started, so none outlives it (or writes into the next
+    test's database)."""
+    yield
+    note_jobs.reset(timeout=15)
+
+
 @pytest.fixture
 def repo():
     """A Repository backed by a fresh, empty database for each test."""

@@ -520,6 +520,12 @@ def ingest_capture(repo: Repository, url, title, kind, html) -> dict:
         relisting = repo.get_listing(res["listing_id"])
         if relisting is not None:
             score_and_store(repo, relisting, config=config, log=False)
+        # G18 (§3.11): only a LIVE detail capture asks for an LLM reading of the description it
+        # just recorded — marked 'owed' in the row's own committed write, after the commit
+        # above — then a NON-blocking start of the background note job (it never waits on the
+        # dataset lock; busy or a dataset change leave the row owed). Never raises.
+        from .enrichment import note_jobs
+        note_jobs.after_live_capture(repo, res["listing_id"], (pre or {}).get("description"))
 
     return {"ok": True, "parsed": len(parsed), "added": added,
             "enriched": enriched, "total": repo.count_listings(), "snapshot": snapshot}
@@ -947,6 +953,9 @@ def pull_sync(repo: Repository, hub_url: str, since_id=None, limit: int = 500,
             skipped += 1                                 # a url-less hub row already pulled
             continue
         listing.attributes = dict(listing.attributes or {}, hub_ref=hub_ref)
+        # G18: a pulled row is never 'owed' here (only a live capture queues an LLM reading).
+        from .enrichment import note_jobs
+        listing.attributes = note_jobs.arrived_state(listing.attributes)
         listing.id = None
         listing.status = "active"
         listing.id = repo.add_listing(listing)

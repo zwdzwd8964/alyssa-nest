@@ -1,0 +1,105 @@
+{% extends "base.html" %}
+{% block title %}Descriptions{% endblock %}
+{% block content %}
+<style>
+ .notejob{display:flex;align-items:center;gap:12px;margin:10px 0 0;padding:10px 12px;border:1px solid var(--line,#ECE4D8);border-radius:10px;background:#fbf7ef;font-size:13px}
+ .notejob[hidden]{display:none}
+ .nbusy{color:#9a3025;font-weight:600;margin:8px 0 0}
+ .nbar{display:block;height:4px;background:#ece4d8;border-radius:2px;margin-top:4px;width:180px}
+ .nbar i{display:block;height:4px;background:#7a6a4f;border-radius:2px}
+</style>
+{# G18 §3.11: the maker's side of the note job. GET makes no LLM call; the button starts a
+   background job only after the count and the ESTIMATED cost are confirmed. #}
+<div class="page-head">
+  <h1>Descriptions <small>&mdash; what the AI read</small></h1>
+  <p class="sub">Every captured description is read by rules at once ($0). The AI (an LLM, quote-grounded and
+    checked against the rules) reads each new detail capture in the background, up to {{ cnt.cap }} a day in this
+    dataset. Descriptions that arrived another way (hub sync, archive, before G18) are read only when you press the
+    button below. Dataset: <b>{{ dataset_label }}</b>.</p>
+</div>
+
+{% if stale %}<p class="nbusy">&#9888; The dataset changed (or was being changed) while this request was being sent, so no job was started. Reload the page and try again.</p>{% endif %}
+{% if busy %}<p class="nbusy">&#9888; A description-reading job is already running — this request was skipped (one at a time). Watch its progress below, or Stop it first.</p>{% endif %}
+{% if unconfirmed %}<p class="nbusy">&#9888; Nothing was started: tick the confirmation box to accept the estimated cost.</p>{% endif %}
+{% if not cnt.enabled %}<div class="banner">The AI reading is switched off for this dataset (setting <span class="mono">note_evidence_llm</span>). Rules results are shown.</div>{% endif %}
+{% if not llm_available %}<div class="banner">No LLM key is configured here, so descriptions are read by rules only.</div>{% endif %}
+
+<section class="panel">
+  <h3>This dataset <small>&mdash; {{ cnt.with_text }} listing{{ '' if cnt.with_text == 1 else 's' }} with a description</small></h3>
+  <div class="compare-wrap">
+  <table class="evaltable">
+    <tr><th>State</th><th>Listings</th><th>What happens</th></tr>
+    <tr><td>Read by the AI ({{ cnt.model }}, prompt v{{ prompt_version }})</td><td class="mono">{{ cnt.read }}</td><td class="hint">cached; re-checked at $0 when the rules change</td></tr>
+    <tr><td>Read with an earlier prompt or model</td><td class="mono">{{ cnt.read_old }}</td><td class="hint">kept; the button re-reads them</td></tr>
+    <tr><td>Queued by a live capture</td><td class="mono">{{ cnt.owed }}</td><td class="hint">read automatically in the background</td></tr>
+    <tr><td>Not yet read</td><td class="mono">{{ cnt.not_read }}</td><td class="hint">hub sync, archive or older captures &mdash; the button reads them</td></tr>
+    <tr><td>Reading failed</td><td class="mono">{{ cnt.failed }}</td><td class="hint">reading failed &mdash; retry with the button</td></tr>
+    <tr><td>Skipped (reads as a commercial listing)</td><td class="mono">{{ cnt.skipped }}</td><td class="hint">never sent to the AI</td></tr>
+  </table>
+  </div>
+  <p class="fine">Automatic readings today: {{ cnt.auto_today }} of {{ cnt.cap }}.{% if cnt.too_long %} {{ cnt.too_long }} description{{ '' if cnt.too_long == 1 else 's' }} over 4,000 characters wait{{ 's' if cnt.too_long == 1 else '' }} for the button.{% endif %}</p>
+
+  {% set jobrunning = job and job.status == 'running' %}
+  <div id="njobwrap" class="notejob" {% if not job %}hidden{% endif %}>
+    <span id="njob"></span>
+    <form method="post" action="/develop/notes/stop" style="display:inline">
+      <input type="hidden" name="next" value="/develop/notes">
+      <button class="btn ghost" type="submit">Stop</button>
+    </form>
+  </div>
+
+  {% set nmsg = 'Read ' ~ cnt.not_yet_read ~ ' description(s) with ' ~ cnt.model ~ ': estimated $' ~ ('%.2f'|format(cnt.estimate.low)) ~ '-$' ~ ('%.2f'|format(cnt.estimate.high)) ~ ' (an ESTIMATE, not the bill). Runs in the background; every call is logged. Continue?' %}
+  <form method="post" action="/develop/notes/read" class="inline-form" style="margin-top:10px"
+        onsubmit='return confirm({{ nmsg|tojson }})'>
+    <input type="hidden" name="count" value="{{ cnt.not_yet_read }}">
+    <label class="chk"><input type="checkbox" name="confirm" value="1" required> I accept the estimated cost</label>
+    <button class="btn" type="submit" {{ 'disabled' if (not llm_available) or (not cnt.enabled) or jobrunning or not cnt.not_yet_read else '' }}>Read descriptions (LLM)</button>
+    <span class="hint">{{ cnt.not_yet_read }} description{{ '' if cnt.not_yet_read == 1 else 's' }} &middot; &asymp; ${{ '%.2f'|format(cnt.estimate.low) }}&ndash;${{ '%.2f'|format(cnt.estimate.high) }} <b>estimated</b> &middot; see <a href="/develop/costs">Costs</a></span>
+  </form>
+</section>
+
+{% if cnt.failures %}
+<section class="panel">
+  <h3>Reading failed <small>&mdash; rules results are shown for these</small></h3>
+  <ul class="fine">
+    {% for f in cnt.failures %}
+    <li><a href="/listings/{{ f.id }}">#{{ f.id }}</a> &mdash; {{ f.error or 'failed' }}{% if f.attempts %} ({{ f.attempts }} attempt{{ '' if f.attempts == 1 else 's' }}){% endif %} &mdash; reading failed, retry with the button above</li>
+    {% endfor %}
+  </ul>
+</section>
+{% endif %}
+
+<script>
+(function () {
+  var wrap = document.getElementById('njobwrap'), out = document.getElementById('njob'),
+      stopForm = document.querySelector('#njobwrap form');
+  function esc(s) { var d = document.createElement('div'); d.textContent = (s == null ? '' : String(s)); return d.innerHTML; }
+  function render(j) {
+    if (!j || j.status === 'idle') { if (wrap) wrap.hidden = true; return 'idle'; }
+    if (wrap) wrap.hidden = false;
+    var label = j.kind === 'maker' ? 'Reading descriptions' : 'Reading new captures';
+    var pct = j.total ? Math.min(100, Math.round(j.done / j.total * 100)) : 0;
+    if (j.status === 'running') {
+      out.innerHTML = '&#9203; <b>' + label + '</b> on ' + esc(j.dataset || '') + ' &mdash; <b>' + j.done + ' / ' + (j.total || '?') + '</b> &middot; ' + j.elapsed + 's<span class="nbar"><i style="width:' + pct + '%"></i></span>';
+      if (stopForm) stopForm.style.display = '';
+    } else {
+      out.innerHTML = '<b>' + label + ' ' + esc(j.status) + '</b>' + (j.note ? (' (' + esc(j.note) + ')') : '') + (j.error ? (' &mdash; ' + esc(j.error)) : '') + ' &mdash; ' + j.done + ' done.';
+      if (stopForm) stopForm.style.display = 'none';
+    }
+    return j.status;
+  }
+  var wasRunning = false;
+  function poll() {
+    fetch('/develop/notes/status', { headers: { 'Accept': 'application/json' } })
+      .then(function (r) { return r.json(); })
+      .then(function (j) {
+        var st = render(j);
+        if (st === 'running') { wasRunning = true; setTimeout(poll, 2500); }
+        else if (wasRunning) { wasRunning = false; setTimeout(function () { location.reload(); }, 1200); }
+      })
+      .catch(function () { setTimeout(poll, 4000); });
+  }
+  {% if job and job.status == 'running' %}wasRunning = true; poll();{% elif job %}render({{ job|tojson }});{% endif %}
+})();
+</script>
+{% endblock %}

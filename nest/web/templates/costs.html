@@ -16,6 +16,7 @@
     <span>{{ '{:,}'.format(d.tokens_in) }} in / {{ '{:,}'.format(d.tokens_out) }} out tokens</span>
     {% if d.unpriced %}<span title="calls with no price rule">{{ d.unpriced }} unpriced</span>{% endif %}
     {% if d.errors %}<span title="billed-but-failed calls still recorded">{{ d.errors }} errored</span>{% endif %}
+    {% if d.failed %}<span title="requests that failed before any reply: recorded with zero tokens, cost unknown">{{ d.failed }} failed (cost unknown)</span>{% endif %}
   </div>
   <p class="fine">&ldquo;Estimated&rdquo; means usage &times; the price table below &mdash; the real charge is on the
     provider's dashboard. A price change never rewrites history: <b>Re-price</b> recomputes every row's

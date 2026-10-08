@@ -1343,6 +1343,7 @@ def _dataset_failure(exc: Exception) -> str:
 
 @app.get("/preferences/databases", response_class=HTMLResponse)
 def datasets_page(request: Request, f: str = ""):
+    from ..enrichment import note_jobs
     from ..vision import jobs
 
     kind, text = _FLASH.pop(f, (None, None)) if f else (None, None)
@@ -1350,7 +1351,24 @@ def datasets_page(request: Request, f: str = ""):
     return templates.TemplateResponse(request, "databases.html", _ctx(
         request, state=state, defaults=databases.default_labels(),
         msg=text if kind == "msg" else "", err=text if kind == "err" else "",
-        job_running=jobs.running(), job_dataset=jobs.dataset_label()))
+        job_running=jobs.running(), job_dataset=jobs.dataset_label(),
+        note_job=note_jobs.status(), note_counts=_note_counts()))
+
+
+def _note_counts():
+    """G18: the active dataset's description-reading state for the Datasets page (guarded: a
+    count never breaks the page)."""
+    from ..enrichment import note_jobs
+
+    try:
+        r = repo()
+        conn = r._conn()
+        try:
+            return note_jobs.counts(conn, r.get_settings())
+        finally:
+            conn.close()
+    except Exception:
+        return None
 
 
 @app.post("/preferences/databases/switch")
@@ -2089,6 +2107,72 @@ async def vision_mine(request: Request):
                                         est["survivors"], run)
     return RedirectResponse("/develop/vision" + (("?stale=1" if _snap == "dataset-changed" else "?busy=1")
                                                  if not ok else ""), status_code=303)
+
+
+# ---------------------------------------------------------------------------
+# G18 — reading listing descriptions with the LLM (the maker's side of the note job). The job
+# itself runs in the background (nest/enrichment/note_jobs.py); a live detail capture queues
+# its own description automatically, within a daily cap. These pages make NO LLM call on GET.
+# ---------------------------------------------------------------------------
+@app.get("/develop/notes", response_class=HTMLResponse)
+def notes_page(request: Request):
+    """The descriptions' LLM reading for the active dataset: how many are read, queued, never
+    read and failed, the ESTIMATED cost of reading the rest, the running job, and the confirmed
+    'Read descriptions (LLM)' button. GET makes no LLM call."""
+    from ..enrichment import note_evidence, note_jobs
+    from ..sources import llm
+
+    r = repo()
+    settings = r.get_settings()
+    conn = r._conn()
+    try:
+        cnt = note_jobs.counts(conn, settings)
+    finally:
+        conn.close()
+    return templates.TemplateResponse(request, "notes.html", _ctx(
+        request, cnt=cnt, job=note_jobs.status(), dataset_label=databases.current_label(),
+        prompt_version=note_evidence.PROMPT_VERSION,
+        llm_available=llm.get_provider(settings).available(settings),
+        busy=request.query_params.get("busy"), stale=request.query_params.get("stale"),
+        unconfirmed=request.query_params.get("unconfirmed")))
+
+
+@app.post("/develop/notes/read")
+async def notes_read(request: Request):
+    """Start the maker's LLM reading of every description in the active dataset that has no
+    current reading (never read, queued, failed, or read with an older prompt / model), as a
+    single-flight BACKGROUND job — the count and the estimated cost are confirmed first (the
+    form's ``confirm``). Started through the threadpool, like the vision routes, so waiting
+    for the dataset lock never freezes the server."""
+    from ..enrichment import note_jobs
+
+    form = await request.form()
+    if not form.get("confirm"):
+        return RedirectResponse("/develop/notes?unconfirmed=1", status_code=303)
+    total = _int(form.get("count")) or 0
+    ok, why = await run_in_threadpool(note_jobs.start, "maker", total=total)
+    if not ok:
+        return RedirectResponse("/develop/notes?" + ("stale=1" if why == "dataset-changed" else "busy=1"),
+                                status_code=303)
+    return RedirectResponse("/develop/notes", status_code=303)
+
+
+@app.post("/develop/notes/stop")
+async def notes_stop(request: Request):
+    """Ask the running note job to stop (between listings; what is read is kept)."""
+    from ..enrichment import note_jobs
+
+    note_jobs.stop()
+    form = await request.form()
+    return RedirectResponse(auth.safe_next(form.get("next"), "/develop/notes"), status_code=303)
+
+
+@app.get("/develop/notes/status")
+def notes_status():
+    """Live progress of the note job for the page's poller (JSON). Makes no LLM call."""
+    from ..enrichment import note_jobs
+
+    return JSONResponse(note_jobs.status() or {"status": "idle"})
 
 
 @app.get("/develop/costs", response_class=HTMLResponse)

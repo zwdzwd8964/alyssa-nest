@@ -17,6 +17,8 @@
 {% for w in state.warnings or [] %}<div class="banner blocked">&#9888; {{ w }}.</div>{% endfor %}
 {% if state.pinned %}<div class="banner">This Nest runs on one fixed database (<span class="mono">NEST_DB_PATH</span>), so datasets cannot be switched here.</div>{% endif %}
 {% if job_running %}<div class="banner">A background vision job is running on &ldquo;{{ job_dataset or 'a dataset' }}&rdquo;. Switching, archiving and &ldquo;Use it right away&rdquo; are refused until it stops (<a href="/develop/vision">Vision</a>).</div>{% endif %}
+{% if note_job and note_job.status == 'running' %}<div class="banner notejob">The AI is reading listing descriptions on &ldquo;{{ note_job.dataset or 'a dataset' }}&rdquo; ({{ note_job.done }}{% if note_job.total %} / {{ note_job.total }}{% endif %}). It does not block switching or archiving: it stops at the next listing once that dataset is no longer active, and what it has not read stays queued (<a href="/develop/notes">Descriptions</a>).</div>{% endif %}
+{% if note_counts and (note_counts.not_yet_read or note_counts.failed) %}<p class="fine notecounts">In the active dataset: {{ note_counts.not_yet_read }} description{{ '' if note_counts.not_yet_read == 1 else 's' }} not yet read by the AI{% if note_counts.owed %} ({{ note_counts.owed }} queued){% endif %}{% if note_counts.failed %} &middot; {{ note_counts.failed }} reading{{ '' if note_counts.failed == 1 else 's' }} failed{% endif %} &mdash; rules results are shown meanwhile (<a href="/develop/notes">Descriptions</a>).</p>{% endif %}
 
 {% set lk = auth_enabled and not is_admin %}
 {% set registry_bad = state.problem_kind == 'registry' %}

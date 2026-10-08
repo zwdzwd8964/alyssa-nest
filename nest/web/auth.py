@@ -122,6 +122,10 @@ ROUTE_POLICY = {
     ("POST", "/develop/vision/stop"): ADMIN,
     ("GET", "/develop/vision/status"): ADMIN,
     ("POST", "/develop/vision/mine"): ADMIN,     # paid vision calls
+    ("GET", "/develop/notes"): ADMIN,            # G18: the descriptions' LLM reading
+    ("POST", "/develop/notes/read"): ADMIN,      # paid LLM calls (confirmed count + estimate)
+    ("POST", "/develop/notes/stop"): ADMIN,
+    ("GET", "/develop/notes/status"): ADMIN,
     ("GET", "/develop/costs"): ADMIN,
     ("POST", "/develop/costs/reprice"): ADMIN,
     ("POST", "/develop/enrich"): ADMIN,          # paid LLM calls
