@@ -20,7 +20,8 @@ from nest.models import Listing, utcnow_iso
 from nest.seed import default_preferences
 from nest.sources import se_detail
 
-URL = "https://streeteasy.com/building/100-ingest-street-new_york/4d"
+# A purely numeric unit: it implies no floor (D25), so the "6th floor" texts below are not disputed.
+URL = "https://streeteasy.com/building/100-ingest-street-new_york/406"
 ROOT = Path(__file__).resolve().parents[1]
 TIMES_SQ = (40.7557, -73.9870)                  # a Manhattan pin a few blocks from Times Sq
 
@@ -34,7 +35,7 @@ def _seed(repo):
 def _parse(description=None, amenities=(), transit_feet=None, lat=None, lng=None, rent=3000.0, **extra):
     def parse(html, url):
         clean = (url or "").split("?")[0]
-        address = "100 Ingest Street #4D"
+        address = "100 Ingest Street #406"
         out = {"url": clean, "address": address, "unit": se_detail.normalize_unit(clean, address),
                "neighborhood": "Chelsea", "bedrooms": 1, "rent": rent, "amenities": list(amenities),
                "description": description, "lat": lat, "lng": lng, "source": "streeteasy",
@@ -474,6 +475,53 @@ def test_an_llm_result_for_another_text_is_ignored(repo, monkeypatch):
              "facts": [_llm_fact("Walk-up building.", "walkup_or_elevator", "elevator", "Walk-up building.")]}
     _run(df.apply_note_evidence, l.id, llm=stale)
     assert repo.get_listing(l.id).walkup_or_elevator == "walkup"
+
+
+# --- the Human's spot-check rulings (D25, D26) ------------------------------------------------------------
+def test_d25_a_floor_the_unit_disputes_stays_unknown_with_a_recorded_conflict(repo):
+    _seed(repo)
+    text = "A 2nd-floor walk-up alcove studio. Cats allowed."
+    url = "https://streeteasy.com/building/343-ruling-street-new_york/3a"
+    lid = _add(repo, address="343 Ruling Street #3A", url=url, rent=3000, notes=text)
+    _link(lid, url, "343 Ruling Street #3A")
+    _run(df.apply_listing_evidence, lid)
+    l = repo.get_listing(lid)
+    assert l.floor is None and "floor" not in (l.attributes.get("derived") or {})
+    assert l.walkup_or_elevator == "walkup" and l.attributes["cat_friendly"] is True   # the rest stands
+    [c] = [c for c in _ne(l)["conflicts"] if c["target"] == "floor"]
+    assert c["kind"] == "reading" and c["rule_value"] == 2 and c["kept"] is None
+    assert c["reason"] == "the description says floor 2, but unit 3A implies floor 3"
+    assert _ne(l)["facts"]["floor"]["status"] == "conflict"
+    s = services.score_and_store(repo, l, log=False)
+    assert "text_conflict_floor" in _codes(s)
+    assert "ambiguous about floor" in _dim(s, "high_walkup")["detail"]
+    # A floor that a version-1 pass applied before the ruling is retracted by the next pass.
+    conn = db.connect()
+    try:
+        attrs = json.loads(conn.execute("SELECT attributes FROM listings WHERE id = ?", (lid,)).fetchone()[0])
+        attrs.setdefault("derived", {})["floor"] = {
+            "from": "listing_text", "method": "rule", "rule": "floor.ordinal", "rules_version": 1, "value": 2,
+            "quote": "A 2nd-floor walk-up alcove studio.", "text_hash": ne.text_hash(text), "supersedes": None,
+            "at": utcnow_iso()}
+        conn.execute("UPDATE listings SET floor = 2, attributes = ? WHERE id = ?", (json.dumps(attrs), lid))
+        conn.commit()
+    finally:
+        conn.close()
+    rep = _run(df.apply_note_evidence, lid)
+    assert rep["changes"]["floor"][:3] == [2, None, "retract"]
+    assert repo.get_listing(lid).floor is None and "floor" not in repo.get_listing(lid).attributes["derived"]
+
+
+def test_d26_several_application_fees_are_stored_as_their_sum(repo):
+    text = "Sorry No smoking, No Pets allowed. Coop Application fees: $200. Application Processing Fee, $20."
+    lid = _add(repo, address="420 Ruling Street", rent=1900, notes=text)
+    _run(df.apply_listing_evidence, lid)
+    l = repo.get_listing(lid)
+    assert l.application_fee == 220.0 and l.attributes["cat_friendly"] is False
+    e = _entry(l, "application_fee")
+    assert e["from"] == "listing_text" and e["label"] == "sum of listed application fees"
+    assert e["quote"] == "Coop Application fees: $200. Application Processing Fee, $20."
+    assert [i["amount"] for i in e["detail"]["items"]] == [200.0, 20.0]
 
 
 # --- listing-level gates --------------------------------------------------------------------------------

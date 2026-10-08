@@ -14,6 +14,8 @@ What is pinned here (evolution/G18-note-evidence.md §3.2\u2013§3.5, §3.14):
   §3.5 reconciler table;
 - must-catch recall on the real dev texts W4013 / W4070 (read from a local, read-only copy of the
   working dataset; skipped with a clear message when no copy is on this machine);
+- the Human's spot-check rulings (D25: a text floor that disagrees with the floor a <digits><letter>
+  unit implies is a conflict; D26: several application-type fees are summed);
 - the RULES_VERSION / PROMPT_VERSION digests.
 """
 import ast
@@ -59,6 +61,17 @@ def test_synthetic_fixture(case):
     for target, inferred in case["inferred"].items():
         f = r.fact(target)
         assert f is not None and f.inferred is inferred, (target, f and f.inferred)
+    # Optional: what the rules-only reconciler decides (D25 lives there), as stored without an LLM.
+    decided = ne.reconcile(r, None, "unavailable")
+    for target, want in case.get("decide", {}).items():
+        d = decided.get(target)
+        if want is None:
+            assert d is None or d.outcome == "none", f"{target}: want no value, got {d}"
+        elif want == "CONFLICT":
+            assert d is not None and d.outcome == "conflict" and d.value is None, (target, d)
+        else:
+            assert d is not None and d.outcome == "accept", (target, d)
+            assert ne._norm_value(d.value) == ne._norm_value(want), (target, d.value, want)
 
 
 def test_fixture_covers_every_named_case():
@@ -543,6 +556,77 @@ def test_reconcile_end_to_end_through_the_gates():
 
 
 # --------------------------------------------------------------------------- #
+#  The Human's spot-check rulings (2026-10-07): D25 and D26                     #
+# --------------------------------------------------------------------------- #
+@pytest.mark.parametrize("unit, want", [
+    ("3a", ("3A", 3)), ("3A", ("3A", 3)), ("12F", ("12F", 12)), ("#3-A", ("3A", 3)),
+    ("93", None), ("406", None), ("1215", None), ("PHC", None), ("5RW", None), ("1AA", None),
+    ("A9", None), ("L1", None), ("0A", None), ("~3a", None), ("", None), (None, None),
+])
+def test_d25_which_units_imply_a_floor(unit, want):
+    """Only a <digits><letter> designator implies a floor; a purely numeric unit implies none."""
+    assert ne.unit_floor(unit) == want
+
+
+def test_d25_a_rule_floor_the_unit_disputes_is_a_conflict():
+    text = "Apt 3A is a 2nd-floor walk-up alcove studio."
+    r = ne.read_rules(text, "3a")
+    assert r.fact("floor").value == 2 and r.unit_floor == ("3A", 3)       # the reading is kept
+    for status in ("unavailable", "pending", "off", "failed"):
+        d = ne.reconcile(r, None, status)
+        assert d["floor"].outcome == "conflict" and d["floor"].value is None
+        assert d["floor"].rule_value == 2 and d["floor"].quote == text and d["floor"].llm is None
+        assert d["floor"].conflict == "the description says floor 2, but unit 3A implies floor 3"
+        assert d["walkup_or_elevator"].outcome == "accept"                # only the floor is disputed
+    msg = ne.conflict_message({"target": "floor", "kind": "reading", "reason": d["floor"].conflict})
+    assert msg == ("The description is ambiguous about floor (the description says floor 2, but unit 3A "
+                   "implies floor 3); neither reading was used.")
+    plain = "A 2nd-floor walk-up alcove studio."
+    for unit in ("2a", "93", None):
+        assert ne.reconcile(ne.read_rules(plain, unit), None, "unavailable")["floor"].value == 2
+    assert ne.reconcile(ne.read_rules(plain, "3a"), None, "unavailable")["floor"].outcome == "conflict"
+
+
+def test_d25_the_llm_floor_is_disputed_too():
+    """An LLM-only floor and a rule + LLM agreement are both checked against the unit."""
+    text = "This sunny 1BR apartment is located on the top floor of a four-story walk up building."
+    for unit, outcome in (("3A", "conflict"), ("4A", "accept"), ("406", "accept")):
+        facts = _gate(text, ("floor", "4", "this_unit", "top floor of a four-story walk up building"),
+                      unit=unit)
+        d = ne.reconcile(ne.read_rules(text, unit), facts, "read")["floor"]
+        assert d.outcome == outcome, unit
+        if outcome == "conflict":
+            assert d.llm.value == 4 and d.rule_value is None and "unit 3A implies floor 3" in d.conflict
+        else:
+            assert d.value == 4 and d.method == "llm"
+    text = "Apt 3A is a 2nd-floor walk-up alcove studio."
+    facts = _gate(text, ("floor", "2", "this_unit", "Apt 3A is a 2nd-floor walk-up alcove studio."), unit="3a")
+    d = ne.reconcile(ne.read_rules(text, "3a"), facts, "read")["floor"]
+    assert d.outcome == "conflict" and d.rule_value == 2 and d.llm.value == 2
+
+
+def test_d25_intake_reader_drops_a_disputed_floor():
+    assert "floor" not in ne.stated_values("Apt 3A is a 2nd-floor walk-up.", "3a")
+    assert ne.stated_values("A 2nd-floor walk-up.", "2a")["floor"] == 2
+    assert ne.stated_values("Apt 3A is a 2nd-floor walk-up.")["floor"] == 2
+
+
+def test_d26_several_application_fees_are_summed_with_their_items():
+    text = ("No Pets allowed. Coop Application fees: $200. Application Processing Fee, $20. "
+            "Consumer/credit report, ($500. Move-in Coordination Deposit, $450. will be refunded)")
+    f = ne.read_rules(text).fact("application_fee")
+    assert f.value == 220.0 and f.label == ne.LABEL_APP_SUM == "sum of listed application fees"
+    assert f.detail == {"items": [{"label": "coop application fee", "amount": 200.0},
+                                  {"label": "application processing fee", "amount": 20.0}]}
+    assert f.quote == "Coop Application fees: $200. Application Processing Fee, $20." and not f.inferred
+    d = ne.reconcile(ne.read_rules(text), None, "unavailable")["application_fee"]
+    assert d.outcome == "accept" and d.value == 220.0 and d.label == ne.LABEL_APP_SUM
+    # A single fee keeps its own reading (no label, no items): "$20 credit check" is the fee.
+    one = ne.read_rules("Fees: 1st month's rent, security deposit, and $20 credit check.").fact("application_fee")
+    assert one.value == 20.0 and one.label is None and one.detail is None
+
+
+# --------------------------------------------------------------------------- #
 #  Versions (§3.14) and purity                                                 #
 # --------------------------------------------------------------------------- #
 # Changing the prompt, schema or LLM vocabulary changes this hash: bump PROMPT_VERSION and
@@ -550,7 +634,9 @@ def test_reconcile_end_to_end_through_the_gates():
 PROMPT_PIN = (1, "f02d61ed7bc2cd6d516bd0145a20427b7fea2df0e6e2d42e40b18f905a3067dc")
 # Changing any rule OUTPUT on the synthetic fixture changes this hash: bump RULES_VERSION and
 # re-pin both together (the one-time pass then re-runs and re-gates cached LLM output at $0).
-RULES_PIN = (1, "cef4f02f560489a8463616e44d3c2dfb8f0a955494de28767646ca179c8e861d")
+# v2: D25, D26 and the codebook's "nearer station without minutes" (tests/test_g18_gold.py pins
+# the outputs on the local dev + held-out texts too).
+RULES_PIN = (2, "3bf84f5598444564991e803c5bf2d07f3d9246ff0f4a3325b585f33dd7ca0038")
 
 
 def test_prompt_version_pin():
@@ -654,6 +740,11 @@ DEV_PINS = {
 }
 
 
+# D25: the rules read these floors, but the listing's unit disputes them (4040 is unit 2A,
+# "First-floor studio"; 4071 is unit 3A, "Apt 3A is a 2nd-floor walk-up") -> a conflict.
+DEV_DISPUTED = {4040: ("floor",), 4071: ("floor",)}
+
+
 def test_dev_regression_pins():
     rows = _notes("working.db", tuple(DEV_PINS))
     for lid, want in DEV_PINS.items():
@@ -663,6 +754,10 @@ def test_dev_regression_pins():
         got = {t: f.value for t, f in r.facts().items()}
         assert got == want, (lid, got)
         assert not [t for t, x in r.results.items() if isinstance(x, ne.Abstained)], lid
+        decided = ne.reconcile(r, None, "unavailable")
+        for t in want:
+            outcome = "conflict" if t in DEV_DISPUTED.get(lid, ()) else "accept"
+            assert decided[t].outcome == outcome, (lid, t, decided[t])
 
 
 # Named archive hard cases (spec §1, wfout quantify) — never held-out listings.

@@ -7,7 +7,7 @@ readings, each backed by a verbatim span of that text (I2/I5). It is pure: no da
 no network, no settings — the DB writer (``apply_note_evidence``), the LLM job and the UI
 are built on the types defined here.
 
-Design (evolution/G18-note-evidence.md §3.2–§3.5, decisions D1–D24):
+Design (evolution/G18-note-evidence.md §3.2–§3.5, decisions D1–D26):
 
 - **Source text** (§3.2): the caller passes the capture's own description. Manual notes,
   the synthetic ``[from search]`` stubs and the seed demos are never evidence
@@ -33,7 +33,7 @@ import hashlib
 import json
 import math
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Optional
 
 # --------------------------------------------------------------------------- #
@@ -42,7 +42,10 @@ from typing import Any, Optional
 # RULES_VERSION covers the lexicon, segmenter, gates, coercion and reconciler; a change in
 # rule OUTPUT without a bump fails the pinned digest test. PROMPT_VERSION covers the prompt,
 # schema and LLM vocabulary; its hash is pinned too. A prompt bump never re-reads anything.
-RULES_VERSION = 1
+# v2 (2026-10-07): the Human's spot-check rulings — D25 (a text floor that disagrees with the
+# floor a <digits><letter> unit implies is a conflict) and D26 (several application-type fees
+# are summed) — and the codebook's "a nearer station named without minutes" (§4.13).
+RULES_VERSION = 2
 PROMPT_VERSION = 1
 LLM_PURPOSE = "note_evidence"
 
@@ -99,6 +102,7 @@ LABEL_APPROVAL = "with landlord approval"
 LABEL_FARE = "per FARE disclosure"
 LABEL_BELOW_GRADE = "at/below grade"
 LABEL_RS_BUILDING = "listing says the building is rent-stabilized — unit not stated"
+LABEL_APP_SUM = "sum of listed application fees"
 
 
 # --------------------------------------------------------------------------- #
@@ -165,7 +169,9 @@ class RuleReading:
     """The rule half's output for one text. ``results`` maps target -> Fact | Abstained;
     a silent target is absent. ``display`` holds unscored facts (DISPLAY_TARGETS).
     ``skipped`` is set (and everything else empty) for a non-residential ad;
-    ``other_unit`` names the foreign unit designator when the text describes one."""
+    ``other_unit`` names the foreign unit designator when the text describes one;
+    ``unit_floor`` = (designator, floor) when the listing's own unit implies a floor (D25 —
+    the reconciler turns a floor reading that disagrees with it into a conflict)."""
 
     text: str
     results: dict = field(default_factory=dict)
@@ -173,6 +179,7 @@ class RuleReading:
     segments: tuple = ()
     skipped: Optional[str] = None
     other_unit: Optional[str] = None
+    unit_floor: Optional[tuple] = None
 
     def fact(self, target) -> Optional[Fact]:
         r = self.results.get(target)
@@ -184,6 +191,7 @@ class RuleReading:
     def to_dict(self) -> dict:
         return {"rules_version": RULES_VERSION, "skipped": self.skipped,
                 "other_unit": self.other_unit,
+                "unit_floor": list(self.unit_floor) if self.unit_floor else None,
                 "results": {t: r.to_dict() for t, r in sorted(self.results.items())},
                 "display": [f.to_dict() for f in self.display]}
 
@@ -519,6 +527,29 @@ def other_unit(text: str, unit) -> Optional[str]:
     if foreign is None or own in seen:
         return None
     return foreign
+
+
+_UNIT_FLOOR_RE = re.compile(r"(\d{1,3})([a-z])")
+
+
+def unit_floor(unit) -> Optional[tuple]:
+    """D25 (the Human's ruling, 2026-10-07): ``(designator, floor)`` when the listing's unit is
+    a ``<digits><letter>`` designator ("3A" -> ("3A", 3), "12F" -> ("12F", 12)); None for a
+    purely numeric unit ("93" implies no floor), any other shape ("PHC", "5RW", "A9"), a seed
+    unit ("~...") or no unit."""
+    if unit is None or str(unit).startswith("~"):
+        return None
+    m = _UNIT_FLOOR_RE.fullmatch(_unit_key(unit))
+    if not m:
+        return None
+    n = int(m.group(1))
+    lo, hi = INT_RANGE["floor"]
+    return (m.group(0).upper(), n) if lo <= n <= hi else None
+
+
+def unit_floor_conflict(value, uf: tuple) -> str:
+    """The reason a floor reading is not used (D25): it disagrees with the unit's floor."""
+    return f"the description says floor {_fmt(value)}, but unit {uf[0]} implies floor {uf[1]}"
 
 
 # --------------------------------------------------------------------------- #
@@ -1249,26 +1280,70 @@ _APP_LABEL = (r"(?:application|app|credit[- ]check|credit (?:and|&|/) background
               r"background (?:and|&|/) credit check|screening|credit report)")
 _CHECK_LABEL = (r"(?:credit[- ]check|credit (?:and|&|/) background check|"
                 r"background (?:and|&|/) credit check|credit report)")
+_APP_PREFIX = r"(?:(?:co-?op|condo|board) )?"     # "Coop Application fees: $200"
 # An amount BEFORE the label needs the word "fee" ("$1,625 Application Requirements" is the
-# rent), except a credit check, which is itself the charge ("$20 credit check").
+# rent), except a credit check, which is itself the charge ("$20 credit check"). The label
+# (group ``lab``) names the kind of fee, for D26.
 _APP_FEE_RES = (
-    re.compile(_MONEY + r"\s+(?:\(?non-?refundable\)?\s+)?(?:(?:application|app|screening) "
-               r"fees?|" + _CHECK_LABEL + r"(?: fees?)?)\b"),
-    re.compile(r"\b" + _APP_LABEL + r" fees?\s*(?:\(?non-?refundable\)?\s*)?(?:is|of|:|-)?\s*"
+    re.compile(_MONEY + r"\s+(?:\(?non-?refundable\)?\s+)?(?P<lab>" + _APP_PREFIX +
+               r"(?:application|app|screening)(?: processing)? fees?|" + _CHECK_LABEL +
+               r"(?: fees?)?)\b"),
+    re.compile(r"\b(?P<lab>" + _APP_PREFIX + _APP_LABEL + r"(?: processing)?) fees?\s*"
+               r"(?:\(?non-?refundable\)?\s*)?(?:is|of|:|-|,)?\s*"
                r"(?:\(?non-?refundable\)?\s*)?(?:only\s+)?" + _MONEY),
 )
+_APP_NEGATED_RE = re.compile(rf"\b{_NEGATOR}\s+$")   # "No application fee, $2,500 rent"
+
+
+def _app_kind(label: str) -> str:
+    """The kind of application-type fee a label names (D26): fees of different kinds are
+    several fees; the same kind stated twice is one fee."""
+    lab = re.sub(r"\s*\bfees?\b", "", label).strip()
+    if re.search(r"\b(?:credit|background)\b", lab):
+        return "credit check"
+    if "screening" in lab:
+        return "screening"
+    if "processing" in lab:
+        return "application processing"
+    m = re.match(r"(co-?op|condo|board) ", lab)
+    return f"{m.group(1).replace('-', '')} application" if m else "application"
 
 
 def _app_fee_hits(seg: Segment) -> list:
     hits, seen = [], []
-    for rx in _APP_FEE_RES:
+    for k, rx in enumerate(_APP_FEE_RES):
         for m in rx.finditer(seg.norm):
             if _overlaps(m.start(), m.end(), seen):
                 continue
             seen.append((m.start(), m.end()))
+            if k == 1 and _APP_NEGATED_RE.search(seg.norm[max(0, m.start() - 12):m.start()]):
+                continue
             hits.append(_Hit("application_fee", _money(m), seg, m.start(), m.end(),
-                             "app_fee.amount"))
-    return _settle(seg, hits)
+                             "app_fee.amount", detail={"kind": _app_kind(m.group("lab"))}))
+    # D26: two fees of different kinds in one clause ("$200 co-op application fee, $20 credit
+    # check") are two fees, not two readings of one — each is settled on its own hedges; the
+    # same kind with two amounts abstains in ``_resolve_app_fee``.
+    return [replace(x, detail=h.detail) for h in hits for x in _settle(seg, [h])]
+
+
+def _resolve_app_fee(nt: NormText, hits: list):
+    """D26 (the Human's ruling, 2026-10-07): several application-type fees, each stated with
+    its own amount (a co-op application fee, an application processing fee, a credit check),
+    give their SUM, labelled ``LABEL_APP_SUM``; one kind of fee (however often it is repeated)
+    reads as before — a single "$20 credit check" is the application fee; one kind stated
+    with two amounts abstains."""
+    facts = [h for h in hits if h.kind == "fact"]
+    kinds: dict = {}
+    for h in sorted(facts, key=lambda x: (x.seg.index, x.a)):
+        amounts = kinds.setdefault(h.detail["kind"], [])
+        if h.value not in amounts:
+            amounts.append(h.value)
+    if len(kinds) < 2 or any(len(a) > 1 for a in kinds.values()):
+        return _resolve(nt, "application_fee", facts or hits)
+    items = [{"label": f"{kind} fee", "amount": a[0]} for kind, a in kinds.items()]
+    total = round(sum(i["amount"] for i in items), 2)
+    fact = _as_fact(nt, "application_fee", total, facts, detail={"items": items})
+    return replace(fact, label=LABEL_APP_SUM)
 
 
 _HALF = r"(?:1\.5|one and (?:a |one )?half|1 1/2|one-and-a-half)"
@@ -1478,8 +1553,36 @@ def _subway_hits(seg: Segment, nt: NormText) -> list:
             continue
         seen.append((m.start(), m.end()))
         hits.append(_Hit("subway_walk_min", n, seg, m.start(), m.end(),
-                         "subway.walk" if walked else "subway.minutes_to"))
+                         "subway.walk" if walked else "subway.minutes_to",
+                         detail={"object": bool(obj)}))
     return hits
+
+
+# Codebook §4.13: a station described as NEARER without minutes ("just a few blocks from the
+# Ditmas Avenue F train and approximately a 15-minute walk to the Q line") leaves the nearest
+# walk unstated, so the stated minutes (to a farther line) are not the listing's subway walk.
+_NEAR_STATION_RE = re.compile(
+    r"\b(?:(?:a few|few|a couple(?: of)?|couple of|one|two|three|four|\d) blocks? (?:away )?from|"
+    r"(?:a few )?steps (?:away )?from|around the corner from|across the street from|"
+    r"(?:right )?next to|right by|close to|near)\s+(?P<obj>[^.;!?]{1,40})")
+_OBJ_CUT_RE = re.compile(r"\s*(?:,|;|\band\b|\bor\b|\bwith\b|\d+[- ]?(?:minutes?|mins?)\b)")
+
+
+def _near_station(seg: Segment, nt: NormText) -> list:
+    """The vague proximity phrases of a segment whose object is a subway line or station, as
+    original-text strings ("a few blocks from the Ditmas Avenue F train")."""
+    out = []
+    for m in _NEAR_STATION_RE.finditer(seg.norm):
+        a = m.start("obj")
+        cut = _OBJ_CUT_RE.search(seg.norm, a, m.end("obj"))
+        b = cut.start() if cut else m.end("obj")
+        obj = seg.norm[a:b]
+        o0, o1 = nt.span(seg.nstart + a, seg.nstart + b)
+        if obj.strip() and _is_line_ref(nt.orig[o0:o1], obj) and not _DEST_RE.search(obj) \
+                and not _VEHICLE_RE.search(obj):
+            p0, _ = nt.span(seg.nstart + m.start(), seg.nstart + b)
+            out.append(nt.orig[p0:o1].strip())
+    return out
 
 
 # --------------------------------------------------------------------------- #
@@ -1693,6 +1796,7 @@ def read_rules(text: str, unit=None) -> RuleReading:
         return reading
     other = other_unit(text, unit)
     reading.other_unit = other
+    reading.unit_floor = uf = unit_floor(unit)
     live = [s for s in segs if not _BOILERPLATE_RE.search(s.norm)]
 
     by_target: dict = {}
@@ -1719,11 +1823,13 @@ def read_rules(text: str, unit=None) -> RuleReading:
 
     results = reading.results
     for target in ("walkup_or_elevator", "cat_friendly", "good_light", "dishwasher",
-                   "has_bedroom_window", "is_rent_stabilized", "application_fee",
-                   "security_deposit"):
+                   "has_bedroom_window", "is_rent_stabilized", "security_deposit"):
         r = _resolve(nt, target, by_target.get(target, []))
         if r is not None:
             results[target] = r
+    r = _resolve_app_fee(nt, by_target.get("application_fee", []))
+    if r is not None:
+        results["application_fee"] = r
 
     lr = _resolve_laundry(nt, by_target.get("laundry", []), other)
     if lr is not None:
@@ -1752,9 +1858,20 @@ def read_rules(text: str, unit=None) -> RuleReading:
 
     subway = [h for h in by_target.get("subway_walk_min", []) if h.kind == "fact"]
     if subway:
-        best = min(h.value for h in subway)
-        results["subway_walk_min"] = _as_fact(nt, "subway_walk_min", best,
-                                              [h for h in subway if h.value == best])
+        # A nearer station named without minutes voids the stated minutes — unless the phrase
+        # sits in the segment of an object-less walk, which describes that same station ("Just
+        # 2 blocks from the A train, about a 4-minute walk").
+        bare = {h.seg.index for h in subway if not (h.detail or {}).get("object")}
+        near = [(seg, ph) for seg in live if seg.index not in bare for ph in _near_station(seg, nt)]
+        if near:
+            seg, phrase = near[0]
+            results["subway_walk_min"] = Abstained(
+                target="subway_walk_min", quote=seg.text, span=(seg.start, seg.end),
+                reason=f"a nearer station is named without minutes: '{phrase}'")
+        else:
+            best = min(h.value for h in subway)
+            results["subway_walk_min"] = _as_fact(nt, "subway_walk_min", best,
+                                                  [h for h in subway if h.value == best])
 
     ur, fee_fact = _resolve_utilities(nt, by_target.get("utilities_included", []))
     if ur is not None:
@@ -1776,7 +1893,7 @@ def read_rules(text: str, unit=None) -> RuleReading:
     # positive needs BOTH a stated ground/first floor and a busy-street frontage.
     gf = list(by_target.get("ground_floor_busy_street", []))
     floor_fact = results.get("floor")
-    if isinstance(floor_fact, Fact) and floor_fact.value == 1:
+    if isinstance(floor_fact, Fact) and floor_fact.value == 1 and (uf is None or uf[1] == 1):
         for seg in live:
             for m in _BUSY_RE.finditer(seg.norm):
                 lo, hi = _region(seg, m.start(), m.end())
@@ -1802,17 +1919,24 @@ def stated_values(text: str, unit=None, include_inferred: bool = False) -> dict:
     """``{target: value}`` for every rule FACT in a text — the negation-aware reader the
     intake parsers use (§3.10). Inferred readings are left out unless asked for."""
     reading = read_rules(text, unit)
-    return {t: f.value for t, f in reading.facts().items()
-            if include_inferred or not f.inferred}
+    out = {t: f.value for t, f in reading.facts().items()
+           if include_inferred or not f.inferred}
+    if reading.unit_floor and "floor" in out and out["floor"] != reading.unit_floor[1]:
+        del out["floor"]                    # D25: the text and the unit disagree
+    return out
 
 
 def rules_digest(texts) -> str:
-    """A digest of the rule outputs over ``texts`` (``[(text, unit), ...]`` or strings),
-    pinned next to RULES_VERSION so a change in output without a bump fails a test."""
+    """A digest of the rule outputs over ``texts`` (``[(text, unit), ...]`` or strings) — the
+    reading and the rules-only decisions the reconciler makes from it (as stored without an
+    LLM) — pinned next to RULES_VERSION so a change in output without a bump fails a test."""
     rows = []
     for item in texts:
         text, unit = (item, None) if isinstance(item, str) else item
-        rows.append(read_rules(text, unit).to_dict())
+        reading = read_rules(text, unit)
+        decisions = reconcile(reading, None, "unavailable")
+        rows.append({"reading": reading.to_dict(),
+                     "decisions": {t: d.to_dict() for t, d in sorted(decisions.items())}})
     blob = json.dumps(rows, sort_keys=True, ensure_ascii=False, default=str)
     return hashlib.sha256(blob.encode("utf-8")).hexdigest()
 
@@ -2541,6 +2665,16 @@ def reconcile(rules: RuleReading, llm_facts=None, llm_status: str = "pending") -
         if rejected or dissent:
             out[target] = Decision(target=target, outcome="none",
                                    rejections=rejected + tuple(dissent))
+    # D25: a floor reading (rule, LLM or both) that disagrees with the floor the listing's
+    # <digits><letter> unit implies ("Apt 3A is a 2nd-floor walk-up") adopts neither.
+    uf = getattr(rules, "unit_floor", None)
+    d = out.get("floor")
+    if uf and d is not None and d.outcome == "accept" and _norm_value(d.value) != uf[1]:
+        out["floor"] = Decision(
+            target="floor", outcome="conflict", quote=d.quote, span=d.span, cue=d.cue,
+            rule=d.rule, llm=d.llm, rejections=d.rejections,
+            rule_value=d.value if d.method in ("rule", "rule+llm") else None,
+            conflict=unit_floor_conflict(d.value, uf))
     return out
 
 
@@ -2570,8 +2704,8 @@ TARGET_LABELS = {
 # no flag (D9). Every other target is scored or feeds a deal-breaker or an NYC fee flag.
 UNFLAGGED_TARGETS = frozenset({"utilities_included", "other_move_in_fees"})
 CONFLICT_FLAG_PREFIX = "text_conflict_"
-# Conflict kinds (attributes.note_evidence.conflicts[].kind): the rule and the LLM disagree
-# ("reading"); the text contradicts a value derived from amenities / transit ("derived"), a
+# Conflict kinds (attributes.note_evidence.conflicts[].kind): the rule and the LLM disagree, or
+# the description's floor disagrees with the unit's (D25) ("reading"); the text contradicts a value derived from amenities / transit ("derived"), a
 # structured page field ("structured"), a value parsed at intake with no provenance
 # ("intake_no_provenance", the D15 report) or a value someone changed after G18 wrote it
 # ("changed_since").
