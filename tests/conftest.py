@@ -17,9 +17,12 @@ from pathlib import Path
 TEST_DATA_DIR = Path(tempfile.mkdtemp(prefix="nest_test_")).resolve()
 TEST_DB_PATH = TEST_DATA_DIR / "nest.db"
 _OWNED_ENV = {"NEST_DATA_DIR", "NEST_DB_PATH"}
+# Test-control switches (never a secret or a config value) that must reach the tests: G18's
+# opt-out for the local gold set (tests/test_g18_gold.py, D22).
+KEPT_ENV = {"NEST_SKIP_PRIVATE_GOLD"}
 
 for _key in [k for k in os.environ if k.upper().startswith("NEST_")]:
-    if _key.upper() not in _OWNED_ENV:
+    if _key.upper() not in _OWNED_ENV and _key.upper() not in KEPT_ENV:
         os.environ.pop(_key, None)          # no machine secret/config leaks into a test
 os.environ["NEST_DATA_DIR"] = str(TEST_DATA_DIR)   # assignment, never setdefault
 os.environ["NEST_DB_PATH"] = str(TEST_DB_PATH)
