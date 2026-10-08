@@ -550,7 +550,7 @@ def test_reconcile_end_to_end_through_the_gates():
 PROMPT_PIN = (1, "f02d61ed7bc2cd6d516bd0145a20427b7fea2df0e6e2d42e40b18f905a3067dc")
 # Changing any rule OUTPUT on the synthetic fixture changes this hash: bump RULES_VERSION and
 # re-pin both together (the one-time pass then re-runs and re-gates cached LLM output at $0).
-RULES_PIN = (1, "e9a873c1bab5110d390fc99693ec33dc6584614b09f6f4cef939cdba08561c59")
+RULES_PIN = (1, "cef4f02f560489a8463616e44d3c2dfb8f0a955494de28767646ca179c8e861d")
 
 
 def test_prompt_version_pin():

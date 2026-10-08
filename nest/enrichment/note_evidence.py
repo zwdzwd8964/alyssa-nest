@@ -1147,6 +1147,11 @@ def _floor_hits(seg: Segment) -> list:
         after = re.split(r"[;:()]", after)[0]
         after_toks = re.findall(r"[\w/-]+", after)[:3]
         ok = any(_UNIT_NOUN_RE.fullmatch(t) or t in ("walk",) for t in after_toks)
+        # A bullet that is nothing but the floor ("* 5th floor") describes the listing,
+        # unless it sits under a building / amenities heading.
+        head = seg.heading or ""
+        ok = ok or (not re.sub(r"[\W_]+", "", work[:m.start()] + work[m.end():]) and
+                    "building" not in head and "amenit" not in head)
         if not ok:
             pre_toks = re.findall(r"[\w/-]+", pre)
             near_before = pre_toks[-3:]

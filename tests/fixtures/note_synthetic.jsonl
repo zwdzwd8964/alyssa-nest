@@ -154,6 +154,8 @@
 {"id": "list-laundry-none", "text": "Laundry: None", "unit": null, "expect": {"laundry": "none"}, "display": {}, "labels": {}, "inferred": {}, "skipped": false, "why": ""}
 {"id": "list-floor-colon", "text": "Floor: 3", "unit": null, "expect": {"floor": 3}, "display": {}, "labels": {}, "inferred": {}, "skipped": false, "why": ""}
 {"id": "list-located-on", "text": "Located on the 5th floor.", "unit": null, "expect": {"floor": 5}, "display": {}, "labels": {}, "inferred": {}, "skipped": false, "why": ""}
+{"id": "list-bare-floor", "text": "Features: * 5th floor * Dishwasher", "unit": null, "expect": {"floor": 5, "dishwasher": true}, "display": {}, "labels": {}, "inferred": {}, "skipped": false, "why": ""}
+{"id": "list-bare-floor-building", "text": "Building: * 2nd floor * Gym", "unit": null, "expect": {"floor": null}, "display": {}, "labels": {}, "inferred": {}, "skipped": false, "why": ""}
 {"id": "list-located-gym", "text": "Located on the 3rd floor, the gym offers views.", "unit": null, "expect": {"floor": null}, "display": {}, "labels": {}, "inferred": {}, "skipped": false, "why": ""}
 {"id": "list-gym-then-apartment", "text": "Gym on the 2nd floor; apartment on the 5th floor.", "unit": null, "expect": {"floor": 5}, "display": {}, "labels": {}, "inferred": {}, "skipped": false, "why": ""}
 {"id": "list-no-fees", "text": "No Fees!", "unit": null, "expect": {"tenant_broker_fee": 0.0}, "display": {}, "labels": {}, "inferred": {}, "skipped": false, "why": ""}
