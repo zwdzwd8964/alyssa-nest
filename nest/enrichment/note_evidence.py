@@ -616,6 +616,8 @@ _CLAUSE_BREAK_RE = re.compile(r"[,;:.!?()\[\]]|\s-\s|\b(?:but|although|though|ho
 # lexicon's negatives above give the stated "no" values; the guard only abstains, so a
 # negation form the lexicon does not know can never become a wrong positive.
 NEG_GUARD_TOKENS = 4
+# A question answered "no" in the next segment ("Dishwasher? No.", "Elevator? None.").
+_ANSWER_NO_RE = re.compile(r"^\W*(?:no|none|nope|not (?:allowed|permitted|available|included))\b")
 _NEG_CLOSE_RE = re.compile(r"\s*(?:[:(]\s*|-\s+)?(?:no|none|not)\s*(?:[.,;!)]|$)")
 
 
@@ -1945,12 +1947,20 @@ def read_rules(text: str, unit=None) -> RuleReading:
     live = [s for s in segs if not _BOILERPLATE_RE.search(s.norm)]
 
     by_target: dict = {}
+    answered_no = set()
 
     def add(hs):
         for h in hs:
+            if seg.index in answered_no and h.kind == "fact" and _positive_reading(h.target, h.value):
+                # v3 polarity guard: "Dishwasher? No." — the answer sits in the next segment
+                h = _Hit(h.target, None, seg, h.a, h.b, h.rule, kind="abstain",
+                         reason=f"negated: '{seg.text.strip()} {segs[seg.index + 1].text.strip()}'")
             by_target.setdefault(h.target, []).append(h)
 
     for seg in live:
+        if (seg.norm.rstrip().endswith("?") and seg.index + 1 < len(segs)
+                and _ANSWER_NO_RE.match(segs[seg.index + 1].norm)):
+            answered_no.add(seg.index)
         for lex in _GENERIC_LEXES:
             add(_scan(seg, lex))
         add(_laundry_hits(seg))

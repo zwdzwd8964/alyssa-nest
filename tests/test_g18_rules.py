@@ -658,6 +658,8 @@ V4_NEGATED = [
     ("It is not a bright apartment.", "good_light", None),
     ("Studio without a laundry room.", "laundry", None),
     ("It has never been rent stabilized.", "is_rent_stabilized", None),
+    ("Dishwasher? No.", "dishwasher", None),
+    ("Elevator? None.", "walkup_or_elevator", None),
 ]
 _POSITIVE = {"walkup_or_elevator": "elevator", "laundry": ("in_unit", "in_building"),
              "cat_friendly": True, "dishwasher": True, "good_light": True, "is_rent_stabilized": True,
@@ -758,9 +760,9 @@ PROMPT_PIN = (1, "f02d61ed7bc2cd6d516bd0145a20427b7fea2df0e6e2d42e40b18f905a3067
 # re-pin both together (the one-time pass then re-runs and re-gates cached LLM output at $0).
 # v2: D25, D26 and the codebook's "nearer station without minutes" (tests/test_g18_gold.py pins
 # the outputs on the local dev + held-out texts too).
-# v3: VERIFY V4-1/V4-2 negation forms + the polarity guard (45 cases added to the fixture; the
+# v3: VERIFY V4-1/V4-2 negation forms + the polarity guard (47 cases added to the fixture; the
 # 192 earlier cases read exactly as under v2).
-RULES_PIN = (3, "200981146f7d0d9cba3013a3a21ab74d0c2f74ecbf14efe3353d419bb52e6831")
+RULES_PIN = (3, "a9ef51b19a6f3ee6d772f232b7bd834f7ea960cb4ec632ed92c7f45d739e5084")
 
 
 def test_prompt_version_pin():
