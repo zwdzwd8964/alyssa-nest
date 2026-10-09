@@ -177,3 +177,10 @@ gross rent. Card-over-card newest-wins could then flip between the two; a detail
 ## 9. Rollback
 Restore `data/nest.db` from the pre-G16 backup and check out `cee1da6`. The schema change is additive, so the
 previous code also runs on a migrated database.
+
+## 10. Landed (appended 2026-10-09 by the record niche; §8 above is kept as written, I6)
+- **Main and production, 2026-10-08:** `main` fast-forwarded to `ca9739f` (G16 + G17 + G18 on one line) and
+  pushed; deployed to Railway (deployment `ba869965`, SUCCESS 15:11 UTC). The deploy session reported the
+  start-up migration on production: 415 buildings keyed, 274 listings linked; in-volume backup
+  `/data/backups/nest.pre-g16-20261008-151235.db`.
+- **Recorded:** EVOLUTION_LOG "G16" and the shared landing note after G18.

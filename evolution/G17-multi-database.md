@@ -175,3 +175,16 @@ never starts while a switch or archive is under way.
 - Land on `main` and record the generation in EVOLUTION_LOG (the version-control niche).
 - Production: a separate approval. Before any deploy: decide whether anonymous switching on the public
   hub needs the token or a rate limit, and check disk headroom for archive backups on the 345 MB volume.
+
+## 11. Landed (appended 2026-10-09 by the record niche; §10 above is kept as written, I6)
+- **Main and production, 2026-10-08:** `main` fast-forwarded to `ca9739f` (G16 + G17 + G18) and pushed;
+  deployed to Railway (deployment `ba869965`, SUCCESS 15:11 UTC). `databases.startup` creates no registry, so
+  production runs as one database unless someone with the token creates a second; the anonymous-switching
+  question is not recorded as decided and returns only then. The G15.3 in-volume backup was moved off-box to
+  free room for the new migration backups (deploy session).
+- **Observed after ship (local `decision_log`):** on 2026-10-06 15:00:59 UTC "Archive and start new" was
+  pressed on "Working · from Oct 2026" — it became "Archive · until Oct 2026" and an empty "Working · from
+  Oct 2026 (2)" was created and made active — and 6 seconds later the switch went back. The rename stayed, so
+  the active dataset carries an archive label. Open for the Human: relabel, and whether the one-click archive
+  should ask first.
+- **Recorded:** EVOLUTION_LOG "G17" and the shared landing note after G18.

@@ -38,6 +38,7 @@
   .chip.brain{background:#2a1f3a;border:1px solid var(--purple);color:#e9ddff;}
   .chip.point{background:#20242c;border:1px solid #5a6472;color:#9aa4b2;}
   .chip.tip{background:#3a2f00;border:1px solid var(--gold);color:#ffe9a8;}
+  .chip.evid{background:#2a1424;border:1px solid var(--pink);color:#ffd6ea;}
   .chip.imm{background:#2a1212;border:1px solid #5b2424;color:#ffb4b4;}
   .chip.mut{background:#0d2233;border:1px solid var(--accent);color:#cfe6ff;}
   .chip.evo{background:#2a1f3a;border:1px solid var(--purple);color:#e9ddff;}
@@ -59,6 +60,7 @@
   .ver.base{border-color:#3b4252;}
   .ver.tip{border-color:var(--gold);}
   .ver.brain{border-color:var(--purple);}
+  .ver.evid{border-color:var(--pink);}
   .ver.point{border-color:#5a6472;border-left-style:dashed;}
   .ver h3{margin:0 0 4px;font-size:15px;}
   .ver .meta{color:var(--muted);font-size:12px;margin-bottom:6px;}
@@ -92,7 +94,7 @@
 <body>
 <header>
   <h1>🪺 Nest — Evolution &amp; Architecture</h1>
-  <span class="sub">a self-evolving apartment finder for Alyssa · North Star <b>v1.4</b> · lineage tip <b>G14</b> (committed <code>68f2970</code> + G14.1 fixes)</span>
+  <span class="sub">a self-evolving apartment finder for Alyssa · North Star <b>v1.4</b> · lineage tip <b>G18</b> (<code>main</code> = <code>ca9739f</code>, live on Railway since 2026-10-08)</span>
   <div class="tabs" id="tabs">
     <button data-tab="tree" class="active">Evolution tree</button>
     <button data-tab="genome">Genome &amp; governance</button>
@@ -108,21 +110,23 @@
   <!-- Overview bar -->
   <div class="panel">
     <div class="stat">
-      <span><b>15</b> generations (G0–G14) + 4 point gens</span>
-      <span><b>11</b> tournaments</span>
+      <span><b>19</b> generations (G0–G18) + 7 point gens</span>
+      <span><b>11</b> tournaments + 1 hands-on Pick (G15.2)</span>
       <span><b>~81</b> designs scored</span>
-      <span><b>207</b> tests pass (1 pre-existing env fail)</span>
-      <span><b>619</b> scored listings · <b>112</b> with vision</span>
-      <span><b>LIVE</b> on Railway</span>
+      <span><b>1,399</b> tests pass (recorder's run on <code>ca9739f</code>)</span>
+      <span><b>778</b> listings on prod · local <b>677</b> archive + <b>109</b> working</span>
+      <span><b>LIVE</b> on Railway (G18)</span>
     </div>
-    <div class="spine">Trunk · <b>Body</b> (G0–G7: substrate · intake · dedup · map · nav · polish) → <b>Brain foundation</b> (G8–G13: LLM scoring · data · vision · honest calibration · Top Picks) → <b>Vision→product</b> (G14) — tip <b>G14</b></div>
+    <div class="spine">Trunk · <b>Body</b> (G0–G7: substrate · intake · dedup · map · nav · polish) → <b>Brain foundation</b> (G8–G13: LLM scoring · data · vision · honest calibration · Top Picks) → <b>Evidence</b> (G14–G18: vision→product · see-and-know · hygiene · unit identity · datasets · read the listing) — tip <b>G18</b></div>
     <p class="desc" style="margin-top:12px">
       The <b>archivist's map</b> of Nest, generated from the repository (<code>NORTH_STAR.md</code>, <code>EVOLUTION_LOG.md</code>, the
       <code>evolution/</code> dossiers, <code>git log</code>, and the code). Nest is a <b>software life-form</b> that evolves through
       variation, selection, retention, culling, and revival — the human sets direction &amp; boundaries, the AI explores inside them.
-      The through-line of the last seven generations is <b>honesty under sparse data</b>: a correct brain built before it has fuel (G8),
-      then the data (G9), the vision (G10/G12), two calibrations that refuse to flatter (G11, G13) — and a vision→product surface (G14)
-      that <b>cut its own centrepiece</b> rather than ship a weight model with nothing behind it.
+      The through-line is <b>honesty under sparse data</b>: a correct brain built before it has fuel (G8), then the data (G9), the
+      vision (G10/G12), two calibrations that refuse to flatter (G11, G13). The <b>Evidence era</b> (G14–G18) then makes what the store
+      already holds reach the product — photos and chips (G14, G15), derived signals (G15.3), one key per apartment (G16), datasets
+      that keep the old search (G17), and the listing's own words read into the scored fields with the quote shown (G18) — while the
+      scorer's formula never changes and <b>vision still never scores</b>.
     </p>
     <p class="desc" style="margin:0 0 4px">💡 The tree &amp; architecture diagrams are interactive: <b>scroll</b> = zoom · <b>drag</b> = pan · <b>double-click</b> = zoom in · <b>⬚</b> marquee · <b>⤢</b> fit.</p>
     <p class="note priv">🔒 <b>Privacy under North Star v1.4 (I3 = transparency floor).</b> Nest calls third-party services — Google Maps
@@ -134,17 +138,18 @@
 
   <!-- ============================ TREE ============================ -->
   <section id="tree" class="active">
-    <h2>View 1 · Evolution tree — the trunk spine (15 generations)</h2>
-    <p class="desc">At 15 generations, the archive is shown as a <b>trunk spine</b> — one node per surviving generation (plus 4 point
-      gens) — with the full competitive field of each tournament in the <b>Tournament ledger</b> below. Every generation is committed
+    <h2>View 1 · Evolution tree — the trunk spine (19 generations)</h2>
+    <p class="desc">At 19 generations, the archive is shown as a <b>trunk spine</b> — one node per surviving generation (plus 7 point
+      gens) — with the full competitive field of each generation in the <b>Tournament ledger</b> below. Every generation is committed
       (git is the backing store, I6). The spine crosses from the <b>Body</b> era (green) to the <b>Brain-foundation</b> era (purple) at
-      G8, and lands on <b>G14</b>, which connects the mined vision data to the product <i>read-side only</i> — the vision↛score red-line
-      still holds.</p>
+      G8, into the <b>Evidence</b> era (pink) at G14, and lands on <b>G18</b>, which reads the listing's own description into the scored
+      fields — every value with its quote — while the vision↛score red-line still holds.</p>
     <p class="legend">
       <span class="chip body">Body era (G0–G7)</span>
       <span class="chip brain">Brain-foundation era (G8–G13)</span>
+      <span class="chip evid">Evidence era (G14–G18)</span>
       <span class="chip point">point generation</span>
-      <span class="chip tip">tip (G14)</span>
+      <span class="chip tip">tip (G18)</span>
     </p>
     <div class="panel"><pre class="mermaid">
 flowchart TD
@@ -165,19 +170,27 @@ flowchart TD
     G11["<b>G11 · Welcome + fit calibration</b><br/>mask unknown dims (5→win 87)<br/>+ comic welcome splash"]
     G12["<b>G12 · Vision at scale + cost monitor</b><br/>two-tier model routing (10→keep 4)<br/>mined 115 listings · ~$5.54"]
     G13["<b>G13 · Top Picks + recalibration</b><br/>Confidence-Weighted (7→keep 3)<br/>kill the fake 100s"]
-    G14["<b>G14 · Vision → product</b><br/>honest photo discernment · read-side · $0<br/>vision↛score red-line HELD ◀ tip<br/>⚠ cut its own §2 centrepiece"]
+    G14["<b>G14 · Vision → product</b><br/>honest photo discernment · read-side · $0<br/>vision↛score red-line HELD<br/>⚠ cut its own §2 centrepiece"]
     G141["<b>G14.1 · point</b><br/>host-independent photo selector + cache key<br/>live-refreshing mine"]
-    G0 --> G1 --> G2 --> G3 --> G4 --> G5 --> G6 --> G61 --> G7 --> G8 --> G9 --> G91 --> G10 --> G101 --> G11 --> G12 --> G13 --> G14 --> G141
+    G15["<b>G15 · See it and know it</b><br/>list-card photos + tri-state chips<br/>DHCR building signal · Alyssa's first note"]
+    G152["<b>G15.2 · point</b><br/>photo-forward card<br/>V2 hover Picked · V1 button = fossil"]
+    G153["<b>G15.3 · point</b><br/>access token · derived signals<br/>hermetic tests · 550 green"]
+    G16["<b>G16 · Unit identity</b><br/>one key per apartment · newest wins<br/>only a shared listing ID auto-folds"]
+    G17["<b>G17 · Datasets</b><br/>one global active database<br/>Jul–Oct kept as an archive · no delete"]
+    G18["<b>G18 · Read the listing</b><br/>description → scored fields, quote shown<br/>held-out hybrid precision 100% · ≈ $0.44 ◀ tip"]
+    G0 --> G1 --> G2 --> G3 --> G4 --> G5 --> G6 --> G61 --> G7 --> G8 --> G9 --> G91 --> G10 --> G101 --> G11 --> G12 --> G13 --> G14 --> G141 --> G15 --> G152 --> G153 --> G16 --> G17 --> G18
     class G0,G1 root
     class G2,G3,G4,G5,G6,G7 body
-    class G61,G91,G101,G141 point
+    class G61,G91,G101,G141,G152,G153 point
     class G8,G9,G10,G11,G12,G13 brain
-    class G14 tip
+    class G14,G15,G16,G17 evid
+    class G18 tip
     linkStyle default stroke:#f5b301,stroke-width:2px;
     classDef root fill:#1b2330,stroke:#3b4252,color:#c0c6d0,stroke-width:1.4px;
     classDef body fill:#10241a,stroke:#34d399,color:#c8f5dd,stroke-width:1.6px;
     classDef point fill:#20242c,stroke:#5a6472,color:#9aa4b2,stroke-dasharray:4 3;
     classDef brain fill:#2a1f3a,stroke:#a78bfa,color:#e9ddff,stroke-width:1.6px;
+    classDef evid fill:#2a1424,stroke:#f472b6,color:#ffd6ea,stroke-width:1.6px;
     classDef tip fill:#3a2f00,stroke:#f5b301,color:#ffe9a8,stroke-width:2.6px;
     </pre></div>
 
@@ -200,10 +213,20 @@ flowchart TD
         <tr><td>G12</td><td>10 → keep 4</td><td>Two-tier model routing (86)</td><td>the 6 aggressive photo-drop designs — on genuinely-distinct rooms, dropping = losing coverage; the cost lever is the MODEL not the photo count</td></tr>
         <tr><td>G13</td><td>7 → keep 3</td><td>Confidence-Weighted (86)</td><td>4 culled; all 7 shared a teaser that stripped the mandatory downside (I2 breach) — fixed in the winner</td></tr>
         <tr><td>G14</td><td><b>no tournament</b><br/>(Open / complement-leaf)</td><td>— design merged from 3 architect forks; honesty mechanics <b>fixed by code reality</b>, not chosen</td><td>Its own §2 <b>soft-weight model</b> was <b>CUT before ship</b> ("cut + disclose", the Human): a single engine with no per-photo confidence left <code>trust</code> with no input. Fossilized <i>with</i> its revival gate — a confidenced / multi-engine vision setup.</td></tr>
+        <tr><td>G15<br/>(+ G15.1, G15.2)</td><td>G15: no tournament<br/>G15.2: build both → the Human Picks</td><td>G15.2 <b>V2</b> — hover on desktop, tap on touch (the Human's hands-on Pick, 2026-07-16; no scored total)</td><td><b>V1</b> (a button toggle) — explicit and keyboard-trivial, but a control on every card; preserved verbatim in <code>evolution/G15.2-fossil-V1-button.md</code> (it never existed as committed code). G15.1's slot-only top-3 rotation superseded, kept with a banner.</td></tr>
+        <tr><td>G15.3</td><td><b>no tournament</b><br/>(3 parallel lanes, complement)</td><td>— lanes A access · B data · C tests merged; 30 review findings</td><td>First-build designs the review replaced: the master token in the bookmarklet; a per-address limiter that throttled everyone. Lane branches <code>wip/g15.3-*</code> kept.</td></tr>
+        <tr><td>G16</td><td><b>no tournament</b><br/>(Open / complement)</td><td>— 8 decisions the Human approved in a reviewed data-model doc</td><td>No losing variant. 10 review findings closed (1 high: an unknown-locality listing bridged Manhattan and Brooklyn "100 Broadway #2" into one fold).</td></tr>
+        <tr><td>G17</td><td><b>no tournament</b><br/>(Open / complement)</td><td>— R1–R8, the Human's questionnaire</td><td>Design fossil: a <b>read-only archive</b> (the Human chose labels only, every database writable). 3 review rounds, 237 agents, 60 findings closed.</td></tr>
+        <tr><td>G18</td><td><b>no tournament</b><br/>(the method Picked directly)</td><td>— <b>hybrid</b> rules + LLM, a disagreement adopts neither (D1, the Human's questionnaire)</td><td>Rules-only and LLM-only not built. Plan review: 75 findings (42 confirmed, 32 partly, 1 refuted). Replaced in the build: the LLM-only bedroom window (6 of 6 wrong in the rehearsal → confirmation only).</td></tr>
       </table>
       <p class="legend"><b>The recurring pattern:</b> the adversarial refuter repeatedly kills the design that <i>looks</i> smartest but
         launders a dishonesty — an ungrounded confidence multiplied into a score (G8), a fabricated delivery state (G6), an
-        unknown rendered as "no" (G7), a fake precision (G11/G13). The humble, honest design keeps winning.</p>
+        unknown rendered as "no" (G7), a fake precision (G11/G13), an LLM inference passed off as a deal-breaker fact (G18). The
+        humble, honest design keeps winning.</p>
+      <p class="legend"><b>The shape since G14:</b> every generation has been a <b>complement</b> (§5 v1.3), so none ran a tournament.
+        Where a real substitute choice appeared, it went to the Human as a direct Pick: G15.2's V1 or V2, G17's read-only archive or
+        not, and G18's extraction method. Adversarial review took over the tournament's role of killing the bad design: G15.3 30 findings,
+        G16 10, G17 60, G18 75 on the plan plus a light pass on the build.</p>
     </div>
   </section>
 
@@ -212,8 +235,8 @@ flowchart TD
     <h2>View 2 · Genome &amp; governance — the concept map</h2>
     <p class="desc">Nest's constitution (<code>NORTH_STAR.md</code> <b>v1.4</b>) splits into an <b>immutable genome</b> and a
       <b>mutable phenotype</b>. Two amendments so far — I4 retired (v1.2), I3 minimized to a transparency floor (v1.4). No further
-      genome amendment through G13; the brain arc (G8+) added LLM/vision inside the v1.4 floor (M1/M3/M8), each with a logged
-      choke-point.</p>
+      genome amendment through G18; the brain arc (G8+) added LLM/vision inside the v1.4 floor (M1/M3/M8), each with a logged
+      choke-point, and the Evidence era (G14–G18) changed the phenotype only — M3/M4/M5/M7, never M1's formula or weights.</p>
     <p class="legend">
       <span class="chip imm">immutable — the gate</span>
       <span class="chip mut">mutable — where it grows</span>
@@ -236,11 +259,11 @@ flowchart TB
       direction LR
       M1["M1 · Scoring<br/>weighted_rule_v0 (default) + lean_minimal_v1 (dormant)"]
       M2["M2 · Preference learning (still deferred — brain-last)"]
-      M3["M3 · Sources + routing + LLM + vision"]
-      M4["M4 · Domain rules (NYC + commute)"]
+      M3["M3 · Sources + routing + LLM + vision<br/>+ description evidence (G18)"]
+      M4["M4 · Domain rules (NYC + commute)<br/>NYC-law flags: five boroughs only (G18)"]
       M5["M5 · Presentation / UX"]
       M6["M6 · Feature scope"]
-      M7["M7 · Schema &amp; lineage (18 tables)"]
+      M7["M7 · Schema &amp; lineage (20 tables)<br/>+ a dataset registry (G17)"]
       M8["M8 · Tech stack (OpenAI · Pillow · Google)"]
     end
     IMM --> GATE{"Constitutional gate<br/>§4 dim 0 · pass / fail"}
@@ -286,6 +309,9 @@ flowchart TD
           harness</b> that honestly reports "insufficient data". G9 then fixed the supply side (descriptions 18→105, deposit 3→56);
           G10/G12 mined the photos; G11/G13 made the visible score honest. The brain waits for its fuel — and the eval harness is the
           gate that will only wake it when the data proves lift.</p>
+        <p class="legend"><b>G18 is not the brain waking.</b> It reads the description into the fields the <i>existing</i> transparent
+          scorer already weighs (elevator, laundry, cats, …), each with its quote; <code>lean_minimal_v1</code> stays dormant and the formula
+          is unchanged. The fuel it adds is only as deep as detail capture: 72 of the 80 working listings it planned on had no description.</p>
       </div>
     </div>
   </section>
@@ -295,12 +321,15 @@ flowchart TD
     <h2>View 3 · Module architecture — the program block diagram</h2>
     <p class="desc">Isolated layers with clean seams. Above the data-layer boundary everything speaks dataclasses; below it is SQLite.
       Nodes are coloured by era. The G8–G13 brain/vision/data modules are additive — they feed the score but the LLM never emits it (I5),
-      and vision is still <b>not wired to ranking</b> (the held boundary).</p>
+      and vision is still <b>not wired to ranking</b> (the held boundary). The G15–G18 evidence modules write <b>fields</b>, never
+      scores: chips are attached after the ranking is frozen, and note evidence fills a field only with a verbatim quote, through the
+      same LLM choke point.</p>
     <p class="legend">
       <span class="chip" style="background:#1b2330;border:1px solid #3b4252;color:#c0c6d0">G0–G7 body</span>
       <span class="chip" style="background:#2a1f3a;border:1px solid #a78bfa;color:#e9ddff">G8/G9 brain &amp; data</span>
       <span class="chip" style="background:#0e2a2a;border:1px solid #2dd4bf;color:#bff5ee">G10/G12 vision &amp; cost</span>
       <span class="chip" style="background:#3a2f00;border:1px solid #f5b301;color:#ffe9a8">G13 recommend</span>
+      <span class="chip evid">G15–G18 evidence · identity · datasets</span>
     </p>
     <div class="panel"><pre class="mermaid">
 flowchart TD
@@ -312,14 +341,23 @@ flowchart TD
       SMTP["SMTP 🆕G6 (dormant)"]
     end
     subgraph web ["Presentation · web/"]
-      APP["app.py<br/>routes + two-tier nav<br/>Develop: Data·Eval·Vision·Costs"]
+      APP["app.py<br/>routes + two-tier nav + dataset chip<br/>Develop: Data·Eval·Vision·Costs·Descriptions"]
+      AUTH["auth.py 🆕G15.3<br/>one shared token · ROUTE_POLICY"]
+      CHIPS["chips.py 🆕G15<br/>tri-state chips · quote + source 🆕G18"]
+      FACTS["facts_view.py 🆕G18<br/>What we read in the description<br/>+ correct / undo"]
     end
-    SVC["services.py + data_foundation 🆕G9<br/>score · rank · dedup · capture · commute<br/>enrich_llm · vision · recommend"]
+    SVC["services.py + data_foundation 🆕G9<br/>score · rank · dedup · capture · commute<br/>enrich_llm · vision · recommend<br/>newest-wins merge 🆕G16 · human lock 🆕G18"]
     subgraph domain ["Domain"]
-      NYC["nyc_rules.py"]
-      DEDUP["dedup.py 🆕G4"]
+      NYC["nyc_rules.py<br/>tri-state high walk-up 🆕G18<br/>NYC-law flags: five boroughs 🆕G18"]
+      DEDUP["dedup.py 🆕G4<br/>+ unit-identity ladder 🆕G16"]
       SUBWAY["subway_graph.py 🆕G5"]
-      NORM["normalize.py 🆕G9<br/>canonical address · content_hash"]
+      NORM["normalize.py 🆕G9<br/>canonical address · content_hash<br/>address_key · locality 🆕G16"]
+    end
+    subgraph evidence ["Evidence · enrichment/ 🆕G15–G18"]
+      RSTAB["rentstab.py 🆕G15<br/>DHCR building list (offline)"]
+      NOTE["note_evidence.py 🆕G18<br/>rules · gates · reconciler · $0"]
+      NOTEJ["note_llm + note_jobs 🆕G18<br/>background · capped · cached"]
+      MTA["mta.py 🆕G18<br/>475 stations, offline"]
     end
     subgraph scoring ["Scoring · pluggable + eval-gated"]
       WRS["weighted_rule_v0 (default)<br/>+ shrink_fit 🆕G13 · mask 🆕G11"]
@@ -331,6 +369,7 @@ flowchart TD
       SEDET["se_detail.py 🆕G9<br/>grounded RSC/ld+json parser"]
       ROUTING["routing.py 🆕G5 (outbound_geo)"]
       LLM["llm.py 🆕G8 (outbound_llm)<br/>no scoring method"]
+      INTAKE["intake_reader.py 🆕G18<br/>negation-aware paste / capture"]
     end
     subgraph vision ["Vision · nest/vision/ 🆕G10"]
       VPROV["provider.py (outbound_vision)"]
@@ -344,13 +383,23 @@ flowchart TD
     FB["feedback.py"]
     SUGG["suggestions.py 🆕G6"]
     REPO["repository.py"]
-    DB["db.py · 18 tables"]
-    SQLITE[("SQLite nest.db + data/media/ 🆕G9.1")]
+    DB["db.py · 20 tables<br/>connect() → the active dataset"]
+    DATASETS["databases.py 🆕G17<br/>registry · one global active dataset<br/>per-request pin · no delete"]
+    SQLITE[("SQLite datasets: nest.db (archive)<br/>+ data/databases/*.db 🆕G17<br/>+ data/media/ 🆕G9.1")]
     BROWSER --> APP
+    APP --> AUTH
     APP --> SVC
     APP --> RECO
     APP -->|"attached AFTER the ranking is frozen"| PRESENT
+    APP -->|"attached AFTER the ranking is frozen"| CHIPS
+    APP --> FACTS
+    CHIPS --> RSTAB
     PRESENT --> REPO
+    SVC --> NOTE
+    SVC --> MTA
+    SVC --> INTAKE
+    NOTEJ --> NOTE
+    NOTEJ --> LLM
     APP --> vision
     APP --> scoring
     SE -->|"/capture"| APP
@@ -375,21 +424,26 @@ flowchart TD
     RECO --> WRS
     FB --> REPO
     REPO --> DB
-    DB --> SQLITE
+    DB --> DATASETS
+    DATASETS --> SQLITE
     class BROWSER,APP,SVC,NYC,DEDUP,SUBWAY,SEP,ROUTING,WRS,FB,SUGG,REPO,DB,SQLITE,SMTP,GMAPS,CAP_LINK body
     class OPENAI,LLM,LLMF,LEAN,EVAL,NORM,SEDET brain
     class VPROV,VFIN,VPRE,COSTS,PRESENT vis
     class RECO reco
+    class AUTH,CHIPS,FACTS,RSTAB,NOTE,NOTEJ,MTA,INTAKE,DATASETS ev
     classDef body fill:#1b2330,stroke:#3b4252,color:#c0c6d0,stroke-width:1.3px;
     classDef brain fill:#2a1f3a,stroke:#a78bfa,color:#e9ddff,stroke-width:1.3px;
     classDef vis fill:#0e2a2a,stroke:#2dd4bf,color:#bff5ee,stroke-width:1.3px;
     classDef reco fill:#3a2f00,stroke:#f5b301,color:#ffe9a8,stroke-width:1.5px;
+    classDef ev fill:#2a1424,stroke:#f472b6,color:#ffd6ea,stroke-width:1.3px;
     </pre></div>
     <p class="legend"><b>The brain seams (all logged, all gated).</b> <code>llm.py</code> and <code>vision/provider.py</code> mirror the
       <code>routing.py</code> choke-point — one send-time log entry, an I1 whitelist (only text / a photo), and <b>no method that can emit
       a score</b>. <code>llm_features.py</code> drops any feature whose <code>source_quote</code> isn't in the text (fail-closed);
       <code>lean_minimal_v1</code> uses confidence as a binary <i>gate</i>, never a multiplier. <code>evaluation.py</code> is the humility
-      gate. Vision writes to <code>media_vision</code> + a namespaced profile and — tested — <b>never changes a score</b>.</p>
+      gate. Vision writes to <code>media_vision</code> + a namespaced profile and — tested — <b>never changes a score</b>. G18's
+      <code>note_llm</code> goes through the same <code>llm.py</code> choke point (every attempt ledgered, failed ones too) and — tested —
+      is <b>never called</b> on start-up, a dataset switch, a backfill or a sync.</p>
   </section>
 
   <!-- ============================ FLOW ============================ -->
@@ -487,6 +541,49 @@ flowchart TD
           NOT the M2 learning brain.</p>
       </div>
     </div>
+
+    <div class="two">
+      <div class="panel">
+        <h3 class="sub-h">L · Read the listing (G18) — the description into the scored fields</h3>
+        <pre class="mermaid">
+flowchart TD
+    CAP["live DETAIL capture<br/>(this capture's own description)"] --> RUL["rule half · $0<br/>segment · lexicon · polarity guard"]
+    RUL --> REC{"reconciler"}
+    CAP -.->|"marked owed · background job · ≤50/day"| LLM["LLM half · gpt-5-mini<br/>six gates · cached by text hash"]
+    LLM --> REC
+    REC -->|"agree, or one side alone"| WR["CAS write with the verbatim quote<br/>human value always wins"]
+    REC -->|"disagree"| CF["conflict recorded · neither adopted"]
+    WR --> SCR["the SAME transparent scorer<br/>(formula, weights unchanged)"]
+    WR --> UI["breakdown · chips · Top Picks · Compare<br/>'from the listing text: …' + correct / undo"]
+    COORD["map coordinates"] --> MTA["MTA table · nearest station<br/>one-mile + five-borough guard"] --> WR
+    classDef d fill:#2a1424,stroke:#f472b6,color:#ffd6ea;
+    class CAP,RUL,LLM,WR,SCR,UI,COORD,MTA d
+        </pre>
+        <p class="legend">Held-out gold precision: rules <b>97.4%</b>, hybrid <b>100%</b>; LLM-only values written to scored fields went
+          from 7 of 14 right in the rehearsal to <b>7 of 7</b> after V6 (a deal-breaker inference now needs the rule reading). Real run
+          2026-10-08: archive 194 listings changed, working 19 — the same as the rehearsal. ≈ $0.44 for the whole generation.</p>
+      </div>
+      <div class="panel">
+        <h3 class="sub-h">M · One apartment, one key (G16) · one active dataset (G17)</h3>
+        <pre class="mermaid">
+flowchart TD
+    C2["any live capture"] --> MATCH{"stored row?<br/>URL, then StreetEasy listing ID"}
+    MATCH -->|yes| NW["newest wins per market field<br/>(by source strength)<br/>physical facts fill-only"]
+    MATCH -->|no| KEY["building by address_key<br/>(identity address + locality)"]
+    NW --> OBS[("listing_observations<br/>old → new kept")]
+    KEY --> OBS
+    OBS --> LAD{"dedup ladder"}
+    LAD -->|"same listing ID · same unit in the same building"| FOLD["fold, newest leads"]
+    LAD -->|"relist · cross-post · twin units"| ASK["a person confirms"]
+    REG["databases.json · active = one dataset<br/>every page stamps its writes"] -.->|"connect()"| C2
+    classDef d fill:#2a1424,stroke:#f472b6,color:#ffd6ea;
+    class C2,NW,KEY,FOLD,ASK,REG d
+        </pre>
+        <p class="legend">G16 on the local DB (649 listings): 410 buildings keyed, 8 split buildings merged, 150 unlinked listings
+          linked, medium suggestions 60 → 6, every active listing still displayed. G17: a write from another dataset's page gets
+          <b>409 "reload"</b>; ids never meet across datasets; there is no delete path.</p>
+      </div>
+    </div>
   </section>
 
   <!-- ============================ ROUTES ============================ -->
@@ -505,16 +602,24 @@ flowchart TD
         <tr><td>Develop · Vision</td><td><code>/develop/vision</code> (+ <code>/analyze</code> · <code>/eval</code> · <code>/mine</code> · <code>/status</code> · <code>/stop</code>)</td><td>Vision Lab (photo × engine matrix) · on-demand cached analysis · whole-library mine (spend-confirm) · background-job control</td><td>G10 · G10.1 · G12</td></tr>
         <tr><td>Develop · Costs</td><td><code>/develop/costs</code> · <code>/develop/costs/reprice</code></td><td>Estimated spend by provider/step/day · re-price from stored tokens (never rewrites history)</td><td>G12</td></tr>
         <tr><td>Develop · Inbox</td><td><code>/develop/inbox</code> (+ <code>/status</code> · <code>/ship</code> · <code>/ack</code>)</td><td>Maker inbox · "you asked → done" shipped loop</td><td>G6 · G7</td></tr>
+        <tr><td>Develop · Descriptions</td><td><code>/develop/notes</code> (+ <code>/read</code> · <code>/stop</code> · <code>/status</code>)</td><td>The note job: unread count, a cost estimate and a required confirmation before any LLM read of the active dataset</td><td>G18</td></tr>
         <tr><td>Develop</td><td><code>/fossils</code> · <code>/memory</code></td><td>Product fossils (rejected listings) · append-only decision_log viewer</td><td>G0 · I6</td></tr>
         <tr><td><b>Feedback</b></td><td><code>/suggestions/new</code> · <code>POST /suggestions</code></td><td>"Tell the maker" — mixed form (rating + tags + text); honest-by-construction confirmation</td><td>G6 · G7</td></tr>
+        <tr><td><b>Preferences</b> · Datasets</td><td><code>/preferences/databases</code> (+ <code>/switch</code> · <code>/new</code> · <code>/rename</code> · <code>/archive</code>)</td><td>One row per dataset; switch (open to Alyssa) · create / rename / archive-and-start-new (token-locked where a token is set) · no delete</td><td>G17</td></tr>
+        <tr><td>Listing facts</td><td><code>POST /listings/{id}/facts</code> · <code>/facts/undo</code></td><td>Correct a fact read from the description (yes / no / unknown); logged, undoable, rescoring that listing only; own same-origin check</td><td>G18</td></tr>
+        <tr><td>Access</td><td><code>/login</code> · <code>/logout</code></td><td>The shared access token (HMAC session cookie); every route held to <code>ROUTE_POLICY</code> by a test</td><td>G15.3</td></tr>
         <tr><td><b>Other</b></td><td><code>/welcome</code> · <code>/media/{name}</code> · <code>/listings/{id}</code> (+ feedback/reconsider) · <code>/preferences</code></td><td>Comic welcome splash · local photo serving · listing detail + feedback + revive · settings/keys</td><td>G11 · G9.1 · G0</td></tr>
       </table>
+      <p class="legend"><b>Locked since G15.3</b> (when <code>NEST_ACCESS_TOKEN</code> is set, as on Railway): <code>/develop/*</code> (except
+        Alyssa's inbox ack), <code>/dev/*</code>, <code>/export</code>, <code>POST /search</code>, <code>/search/keys</code>,
+        <code>POST /duplicates/*</code>, <code>/capture/endpoint</code>, <code>POST /capture</code>, the API docs. Alyssa's pages stay
+        open. <b>Since G17</b> every write is stamped with the page's dataset; one from another dataset's page gets <b>409</b>.</p>
     </div>
   </section>
 
   <!-- ============================ SCHEMA ============================ -->
   <section id="schema">
-    <h2>View 6 · Data model &amp; schema — 18 tables, honesty built in</h2>
+    <h2>View 6 · Data model &amp; schema — 20 tables per dataset, honesty built in</h2>
     <p class="desc">The flat <code>listings</code> table was <b>kept and evolved additively</b> (G9) with a unit-centric hybrid schema
       around it, so evolution rarely needs a destructive migration. Decisive NYC fields stay <b>tri-state</b> (NULL = unknown, never a
       favourable value).</p>
@@ -528,14 +633,21 @@ flowchart TD
         <tr><td><b>Hybrid schema</b> (G9)</td><td><code>buildings</code> · <code>units</code> · <code>listing_snapshots</code> · <code>listing_media</code> · <code>property_history</code> · <code>transit_proximity</code></td><td>Unit-centric entities + immutable snapshots (<code>raw_json</code>, dedup by <code>content_hash</code>). 481/482 rows linked to 465 units in 409 buildings; additive + idempotent + reversible.</td></tr>
         <tr><td><b>Vision</b> (G10)</td><td><code>media_vision</code></td><td>Per-image caption + features, cached by image content-hash (analyzed once per engine+model). Rolls up to <code>attributes.vision_profile</code> — <b>not</b> a scoring input.</td></tr>
         <tr><td><b>Cost</b> (G12)</td><td><code>api_usage</code> · <code>media_phash</code></td><td>Append-only spend ledger (labelled ESTIMATE, re-priceable without rewriting history) + a persisted dHash so an image is decoded once ever.</td></tr>
+        <tr><td><b>Derived signals</b> (G15.3)</td><td>no new table · <code>attributes.derived</code></td><td>Fill-only from positive evidence already stored (amenity slugs, station distance, application fee), each with provenance; a known value — even a known "no" — is never overwritten.</td></tr>
+        <tr><td><b>Identity</b> (G16)</td><td><code>building_aliases</code> · <code>listing_observations</code> + columns</td><td><code>buildings.address_key</code> (partial unique over live rows) · <code>locality</code> · <code>merged_into</code>; <code>units.provisional</code> · <code>merged_into</code>; <code>listings.se_listing_id</code>. One observation row per live capture (old → new). Additive only — merged rows are kept.</td></tr>
+        <tr><td><b>Datasets</b> (G17)</td><td>no new table · <code>data/databases.json</code></td><td>A registry of whole SQLite files, one active for everyone; per-database settings (markers, cursors, <code>dataset_uid</code>) never copied; id sequences kept disjoint across datasets.</td></tr>
+        <tr><td><b>Note evidence</b> (G18)</td><td>no new table · <code>attributes.note_evidence</code></td><td>The text read and its hash, facts, rejected readings, open conflicts, the LLM state + cache; provenance per field in <code>attributes.derived</code> (<code>listing_text</code> · <code>mta_stations</code> · <code>human</code> · <code>structured</code>, with the quote). <code>decision_log</code> events <code>note_evidence</code> · <code>correction</code>.</td></tr>
       </table>
       <p class="note">💡 <b>Tri-state honesty (load-bearing since G2).</b> Unknown fees stay <code>None</code> → shown "unverified", never
         earn a "no-fee" credit, never pass a positive filter. G11 then <b>masked unknown dimensions from the fit denominator</b> (stop
         penalizing by what we don't know); G13 replaced raw masking with <b>weak Bayesian shrinkage</b> so a thin "1 satisfied / 1 known"
-        no longer reads a fake 100 — a literal 100 is now structurally unreachable.</p>
-      <p class="note priv">🔒 Her listings, preferences, and feedback live only in the local <code>data/nest.db</code> (Railway keeps it on
-        a volume via <code>NEST_DATA_DIR</code>; prod ≈ 619 listings / 828 vision analyses / 4444 scores). Maps, LLM, vision, and maker
-        email reach out — each logged, each sending only what it needs.</p>
+        no longer reads a fake 100 — a literal 100 is now structurally unreachable. G15 carried tri-state to the chips (a "?" never reads
+        "no"); G18 lets a <b>stated</b> negative count ("No elevator") while a missing mention stays unknown, and made the high walk-up
+        deal-breaker tri-state — it read "Clear" on 634 of 677 archive listings we knew nothing about.</p>
+      <p class="note priv">🔒 Her listings, preferences, and feedback live in local SQLite datasets (<code>data/nest.db</code> = the
+        Jul–Oct archive, plus <code>data/databases/*.db</code> since G17); Railway keeps its data on a volume via
+        <code>NEST_DATA_DIR</code> (778 listings in the pre-G18 copy of 2026-10-08). Maps, LLM, vision, and maker email reach out — each
+        logged, each sending only what it needs.</p>
     </div>
   </section>
 
@@ -545,7 +657,81 @@ flowchart TD
     <p class="desc">The §7 entries, newest first (full dossiers in <code>EVOLUTION_LOG.md</code> + <code>evolution/</code>). All
       generations are merged on <code>main</code>; git history is the tamper-evident backing store (I6).</p>
 
-    <div class="ver tip"><h3>G14 — Vision → product surfaces: honest photo discernment <span class="st win">tip · <code>68f2970</code></span></h3>
+    <div class="ver tip"><h3>G18 — Read the listing: grounded evidence from the description into the scored fields <span class="st win">tip · <code>ca9739f</code> · deployed 2026-10-08</span></h3>
+      <div class="meta">Open / complement (no tournament; the hybrid method Picked directly by the Human, D1) · plan review 75 findings · light build review (V1–V6) · <b>1,394</b> tests (+691) · LLM ≈ <b>$0.44</b> of a $20 budget · parent G17</div>
+      <ul>
+        <li><b>The gap:</b> many scored dimensions read "unknown" — elevator, laundry, cats — although the listing's own Note states
+          them; Nest stored the text and never read it. G18 reads it twice: a <b>$0 rule half</b> (segmenter, lexicon, polarity guard)
+          and an <b>LLM half</b> in a background job after each live detail capture. Agree → adopted; disagree → a recorded conflict,
+          <b>neither adopted</b>. Every value carries its verbatim quote, shown wherever the value is shown; a stated negative counts, a
+          missing mention stays unknown; a value Alyssa sets always wins, in every writer. Subway from map coordinates via an offline
+          475-station MTA table.</li>
+        <li><b>Two I2 corrections the Human approved:</b> the high walk-up deal-breaker read <b>"Clear"</b> when nothing was known
+          (79/80 working, 634/677 archive) — now "could not verify"; and NYC-law flags fire only in the five boroughs (29% of the
+          archive's descriptions are New Jersey). Listing #4013 ("6th floor walk up. No elevator.") had been 77.5 "Strong" and
+          Top-Pick eligible; it is now blocked, with the quote on the line. The scorer's formula and weights did not change.</li>
+        <li><b>Measured:</b> held-out gold precision rules <b>97.4%</b> / hybrid <b>100%</b> (lexicon frozen before the held-out split was
+          read). The rehearsal caught the LLM's weak spot — LLM-only values written to scored fields <b>7 of 14 right</b>, all 6 bedroom
+          windows wrong, each a false "Clear" — and V6 cut it to <b>7 of 7</b> (a deal-breaker inference needs the rule reading). Real
+          run 2026-10-08: archive 194 listings changed, working 19; on production the start-up pass gave 204 listings data (as reported
+          by the deploy session).</li>
+        <li><b>Open:</b> capture depth is now the binding constraint (72 of the 80 working listings it planned on had no description);
+          production's 177 descriptions not yet LLM-read (≈ $0.25, the locked maker button); the D15 audit report. The Human kept New
+          Jersey listings in Top Picks.</li>
+      </ul>
+    </div>
+
+    <div class="ver evid"><h3>G17 — Several databases: one global active dataset, chosen in the app <span class="st merged">merged · <code>b207097</code> · deployed 2026-10-08</span></h3>
+      <div class="meta">Open / complement · 3 adversarial rounds (103 + 84 + 50 agents, 60 findings closed, round-3 fixes mutation-checked 18/18) · <b>703</b> tests (+126) · $0 · extension 1.3.0 · parent G16</div>
+      <ul>
+        <li><b>Why:</b> Alyssa's budget may have changed, so the July–October listings may be stale — but they must not be deleted (I6).
+          A registry <code>data/databases.json</code>, one global active dataset resolved inside <code>db.connect()</code>,
+          create / rename / switch / archive-and-start-new — and <b>no delete path</b>. Every page names its dataset; a write from
+          another dataset's page gets 409; ids never meet across datasets. Applied locally 2026-10-05: "Archive · Jul–Oct 2026" (677) +
+          a fresh "Working · from Oct 2026".</li>
+        <li><b>Observed after ship:</b> on 2026-10-06 "Archive and start new" was pressed on the working dataset and the switch reverted
+          6 seconds later, but the rename was not — so the active dataset (109 listings) is labelled <b>"Archive · until Oct 2026"</b> and
+          an empty third dataset remains. A label issue for the Human, plus a question: should the one-click archive ask first?</li>
+      </ul>
+    </div>
+
+    <div class="ver evid"><h3>G16 — Unit identity: one key per apartment, newest wins per field <span class="st merged">merged · <code>f91caab</code> · deployed 2026-10-08</span></h3>
+      <div class="meta">Open / complement · 8 decisions the Human approved in a reviewed data-model doc · 1 adversarial reviewer, 10 findings closed · <b>577</b> tests (+32) · additive schema · $0 · parent G15.3</div>
+      <ul>
+        <li><code>address_key</code> = identity address + locality (unknown → empty, never a guess); a listing with no unit gets its own
+          provisional unit; every live capture writes an observation row; <b>newest wins by source strength</b> for market fields while
+          physical facts stay fill-only with conflicts shown. A dedup ladder in which <b>only a shared StreetEasy listing ID folds on its
+          own</b> — relists, cross-posts and twin units are suggestions a person confirms.</li>
+        <li>Local DB (649): 410 buildings keyed, 8 split buildings merged, 43 listings off shared blank units, 150 linked, 16 junk rows
+          retired by status, medium suggestions 60 → 6, every active listing still displayed. Found on the way and left alone: the
+          Top Picks "new this week" boost has <b>never fired</b> (the <code>Listing</code> dataclass carries no
+          <code>first_seen_at</code>).</li>
+      </ul>
+    </div>
+
+    <div class="ver point"><h3>G15.3 — Hygiene patch: lock the maker's tools, feed stored evidence to the scorer, hermetic tests <span class="st merged">merged · <code>cee1da6</code> · deployed 2026-10-01</span></h3>
+      <div class="meta">Open / complement · 3 parallel lanes + integration + review (30 findings) · <b>550</b> tests · parent G15</div>
+      <ul>
+        <li>One shared <code>NEST_ACCESS_TOKEN</code> locks the maker and money/key routes (Alyssa's pages stay open; extension 1.2.0
+          sends it); fill-only derived signals with provenance (102 listings gained data locally, <code>known_dims</code> 1-of-9 615 →
+          514); fake "rental" units fixed; a hermetic conftest; a daily Google cap (1000); the reason-mention matcher rewritten. Two
+          incidents recorded honestly: a review agent deleted the local DB (restored), and a reviewer's extension wrote listing #778
+          into production (retirement pending for the Human).</li>
+      </ul>
+    </div>
+
+    <div class="ver evid"><h3>G15 — See it and know it: list-page photos + honest tri-state chips (with G15.1, G15.2) <span class="st merged">merged · <code>545aec8</code></span></h3>
+      <div class="meta">Open / leaf + G15.2 build-both → <b>the Human's Pick: V2</b> (hover / tap) over V1 (button, fossil) · 43 G15-family tests · $0 read-side · parent G14 + G14.1</div>
+      <ul>
+        <li>From <b>Alyssa's first maker-inbox note</b>: photos on the list cards, and elevator / laundry / pet / rent-stabilized at a
+          glance. Card carousels with a truthful <code>n / N</code>; four <b>tri-state</b> chips where a "?" never reads "no"; a $0
+          DHCR building-level signal that never writes the unit field the scorer reads. Honest at ship: the chips read "?" almost
+          everywhere — the right reading of thin data, and the gap G15.3 and G18 went after.</li>
+        <li>Deployed (2026-07-17) <b>before</b> it was committed (2026-07-19) — recorded as such.</li>
+      </ul>
+    </div>
+
+    <div class="ver evid"><h3>G14 — Vision → product surfaces: honest photo discernment <span class="st merged">merged · <code>68f2970</code></span></h3>
       <div class="meta">Open / complement-leaf (<b>no tournament</b>) · design merged from 3 architect forks · independently tester-verified (7-lens / 39-agent adversarial sweep) · <code>test_g14.py</code> 18/18 · <b>$0</b> · parent G13</div>
       <ul>
         <li><b>The binding red-line HELD — and was independently verified.</b> Vision must never touch the fit score or the ranking.
@@ -746,13 +932,25 @@ flowchart TD
     </div>
 
     <div class="panel">
-      <h3 class="sub-h">Standing backlog — candidate directions for G15+</h3>
+      <h3 class="sub-h">Standing backlog — candidate directions for G19+</h3>
       <p class="legend">
-        • <b>Close G14's open honesty items</b> — the fabricated caption "…" (76 of 112), single-source <code>shown</code>/<code>gaps</code>, and pin the unpinned honesty guards with regression tests (today a regression would ship green).<br>
-        • <b>Decide the vision weight model</b> — either reintroduce it behind a <b>confidenced / multi-engine</b> vision setup (the recorded revival gate), or leave it fossilized. Do <i>not</i> calibrate the anchors until there is a signal on the other end.<br>
-        • <b>Wire vision + transit into fit COVERAGE</b> — carefully, via the G8 eval-harness humility test — so the honest fit gains real breadth and the top-N genuinely sharpens. <i>(This is the first time vision would cross into the score — the red-line held through G14, so this is a deliberate, gated crossing, not a drift.)</i><br>
-        • <b>Preference elicitation (M2)</b> — the preference-learning brain that finally consumes the text + vision data and plugs into the G13 recommendation seam.<br>
-        • <b>Gather reactions</b> — like/reject a set so the eval harness has comparison pairs (only then can the dormant G8 brain be measured, and woken if it lifts).<br>
+        • <b>Capture depth — now the binding constraint.</b> G18 can only read descriptions that were captured; 72 of the 80 working
+          listings it planned on were search-card stubs with none. Each detail capture now counts at once (rules synchronously, the LLM in
+          the background). The Human's <code>tools/link-opener</code> is the lever (untracked in the tree today).<br>
+        • <b>For the Human, from G16–G18:</b> relabel the active dataset (it reads "Archive · until Oct 2026") and decide whether
+          "Archive and start new" should ask first; the LLM read of production's 177 descriptions (≈ $0.25); the D15 audit report; whether
+          a weight change made on a later-retracted reading should be reverted; anonymous dataset switching on the public hub, if a second
+          dataset is ever created there; retiring production listing #778 (G15.3).<br>
+        • <b>Small known defects:</b> the Top Picks "new this week" boost has never fired (G16 finding); <code>sources/paste.py</code>
+          OverflowError on a huge number (G17 finding); vision readings are per dataset, so a re-captured listing is analysed again.<br>
+        • <b>G14's honesty items:</b> pin the unpinned honesty guards with regression tests; single-source <code>shown</code>/<code>gaps</code>.
+          The caption "…" over-claim (76 of 112) needs a re-check on live captions: every commit of <code>_tidy_caption</code> since
+          <code>68f2970</code> compares against the engine's 300-char cut, and no commit held the <code>&lt; 280</code> heuristic the
+          tester measured.<br>
+        • <b>Decide the vision weight model</b> — reintroduce it only behind a <b>confidenced / multi-engine</b> vision setup (the recorded revival gate), or leave it fossilized.<br>
+        • <b>Wire vision + transit into fit COVERAGE</b> — via the G8 eval-harness humility test. <i>(Vision crossing into the score would be a deliberate, gated crossing; the red-line has held through G18.)</i><br>
+        • <b>Preference elicitation (M2)</b> and <b>gather reactions</b> — the brain still waits for comparison pairs.<br>
+        • <b>Ops:</b> migrate <code>railway.toml</code> before Railway drops config-as-code on <b>2026-12-01</b>; refresh <code>docs/OPERATIONS.md</code> §9 (it still says G17 is not deployed).<br>
         • <b>Enrichment depth</b> — per-BBL DHCR join, HPD "show-the-bad", NYC Open-Data; surface this dashboard under Develop.</p>
     </div>
   </section>

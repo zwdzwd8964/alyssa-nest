@@ -1419,3 +1419,335 @@ Conventions:
     off fake units, 778 re-scored; smoke test green (Alyssa's pages open, maker tools and `/export` locked,
     untokened captures refused). Retiring #778 is pending: the lead agent's remote write was refused by
     the session's safety classifier, so the Human runs it (design doc §7.2).
+
+---
+
+### G16 — Unit identity: one key per apartment, newest wins per field, history kept
+
+- **Generation ID:** G16
+- **Parent version(s):** G15.3 (`cee1da6`) → lineage `…→G15→G15.3→G16`. Built 2026-10-01 in a temporary
+  worktree; **committed `f91caab` on 2026-10-05** on `feat/g16-unit-identity`, at the Human's instruction.
+- **Child variants:** none competing. **Open / complement**, no tournament (§5 v1.3): the pieces fix one
+  data layer and accumulate on one spine. The design was reviewed as a Claude Docs page, "Nest Data Model
+  Review" (private; the Human holds the link), with diagrams of the tables, the capture flow and the
+  duplicate ladder; the Human approved all eight decisions there. Record: `evolution/G16-unit-identity.md`.
+- **Mutation description (§5 data + domain; M7 additive schema, M3 capture, M5 two pages):**
+  - *Identity (`normalize.py`, `data_foundation.py`).* `address_key = '<identity address>|<locality>'`,
+    empty when either part is unknown; the integer id stays the primary key. `identity_address` collapses
+    unit words and ordinals; `canonical_address` is unchanged because the DHCR dataset is keyed on it.
+    `locality` reads an address slug, else the neighborhood, and is `''` (never a guess) when unknown. A
+    listing with no unit number gets its own provisional unit (`~<listing id>`), never the building's
+    shared blank unit.
+  - *Schema (additive only):* `buildings.locality` / `address_key` (partial unique index over live rows) /
+    `merged_into`, `units.provisional` / `merged_into`, `listings.se_listing_id`, new tables
+    `building_aliases` and `listing_observations`. The G15.3 code runs on a G16 database.
+  - *Capture:* a row is matched by URL, then by StreetEasy listing ID. Every live capture stamps seen times
+    and writes one observation row (held rent, an unapplied card price as `seen_rent`, old → new values).
+    **Newest wins by source strength** for market fields (rent, no-fee, fees, deposit); a search card may
+    replace only a rent a search card set. Physical facts (beds, size, baths, floor, stabilization) are
+    fill-only; a newer disagreeing value goes to `attributes.conflicts` and is shown.
+  - *Duplicates (`domain/dedup.py`):* a ladder — same listing ID → one ad (the only automatic fold); a
+    different locality or a different known unit → different; same unit in the same building → one
+    apartment, newest leads; everything else (relist, cross-post, twin units) is a **suggestion a person
+    confirms**. Every pair is judged before anything folds; a fold never holds two known-different listings.
+  - *Pages:* an evidence table per pair on the Duplicates page; "How this listing changed" on the detail page.
+  - *One-time migration* (`run_g16_migration`, marker `g16_unit_identity`): a safety backup first, one
+    transaction, a `dry_run` mode; the 16 not-a-listing rows retired the Human's G15.3 way (status
+    `rejected` + a `reject` event + `decision_log`, no `apply_feedback`, so no preference weight moves).
+- **Mode:** Open / complement. North Star v1.4, no amendment. **Boundary:** the scorer is untouched; a fit
+  moves only where a newer rent replaced an older one.
+- **Scores (§4):** Gate **PASS**.
+  - *I2:* nothing possibly real is hidden. Without a unit number only a shared StreetEasy listing ID folds
+    on its own, and a fold is presentation only (every member is still listed under its card). A
+    disagreeing physical fact is shown as a conflict, never overwritten.
+  - *I6:* nothing deleted. Merged buildings and units keep their rows (`merged_into`), price history is
+    copied rather than moved, the emptied blank units are kept, the junk rows are retired by status.
+  - *I7:* the eight design decisions are the Human's; every non-ID match waits for a person.
+  - No numeric tournament total (there was no tournament).
+- **Measured (fresh copy of the local DB, 649 listings, 2026-10-01; design doc §4):**
+  - Seen times seeded 150; listing IDs filled 165.
+  - Buildings keyed 410; split buildings merged 8.
+  - 43 listings moved off shared blank units (17 history rows copied, 0 unattributable).
+  - Unlinked listings linked 150 (0 left); not-a-listing rows retired 16; backfill observations 633.
+  - Folds / medium / low suggestions **4 / 6 / 107** (before: 4 / 60 / 107).
+  - Every active listing still displayed (633 in 628 rows); `integrity_check` ok, 0 foreign-key violations.
+  - The four cases named in the review landed as predicted (relist, twin units, cross-post, and "two
+    apartments; a person decides" for two ads posted together at $1,550 and $1,730).
+- **Review:** one independent adversarial reviewer (no network, scratch databases only) reproduced **10
+  findings — 1 high, 1 medium-high, 4 medium, 1 low-medium, 3 low** — all closed, each with a regression
+  test that fails on the unfixed path. The high one: a listing of unknown locality bridged "100 Broadway #2"
+  in Manhattan and in Brooklyn into one fold (fix: a same-unit fold needs the same building, and pairs are
+  judged before folding). Full table in the design doc §6.
+- **Tests:** `tests/test_g16.py` **32**. Full suite **577 passed, 5 skipped** (baseline 545).
+- **Selection result:** **survived.** Applied to the local `data/nest.db` on 2026-10-01 (its
+  `decision_log` migration entry, 21:39 UTC, matches the counts above; backups `data/nest.db.pre-g16.bak`
+  and `data/backups/nest.pre-g16-20261001-213908.db`). Landed on `main` and deployed with G17 and G18 on
+  2026-10-08 — see the landing note after G18.
+- **Fossil status:** living. No variant lost, so no fossil.
+- **Dependencies / cost:** no new dependency; additive schema only; $0 (no outbound call).
+- **Left open at ship (design doc §6–§7):**
+  - Whether a search card can show a net-effective price where the detail page shows the gross rent; if
+    so, card-over-card newest-wins could flip between the two (a detail-set rent is never replaced).
+  - `recommend.py`'s "new this week" boost reads `listing.first_seen_at`, which the `Listing` dataclass never
+    carries, so the boost **has never fired**; fixing it would change Top Picks, which G16 does not touch.
+  - Locality coverage is a hand-kept name list; a new area resolves to unknown (which never merges by key).
+- **Human notes:**
+  - *Origin (2026-10-01):* after capturing again into a local instance, the Human asked that apartments stop
+    repeating: "use the address (including the unit number) as each entity's key, and for repeats take the
+    newest"; for same-address rows with no unit number, compare capture time, price, size and the like.
+  - *The eight decisions (2026-10-01):* the key = canonical address + unit + locality; only a shared listing
+    ID merges on its own; relist = seen times do not overlap and rent within 15%; cross-post = live together,
+    different brokers, rent within 3.5%; newest wins for market fields, physical conflicts shown; retire the
+    16 junk rows by status; local first, production in a separate approval; ship as G16, not a G15.x patch.
+- **Next-generation recommendation:** *as recorded at build:* land on `main`, then production in a separate
+  approval. *What actually came next* was G17, from a new need (Alyssa's budget), not from this list.
+
+---
+
+### G17 — Several databases: one global active dataset, chosen in the app
+
+- **Generation ID:** G17
+- **Parent version(s):** G16 (`f91caab`) → lineage `…→G15.3→G16→G17`. Branch `feat/g17-multi-database`:
+  feature `08a455f`, then three review rounds `963a685` → `f4dbb5a` → **`b207097`** (all 2026-10-05).
+- **Child variants:** none competing. **Open / complement**, one new capability on one spine, no tournament
+  (§5 v1.3). Design + record: `evolution/G17-multi-database.md` (§1–§5 the approved design, kept as
+  approved; §6–§10 the record).
+- **Mutation description (§5 data + UX; M7 storage, M5, M3 capture):**
+  - *Storage:* a registry `data/databases.json` (`[{id, label, file, …}]` + `active`); new databases under
+    `data/databases/`; `nest.db` becomes the archive **in place** (no copy, no move). No registry = one
+    database, exactly the old behaviour; `NEST_DB_PATH` pins one database and turns switching off (tests,
+    demos). Photos, the DHCR dataset, backups and keys stay shared.
+  - *One choke point:* `db.connect()` resolves `db.active_path()`; `pinned()` fixes the database per request
+    (`pin_dataset` middleware) and per vision job, so a request in flight finishes where it started.
+  - *Lifecycle:* create (preferences + settings copied from the active database, per-database markers and
+    cursors never copied), rename, switch (job guard + the G15.3/G16 migrations with dataset-named backups +
+    a `decision_log` entry in **both** databases), and one-click "Archive and start new". **No delete path.**
+  - *Id hygiene:* the `listings` / `suggestions` / `listing_media` sequences of a dataset that becomes active
+    are raised to at least 1,000 above every other dataset's highest id, so ids never meet across datasets
+    (they climb ~1,000 per switch, as designed).
+  - *Stale-page safety:* every page stamps its writes with its dataset (`?_ds=` / `X-Nest-Dataset`); a write
+    from another dataset's page gets **409 "reload"**; a listing outside the active dataset gets a 404 page
+    that says so. A route inventory test fails when a new write route is neither guarded nor exempted by name.
+  - *Captures:* the `/capture` response names the dataset; extension **1.3.0** shows it in the toast (1.2.0
+    keeps working and ignores the field); the bookmarklet and Save-As import name it too.
+  - *Pages:* Preferences → **Datasets** (open to Alyssa); a "Dataset: <label>" chip in the top navigation
+    on every page; Costs per dataset + total; Sync names its target. Hub sync pauses when the hub serves
+    another (or an unnamed) dataset until a person follows it. The Google daily cap is summed over datasets.
+  - *Runbook:* `docs/OPERATIONS.md` §9 (first use, rollback).
+- **Mode:** Open / complement. North Star v1.4, no amendment. **Boundary:** no scoring change.
+- **Scores (§4):** Gate **PASS**.
+  - *I6:* none of the July–October listings (677 when archived) is deleted — they become an archive in
+    place; there is no delete action, only relabelling; every lifecycle step takes a safety backup.
+  - *I2:* every page says which dataset it shows; a page from another dataset cannot write into the active
+    one; a missing or unreadable registry falls back to `nest.db` with a warning banner, and a moved
+    registry is reported rather than silently replaced.
+  - *I7:* every switch is logged in both databases with who switched (the maker or a visitor).
+  - *I3:* no new outbound call. *I8:* English.
+  - No numeric tournament total (there was no tournament).
+- **Review:** the Human asked for **more adversarial self-testing than usual**. Three rounds, 60 findings
+  closed, each with a regression test (`test_g17_review.py`, `test_g17_round2.py`, `test_g17_round3.py`):
+
+  | Round | Agents | Raised / survived two verifiers | Fixed | Highest |
+  | --- | --- | --- | --- | --- |
+  | 1 (concurrency, data safety, security, integration, UX, tests) | 103 | 48 / 47 | 20 | high: a page left open across a switch could reject a different apartment (ids restarted at 1) |
+  | 2 (mutation-check of round 1, regressions, real browser, real-data rehearsal + rollback) | 84 | 39 / 38 | 20 | 5 medium: a stale Datasets page could archive the wrong dataset; `form.submit()` skipped the stamp |
+  | 3 (closing pass) | 50 | 23 / 23 | 20 | all low; round 3's 18 fixes mutation-checked, 18/18 killed |
+
+  One more race closed while testing round 3: a vision job queued behind an archive could start between the
+  archive's create and its activation; a job now never starts while a switch or archive is under way.
+- **Tests:** **703 passed, 5 skipped** (G16 baseline 577; G17 adds 126).
+- **Selection result:** **survived.** Applied locally on 2026-10-05 at 20:52 UTC (the `decision_log` of both
+  databases records it): `nest.db` relabelled **"Archive · Jul–Oct 2026"** (677 listings); a new **"Working
+  · from Oct 2026"** created with 12 preferences and 27 settings copied, and made active. Backups
+  `data/nest.db.pre-g17-apply-20261005-165230.bak` and the archive's own safety backup. Landed on `main` and
+  deployed with G16 and G18 on 2026-10-08 — see the landing note after G18.
+- **Fossil status:** living. The Human's rejected option — a **read-only archive** — is recorded here as a
+  design fossil: they chose labels only, every database writable, roles swappable (R4).
+- **Dependencies / cost:** no new dependency; $0. Extension 1.3.0 (a reload of the unpacked extension).
+- **Left out deliberately (design doc §9):** sharing vision readings across datasets (a listing captured
+  again into a new dataset is analysed again, a cost); a delete action (I6); real-browser runs of extension
+  1.3.0 and of the 1.2.0 Alyssa still has installed (node harness only); `sources/paste.py` raises
+  OverflowError on a 400-digit "bed" count (found in round 3, older than G17).
+- **Observed after ship (recorder, read-only, from the local `decision_log` and registry):** on
+  **2026-10-06 at 15:00:59 UTC** "Archive and start new" was pressed on the working dataset — it was
+  relabelled **"Archive · until Oct 2026"** and an empty **"Working · from Oct 2026 (2)"** was created and
+  made active — and **6 seconds later** the active dataset was switched back. The rename was not undone. So
+  on 2026-10-09 the dataset Nest uses and captures land in (109 listings, the G18 working set) carries an
+  **archive label**, and the empty third dataset remains. The log says "the local user" and not who. Nothing
+  is wrong with the data; the label now misdescribes the active dataset on every page's chip (an I2
+  presentation issue), and the one-click archive has no confirmation step. **For the Human:** relabel, and
+  whether "Archive and start new" should ask first.
+- **Human notes (2026-10-05):**
+  - *Origin:* Alyssa's budget may have changed, so the 649 listings captured July–October under the old
+    criteria may no longer be useful; they must not be deleted. Archive them, start fresh, choose in the app.
+  - *Decisions (questionnaire):* ONE global active database (a switch changes it for everyone); captures
+    write into the active database and the toast names it; "archive" / "working" are labels only; Alyssa can
+    switch too; the navigation always shows the active name; a new database copies preferences + settings,
+    then the Human edits the budget.
+  - *Left open at ship (design doc §10):* before a production deploy, decide whether anonymous switching on
+    the public hub needs the token or a rate limit, and check disk headroom for archive backups. The first is
+    not recorded as decided. On production today there is one database, and creating a second needs the
+    token (§3.4), so a visitor has nothing to switch to; the question returns if a second dataset is ever
+    made there.
+- **Next-generation recommendation:** *as recorded:* land, then production in a separate approval. *What
+  actually came next* was G18, from the Human's 2026-10-06 observation that the Notes already state what
+  the scorer reads as unknown.
+
+---
+
+### G18 — Read the listing: grounded evidence from the description into the scored fields
+
+- **Generation ID:** G18
+- **Parent version(s):** G17 (`b207097`) → lineage `…→G16→G17→G18`. Branch `feat/g18-note-evidence`: 14
+  code commits on `b207097` (S2 `e7c15d0` … V6 `7ce345f`, 2026-10-07/08), then the record **`ca9739f`**.
+  Built in a separate worktree; every development run pinned to scratch copies, never `data/`.
+- **Child variants:** none competing. **Open / complement**, one new capability on the spine, no tournament
+  (§5 v1.3). The extraction *method* was a substitute choice (rules vs. LLM vs. hybrid) that the Human
+  **picked directly** in a questionnaire (D1: hybrid) instead of running a tournament — recorded as such, no
+  scores invented. Design + record: `evolution/G18-note-evidence.md` (local Chinese companion, gitignored).
+- **Mutation description (§5 data + domain; M3, M4, M5; brain-adjacent, the scorer untouched):**
+  - *The rule half, $0* (`enrichment/note_evidence.py`, stdlib only): a specified segmenter, a per-target
+    lexicon (positive / negative / hedge / scope / false-friend cues), a polarity guard, typed coercion.
+    Targets: elevator + floor, laundry, subway, broker / application fee, deposit, cats, natural light,
+    dishwasher, rent-stabilized, bedroom window, ground floor on a busy street; utilities and other move-in
+    fees for display only.
+  - *The LLM half* (`note_llm.py`, `note_jobs.py`): `gpt-5-mini` through the `sources/llm.py` choke point,
+    six gates, a cache on `(text_hash, PROMPT_VERSION, model)`, a durable per-row state, a background job
+    after each live detail capture (≤ 4,000 characters, ≤ 50 per day per dataset) and a confirmed maker
+    button. **Never** on deploy, start-up, dataset switch, backfill or sync (tested: zero calls).
+  - *The reconciler (D1):* rule and LLM agree → adopted; they disagree → a recorded conflict, **neither
+    adopted**; a deal-breaker inference (the bedroom window) needs the rule reading.
+  - *The write path* (`data_foundation.apply_note_evidence`): fills only with a verbatim quote; a more
+    specific Note may upgrade a *derived* value (old value kept); a real contradiction keeps the existing
+    value and shows a conflict; a compare-and-swap write; a **human value always wins in every writer**
+    (G15.3 derivation, G16 capture merges and search-card merges gained the same guard).
+  - *Subway from coordinates* (`enrichment/mta.py` + a vendored 475-station MTA table, checksum pinned):
+    the G15.3 walk rule, a one-mile and a five-borough guard.
+  - *Two domain-rule corrections, both I2 fixes the Human approved:* `is_high_walkup` is tri-state — the
+    high walk-up deal-breaker no longer reads "Clear" when nothing is known (it did on 79/80 working and
+    634/677 archive listings); NYC-law flags fire only inside the five boroughs (29% of archive descriptions
+    are New Jersey, where a 1.5-month deposit is lawful).
+  - *Negation-aware intake* (`sources/intake_reader.py`, used by `paste.py`, `streeteasy.py`, `capture.py`):
+    "No elevator" no longer reads as an elevator, "not rent stabilized" no longer as stabilized.
+  - *What Alyssa sees:* the evidence ("from the listing text: '…'") on the breakdown, chips, Top Picks and
+    Compare; a "What we read in the description" panel with highlighted spans; a correction control (yes /
+    no / unknown) on every read fact, logged and undoable. Routes `/develop/notes` (+ `read`, `stop`,
+    `status`, locked) and `POST /listings/{id}/facts` (+ `undo`, public, same-origin checked).
+  - *Versions and rollback:* `RULES_VERSION = 4` (a bump re-runs the one-time pass and re-gates cached LLM
+    output at $0), `PROMPT_VERSION = 1` (a bump never re-reads on its own);
+    `scripts/retract_note_evidence.py` (dry run by default) and the `note_evidence_llm` switch.
+- **Mode:** Open / complement. North Star v1.4 + `DATA_COLLECTION_NORTH_STAR.md`, no amendment.
+  **Boundary:** `shrink_fit`, `MIN_COVERAGE`, `MIN_CONFIDENT` and the preference specs are unchanged; a fit
+  moves only because stored evidence now reaches a dimension that read unknown. **Vision still does not
+  score** (INV-1/INV-2 untouched — this generation reads text only).
+- **Scores (§4):** Gate **PASS**.
+  - *I2:* every value carries a verbatim quote from the listing's own text; a missing mention stays
+    unknown, never "no"; explicit negatives count (D2); the high walk-up "Clear" over-claim is gone; a
+    keyless Nest says "AI reading not available here" rather than promising a pending read.
+  - *I3:* every LLM attempt, failed ones included, is logged and ledgered; spend is bounded per day.
+  - *I5:* the quote is shown next to the value on every surface that shows the value.
+  - *I6:* `decision_log` is the one history of every fill, upgrade, retraction and correction; rollback is a
+    logged retraction, not a file restore.
+  - *I7:* a value Alyssa sets is never refilled by any writer.
+  - *Measured fidelity — the gold set (D17, D22; real set local in `data_test/g18/`, never committed;
+    held-out sealed until the lexicon froze at `2e6b51b`, seed 18):* held-out precision **rules 97.4%
+    (38/39), hybrid 100% (41/41)**, recall 88.4% / 95.3%; dev rules and hybrid 100%. Zero wrong values on
+    walk-up/elevator, laundry, cats and floor in every mode. The one held-out rule error (A431's application
+    fee) was recorded, not tuned; the hybrid turns it into a conflict.
+  - No numeric tournament total (there was no tournament).
+- **Review:**
+  - *Of the plan (2026-10-06, design doc Appendix A):* five independent lenses, each finding attacked by a
+    separate skeptic — **75 findings: 42 confirmed, 32 partly confirmed, 1 refuted**; all 74 upheld were
+    folded into the design (among them: the human lock lived only in G18 and other writers would have
+    refilled her corrections; 29% New Jersey; a gold set that leaked into rule design).
+  - *Of the build:* the Human asked for a **light** check ("enough to confirm it runs") instead of D19's
+    until-dry rounds. It ran as verification stages on scratch copies: INTEGRATE, V1 (the spot-check rulings,
+    lexicon frozen), V2 (hybrid gate), **V3 a rehearsal with real LLM readings** — LLM-only values written to
+    scored fields were right **7 of 14**; the worst finding, all 6 LLM-only bedroom windows wrong, each a false
+    "Clear" on the no-window deal-breaker — **V4 a light review** (20 listings spot-read, 0 wrong facts; one
+    must-fix: negation *after* the cue), then fixes V5 (`c5b95fe`, `0412c5c`, mutation checks 16/16) and V6
+    (`7ce345f`, RULES_VERSION 4, mutation checks 10/10). After V6, **LLM-only values written: 7 of 7 right.**
+  - *Left open by design:* utilities strings (unscored); an LLM dissent can turn a right rule reading into
+    unknown (#71 laundry — D1's recall cost); two pre-existing items outside G18.
+- **Tests:** baseline 708 on `b207097` → **1,394 passed, 5 skipped, 0 failed** on `7ce345f` (286 s). G18
+  adds **691** tests in seven files (`test_g18_rules.py` 447 with 259 committed synthetic cases,
+  `test_g18_domain.py` 89, `test_g18_ui.py` 45, `test_g18_mta.py` 38, `test_g18_apply.py` 36,
+  `test_g18_llm.py` 26, `test_g18_gold.py` 10). No pre-G18 assertion weakened. Pins: rules, gold rules,
+  gold hybrid, prompt and the MTA checksum. `test_g18_gold.py` **fails** without the private gold set
+  (`NEST_SKIP_PRIVATE_GOLD=1` elsewhere). *Recorder's own run* (2026-10-09, `main` = `ca9739f`, the main
+  tree): **1,399 passed, 0 failed, 0 skipped** (596 s, the same deprecation warning) — the five the build
+  worktree skipped for lack of on-disk captures ran and passed here.
+- **Measured — the real run (2026-10-08 06:20–06:34 UTC, after the commit; `decision_log` + `api_usage` of the
+  local databases):**
+  - *Working (109 listings):* **19 listings gained or changed data**; LLM read all 13 descriptions.
+  - *Archive (677):* **194 listings changed**; LLM read 117 descriptions; 9 commercial ads skipped.
+  - Both match the rehearsal exactly. Rehearsal detail (design doc §4): #4013 ("6th floor walk up. No
+    elevator.") is now **blocked** with the quote on the deal-breaker line; #4070 drops from 86.7 "Strong"
+    to 50.4 "Fair" (laundry "1.5 blocks away") and leaves Top Picks; #4071 becomes Top Pick #4 with "confidence
+    includes an inferred fact: cats, from 'pet friendly'"; archive 184 score changes (20 thin → confident), 90
+    subway fills, red-flag listings 7 → 7 (no NYC flag on New Jersey fees). "Could not verify" now reads on
+    the high walk-up for 103 of 109 working and 621 of 677 archive listings — the honest state of the data.
+  - **LLM spend ≈ $0.44 of the Human's $20 budget**, 0 failed calls: gold evaluation $0.0910 (65 calls),
+    rehearsal $0.1745 (133), real run $0.1742 (130: archive 117 at $0.1541, working 13 at $0.0201). An
+    ESTIMATE at the price table.
+- **Selection result:** **survived** — and became the local `main` at the Human's word ("make it local
+  main"); landed, pushed and deployed with G16 and G17 on 2026-10-08 (the landing note below).
+- **Fossil status:** living. Recorded design fossils: the first draft's 74 upheld plan findings (Appendix A,
+  what the draft got wrong); the LLM-only bedroom-window adoption (rehearsal R1, replaced by
+  "confirmation only"). No branch fossil.
+- **Dependencies / cost:** no new package; a vendored MTA table (source, date, licence and sha256 in its
+  header). LLM ≈ $0.005 per future detail capture, capped at 50 automatic reads per day per dataset.
+- **Human notes:**
+  - *Origin (2026-10-06):* many scored dimensions still read unknown — elevator, subway, laundry — although
+    the listing's Note often states them; the system stored the Note and never read it.
+  - *Decisions D1–D24 (questionnaires, 2026-10-06):* hybrid extraction with conflicts adopting neither (D1);
+    stated negatives count (D2); full weight with the source shown (D3); "bright" / "sunny" count for light
+    (D4); "pet friendly" → cats, labelled inferred (D6); laundry "nearby" → none (D7); a Note's "rent
+    stabilized" scored as "listing says — verify with DHCR" (D8); fix the high walk-up bug (D13); a correction
+    control (D14); NYC-law flags only in the five boroughs (D21); the real gold set stays local (D22). Full
+    table in the design doc §2.
+  - *Spot-check (2026-10-07, 20 items, one overturn per batch):* **D25** — a text floor that conflicts with a
+    `3A`-style unit is unknown; **D26** — several application-type fees → their sum.
+  - *Approval (2026-10-07):* a **$20** LLM budget, a light build check, and "make it the local `main`".
+  - *After the build (2026-10-08):* New Jersey listings **stay in Top Picks** (the archive's Top Picks #1 and
+    #3 are Jersey City; rehearsal R8 had raised it as a scope question, not a defect).
+- **Open for the Human (design doc §10, as of this record):** the D15 audit report (whether to correct any
+  old value written without provenance); whether a weight change made on a later-retracted reading should be
+  reverted; production's **177 descriptions not yet LLM-read** (the locked maker button, ≈ $0.25).
+- **Next-generation recommendation:**
+  - **Capture depth is now the binding constraint.** 72 of the 80 working listings G18 planned on had no
+    description — search-card stubs — and the Notes cannot move them until their detail pages are captured
+    (the Human's `tools/link-opener`, untracked in the tree today). G18 makes each such capture count at once.
+  - Then the standing arc: vision/transit into the fit's coverage via the G8 eval harness, then preference
+    elicitation (M2). Deliberately left for later: room shares and other listing-type gaps, merging
+    `subway_graph`'s commute table with the MTA table, sharing vision readings across datasets.
+
+---
+
+> **Landing and deploy — G16 + G17 + G18 together (2026-10-08).** The three generations stack on one line
+> (`cee1da6 → f91caab → b207097 → ca9739f`), so they landed as one.
+> - **`main` fast-forwarded to `ca9739f`** and was pushed to GitHub with the three feature branches; the
+>   recorder confirmed on 2026-10-09 that `origin/main` = `main` = `feat/g18-note-evidence` = `ca9739f`,
+>   `origin/feat/g16-unit-identity` = `f91caab`, `origin/feat/g17-multi-database` = `b207097`.
+> - **Production:** `railway up` from a clean detached worktree of `main`. Railway deployment
+>   **`ba869965` — SUCCESS, 2026-10-08 15:11 UTC** (verified by the recorder in Railway's deployment list; it
+>   replaced the G15.3 deployment `c29582e6`). Its log shows a ~20 s start-up, then 200s on
+>   `/`, `/top-picks`, `/map`, `/compare`, `/preferences`, `/fossils`, `/welcome`, a listing page and
+>   `/memory`, and a 401 on `/develop/memory` (the G15.3 token lock holds).
+> - **Reported by the deploy session (the start-up passes log to `decision_log`, not to stdout, so the
+>   recorder did not re-read them):** G16 keyed 415 buildings and linked 274 listings; the G18 pass (rules +
+>   MTA, $0) gave 204 listings data. In-volume backups `/data/backups/nest.pre-g16-20261008-151235.db` and
+>   `nest.pre-g18-20261008-151239.db`; an off-box copy of the pre-deploy production DB at
+>   `data/backups/nest.prod-pre-g18.20261008.db` (86.9 MB, 778 listings; present locally). To make room on the
+>   volume the G15.3 in-volume backup was copied off-box (`data/backups/nest.prod-volume-pre-g15.3-20261001-
+>   155319.db`, present locally) and deleted from the volume by the Human.
+> - **Not verified by the recorder:** that the deployed tree is byte-identical to `ca9739f` (`railway up`
+>   carries no commit). G17's start-up creates no registry (`databases.startup`), so production runs as one
+>   database unless someone with the token has created a second; the recorder did not inspect the volume.
+> - **Rollback:** G18 — `scripts/retract_note_evidence.py` (+ `--method llm`) and the `note_evidence_llm`
+>   switch, keeping every capture; G17 — `docs/OPERATIONS.md` §9; G16 — additive schema, the previous code
+>   runs on a migrated database. The backups above are a last resort: restoring one drops every capture made
+>   after it.
+> - **Ops follow-ups (not lineage; for the ops niche):** the deploy session reported Railway's warning that
+>   `railway.toml` config-as-code is deprecated and works until **2026-12-01** (`railway config migrate`);
+>   the recorder found that `docs/OPERATIONS.md` §9 still says "G17 is not deployed there".

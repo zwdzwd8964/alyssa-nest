@@ -828,6 +828,21 @@ by StreetEasy (#237 subway 7). Mutation checks 10/10 killed.
   resort: restoring one **drops every capture, correction and log entry made after it**, so it is preceded
   by a copy of the current databases, as in the G17 runbook.
 
+## 12. Landed (appended 2026-10-09 by the record niche; §9–§11 above are kept as written, I6)
+
+- **The real run (S8b), 2026-10-08 06:20–06:34 UTC, after this document's commit:** the one-time pass and the
+  LLM read on both local datasets — working 19 listings changed and 13 descriptions read ($0.0201), archive
+  194 changed and 117 read ($0.1541), 0 failed calls — the same counts as the rehearsal. Generation total
+  ≈ $0.44 of the $20 budget (gold $0.0910 + rehearsal $0.1745 + real run $0.1742; an ESTIMATE).
+- **Main and production, 2026-10-08:** at the Human's word this version became `main` (`ca9739f`, a
+  fast-forward), pushed with the three feature branches, and deployed to Railway (deployment `ba869965`,
+  SUCCESS 15:11 UTC). The deploy session reported the production start-up pass (rules + MTA, $0): 204
+  listings gained data; in-volume backup `/data/backups/nest.pre-g18-20261008-151239.db`; an off-box copy of
+  the pre-deploy database `data/backups/nest.prod-pre-g18.20261008.db`. Production's 177 descriptions are not
+  yet LLM-read (the locked maker button, ≈ $0.25).
+- **The Human's ruling on R8:** New Jersey listings stay in Top Picks.
+- **Recorded:** EVOLUTION_LOG "G18" and the shared landing note after it.
+
 ---
 
 ## Appendix A. Adversarial review of this plan (2026-10-06)
