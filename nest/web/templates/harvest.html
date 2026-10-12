@@ -1,0 +1,238 @@
+{% extends "base.html" %}
+{% block title %}Harvest{% endblock %}
+{% block content %}
+<section class="page-head">
+  <h1>Harvest a StreetEasy search</h1>
+  <p class="sub">Say what you&rsquo;re looking for. Nest opens StreetEasy&rsquo;s results page by page in
+    your own Chrome, then each matching listing&rsquo;s own page, and your capture extension records them
+    into <b>{{ hv_dataset }}</b>. You start every batch of up to {{ hv_max_batch }} pages with a click in
+    the Link Opener tab &mdash; nothing runs on its own.</p>
+</section>
+
+<section class="panel">
+  <form id="hvForm" class="hv-form" autocomplete="off">
+    <div class="grid3">
+      <label>Borough
+        <select name="borough">
+          {% for value, label in hv_boroughs %}
+          <option value="{{ value }}"{% if hv_settings.borough == value %} selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </select></label>
+      <label><span>Neighborhoods <span class="hv-opt">optional</span></span>
+        <input name="neighborhoods" list="hvHoods" value="{{ hv_settings.neighborhoods or '' }}"
+               placeholder="e.g. Astoria, Long Island City"></label>
+      <label>Bedrooms
+        <select name="max_beds">
+          {% for value, label in hv_beds %}
+          <option value="{{ value }}"{% if (hv_settings.max_beds|string if hv_settings.max_beds is not none else '') == value %} selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </select></label>
+      <label><span>Min rent <span class="hv-opt">optional</span></span>
+        <input type="number" name="min_rent" min="0" step="50" value="{{ hv_settings.min_rent or '' }}"></label>
+      <label>Max rent
+        <input type="number" name="max_rent" min="0" step="50" value="{{ hv_settings.max_rent or '' }}"></label>
+    </div>
+    <datalist id="hvHoods">{% for n in hv_neighborhoods %}<option value="{{ n }}">{% endfor %}</datalist>
+    <p class="hint">Neighborhoods replace the borough: each one becomes its own StreetEasy search, under the
+      name StreetEasy shows in its address bar. If a search finds nothing, set it up on StreetEasy and paste
+      its URL under <em>More options</em>.</p>
+
+    <details class="hv-more">
+      <summary>More options</summary>
+      <div class="grid2">
+        <label>StreetEasy search URL(s) &mdash; one per line; replaces the area above
+          <textarea name="search_urls" rows="3" placeholder="https://streeteasy.com/for-rent/...">{{ (hv_settings.search_urls or [])|join('\n') }}</textarea></label>
+        <label>Chrome profile
+          <select name="profile">
+            <option value="auto">Automatic (the one sending to a local Nest)</option>
+            {% for p in hv_profiles %}
+            <option value="{{ p.dir }}"{% if hv_settings.profile == p.dir %} selected{% endif %}>{{ p.name }} ({{ p.dir }}) &rarr; {{ p.endpoint or "default: the Railway hub" }}</option>
+            {% endfor %}
+          </select>
+          {% if not hv_profiles %}<span class="hint">No Chrome profile with the Nest capture extension was found on this computer.</span>{% endif %}
+        </label>
+      </div>
+      <div class="grid3 hv-gap">
+        <label>Seconds on each page (at least {{ hv_min_dwell|int }})
+          <input type="number" name="dwell" min="{{ hv_min_dwell|int }}" step="1" value="{{ hv_settings.dwell|int }}"></label>
+        <label>Pages per click (1&ndash;{{ hv_max_batch }})
+          <input type="number" name="batch" min="1" max="{{ hv_max_batch }}" step="1" value="{{ hv_settings.batch }}"></label>
+        <label>Skip listings captured in the last &hellip; days
+          <input type="number" name="skip_days" min="0" step="1" value="{{ hv_settings.skip_days|int }}"></label>
+      </div>
+      <p class="hint">The rent and bedroom limits also filter a pasted search&rsquo;s results before any
+        listing page is opened.</p>
+    </details>
+
+    <div class="hv-preview">
+      <div class="flabel">StreetEasy search</div>
+      <ul id="hvUrls">{% for u in hv_urls %}<li><a href="{{ u }}" target="_blank" rel="noopener">{{ u }}</a></li>{% endfor %}</ul>
+      <p id="hvErrors" class="hv-error" role="alert"></p>
+    </div>
+
+    <div class="hv-actions">
+      <button class="btn" type="submit" id="hvStart"{% if hv_unavailable %} disabled{% endif %}>Start harvest</button>
+      <span id="hvStartMsg" class="hint" role="status"></span>
+    </div>
+    {% if hv_unavailable %}<p class="fine">This Nest can&rsquo;t start a run itself: {{ hv_unavailable }}.</p>{% endif %}
+    <details class="hv-cmd"{% if hv_unavailable %} open{% endif %}>
+      <summary>Command line</summary>
+      <pre id="hvCommand">{{ hv_command }}</pre>
+      <p class="hint">Run it in a terminal opened in the repository folder; it does exactly the same.</p>
+    </details>
+  </form>
+</section>
+
+<section class="panel" id="hvRun">
+  <h3>Run <small id="hvRunId"></small></h3>
+  <p id="hvState" class="hv-state">No harvest has run yet.</p>
+  <p id="hvCounts" class="hint"></p>
+  <p id="hvCurrent" class="hint hv-current"></p>
+  <div class="hv-actions"><button class="btn ghost" type="button" id="hvStop" hidden>Stop the run</button></div>
+  <details class="hv-logbox"><summary>Log</summary><pre id="hvLog" class="hv-log"></pre></details>
+</section>
+
+{% if hv_history %}
+<section class="panel">
+  <h3>Recent runs</h3>
+  <table class="hv-runs">
+    <thead><tr><th>Started</th><th>Searched</th><th>Found</th><th>Within limits</th><th>Listing pages captured</th><th>Result</th></tr></thead>
+    <tbody>
+    {% for r in hv_history %}
+      <tr>
+        <td>{{ r.id[:4] }}-{{ r.id[4:6] }}-{{ r.id[6:8] }} {{ r.id[9:11] }}:{{ r.id[11:13] }}</td>
+        <td>{% for u in r.searches %}<a href="{{ u }}" target="_blank" rel="noopener">{{ u.split('/for-rent/', 1)[-1] }}</a>{% if not loop.last %}<br>{% endif %}{% endfor %}</td>
+        <td>{{ r.found }}</td>
+        <td>{{ r.matches if r.matches is not none else '—' }}</td>
+        <td>{{ r.captured }}{% if r.todo %} of {{ r.todo }}{% endif %}</td>
+        <td>{% if r.alive %}running{% else %}{{ r.result or r.phase }}{% endif %}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endif %}
+
+<section class="panel">
+  <h3>How a harvest works</h3>
+  <ol class="hv-how">
+    <li><b>Search pages.</b> StreetEasy&rsquo;s results open one page at a time (14 listings each). After
+      each page Nest checks its own database for what was captured, and the sweep ends at the first page
+      that adds nothing new. If page 1 brings nothing, or mostly listings outside your limits, it stops
+      right there.</li>
+    <li><b>Listing pages.</b> Every result inside your limits that wasn&rsquo;t captured in the skip window
+      gets its own page opened (fees, deposit, description, photos). Nest moves on once the capture is
+      recorded; three pages in a row with no capture stop the run &mdash; usually a StreetEasy check page
+      you can deal with in Chrome.</li>
+    <li><b>Rerun any time.</b> Starting the same request again skips what was captured recently, so a
+      stopped run simply carries on.</li>
+  </ol>
+  <p class="fine">Pages open in your Chrome profile that has the capture extension, through one viewer tab
+    that closes when the run ends. The full method and its lessons: <code>docs/HARVEST.md</code>.</p>
+</section>
+
+<script>
+(function () {
+  var form = document.getElementById('hvForm');
+  var startBtn = document.getElementById('hvStart');
+  var stopBtn = document.getElementById('hvStop');
+  var startMsg = document.getElementById('hvStartMsg');
+  var sawAlive = false, timer = null, previewTimer = null;
+
+  function el(id) { return document.getElementById(id); }
+  function qs() { return new URLSearchParams(new FormData(form)).toString(); }
+
+  function preview() {
+    fetch('/harvest/preview?' + qs(), {cache: 'no-store'}).then(function (r) { return r.json(); })
+      .then(function (j) {
+        var ul = el('hvUrls');
+        ul.innerHTML = '';
+        (j.urls || []).forEach(function (u) {
+          var li = document.createElement('li'), a = document.createElement('a');
+          a.href = u; a.textContent = u; a.target = '_blank'; a.rel = 'noopener';
+          li.appendChild(a); ul.appendChild(li);
+        });
+        el('hvErrors').textContent = (j.errors || []).join('; ');
+        if (j.command) { el('hvCommand').textContent = j.command; }
+      }).catch(function () {});
+  }
+  form.addEventListener('input', function () {
+    clearTimeout(previewTimer);
+    previewTimer = setTimeout(preview, 300);
+  });
+
+  function stateText(s) {
+    if (!s || !s.id) { return 'No harvest has run yet.'; }
+    if (s.waiting) { return 'Waiting for your click in Chrome’s Link Opener tab: “' + (s.button || 'open the next pages') + '”'; }
+    switch (s.phase) {
+      case 'starting': return s.alive ? 'Starting — a Link Opener tab is opening in Chrome…' : 'Ended before it started: ' + (s.result || 'see the log');
+      case 'search': return 'Opening search pages…';
+      case 'listings': return 'Opening listing pages…';
+      case 'done': return 'Finished.';
+      case 'stopped': return 'Stopped: ' + (s.result || 'see the log') + '.';
+      default: return s.phase;
+    }
+  }
+
+  function render(s) {
+    el('hvState').textContent = stateText(s);
+    el('hvRunId').textContent = s && s.id ? s.id : '';
+    var bits = [];
+    if (s && s.id) {
+      bits.push(s.search_pages + ' search page' + (s.search_pages === 1 ? '' : 's'));
+      bits.push(s.found + ' listings found');
+      if (s.matches !== null && s.matches !== undefined) { bits.push(s.matches + ' within your limits'); }
+      if (s.todo !== null && s.todo !== undefined) { bits.push(s.done + ' of ' + s.todo + ' listing pages opened'); }
+      bits.push(s.captured + ' captured');
+    }
+    el('hvCounts').textContent = bits.join(' · ');
+    el('hvCurrent').textContent = s && s.alive && s.current ? 'Now: ' + s.current : '';
+    el('hvLog').textContent = (s && s.log ? s.log : []).join('\n');
+    stopBtn.hidden = !(s && s.alive);
+    if (s && s.alive) {
+      sawAlive = true;
+      startBtn.disabled = true;
+    } else if (sawAlive) {
+      sawAlive = false;
+      setTimeout(function () { location.reload(); }, 1500);   // refresh the history table
+    }
+  }
+
+  function poll() {
+    fetch('/harvest/status', {cache: 'no-store'}).then(function (r) { return r.json(); }).then(function (s) {
+      render(s);
+      clearTimeout(timer);
+      if (s && s.alive) { timer = setTimeout(poll, 2000); }
+    }).catch(function () { clearTimeout(timer); timer = setTimeout(poll, 5000); });
+  }
+
+  form.addEventListener('submit', function (e) {
+    e.preventDefault();
+    startBtn.disabled = true;
+    startMsg.textContent = 'Starting…';
+    fetch('/harvest/start', {method: 'POST', body: new FormData(form)})
+      .then(function (r) { return r.json().then(function (j) { return {ok: r.ok, j: j}; }); })
+      .then(function (res) {
+        if (res.ok && res.j.ok) {
+          startMsg.textContent = 'Started. Switch to Chrome: a Link Opener tab opened there — click its button to begin.';
+          poll();
+        } else {
+          startMsg.textContent = 'Not started: ' + ((res.j && res.j.error) || 'unknown error');
+          startBtn.disabled = false;
+        }
+      }).catch(function (err) {
+        startMsg.textContent = 'Not started: ' + (err && err.message ? err.message : err);
+        startBtn.disabled = false;
+      });
+  });
+
+  stopBtn.addEventListener('click', function () {
+    stopBtn.disabled = true;
+    fetch('/harvest/stop', {method: 'POST'}).then(function () { stopBtn.disabled = false; poll(); });
+  });
+
+  render({{ hv_status|tojson }});
+  poll();
+})();
+</script>
+{% endblock %}

@@ -1,0 +1,291 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Link Opener</title>
+<style>
+:root{
+  --bg:#f7f5f0; --panel:#ffffff; --ink:#1f1f1f; --muted:#6b6b6b; --line:#e6e1d6;
+  --accent:#2f6fde; --accent-ink:#ffffff; --done:#9a9a9a; --cur:#fff4cf; --bar:#5b8a5a;
+  --chip:#efebe2;
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    --bg:#16171a; --panel:#1e2024; --ink:#e8e8e8; --muted:#9a9ea6; --line:#2e3138;
+    --accent:#5b93ff; --accent-ink:#0b0d12; --done:#6b6f77; --cur:#3a3420; --bar:#6fa36d;
+    --chip:#2a2d33;
+  }
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 system-ui,"Segoe UI",sans-serif}
+header{position:sticky;top:0;z-index:5;background:var(--panel);border-bottom:1px solid var(--line);padding:12px 16px}
+h1{margin:0;font-size:17px}
+.sub{color:var(--muted);font-size:12px;margin-top:2px}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:10px}
+.bar{height:8px;background:var(--chip);border-radius:5px;overflow:hidden;margin-top:10px}
+.fill{height:100%;width:0;background:var(--bar);transition:width .2s}
+button,select,input[type=search]{font:inherit;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:7px;padding:6px 10px}
+button{cursor:pointer}
+button:hover{border-color:var(--accent)}
+button.primary{background:var(--accent);color:var(--accent-ink);border-color:var(--accent);font-weight:600;padding:8px 16px}
+input[type=search]{min-width:200px;flex:1;max-width:340px}
+label.tog{font-size:13px;color:var(--muted);cursor:pointer;user-select:none}
+kbd{font:11px ui-monospace,monospace;background:var(--chip);border:1px solid var(--line);border-radius:4px;padding:0 4px}
+.now{font-size:13px;margin-top:8px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.now b{color:var(--ink)}
+main{padding:0 16px 60px}
+table{width:100%;border-collapse:collapse;background:var(--panel);margin-top:12px}
+th,td{padding:7px 8px;border-bottom:1px solid var(--line);text-align:left;font-size:13px;vertical-align:top}
+th{color:var(--muted);font-weight:500;font-size:12px}
+td.n{color:var(--muted);width:44px}
+td.ck{width:28px}
+td.addr{font-weight:600}
+td.rent{white-space:nowrap}
+.hood{color:var(--muted);font-weight:400}
+.tag{display:inline-block;background:var(--chip);border-radius:4px;padding:0 5px;font-size:11px;color:var(--muted);margin-right:3px}
+td a{color:var(--accent);text-decoration:none;font-weight:600;white-space:nowrap}
+tr.done td{color:var(--done)}
+tr.done td.addr{font-weight:400}
+tr.done td a{color:var(--done)}
+tr.cur td{background:var(--cur)}
+details{margin-top:10px;font-size:13px}
+textarea{width:100%;min-height:120px;font:12px ui-monospace,monospace;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:7px;padding:8px}
+.empty{padding:30px;text-align:center;color:var(--muted)}
+@media (max-width:640px){
+  .hide-sm{display:none}
+  input[type=search]{min-width:0;max-width:none}
+}
+</style>
+</head>
+<body>
+<header>
+  <h1>Link Opener</h1>
+  <div class="sub" id="sub"></div>
+  <div class="bar"><div class="fill" id="fill"></div></div>
+  <div class="row">
+    <button class="primary" id="next" title="Open the next unvisited link (N)">Open next ▶</button>
+    <button id="prev" title="Reopen the previous link (P)">◀ Back</button>
+    <button id="again" title="Reopen the current link (R)">↻ Again</button>
+    <span class="sub"><kbd>N</kbd> next · <kbd>P</kbd> back · <kbd>R</kbd> again</span>
+  </div>
+  <div class="now" id="now"></div>
+  <div class="row">
+    <input type="search" id="q" placeholder="Filter by address, neighborhood, rent…">
+    <select id="src"></select>
+    <label class="tog"><input type="checkbox" id="hide"> hide visited</label>
+    <label class="tog" title="On: every link loads into the same browser tab. Off: a new tab each time."><input type="checkbox" id="reuse"> reuse one tab</label>
+  </div>
+  <details id="custom">
+    <summary>Use my own URL list</summary>
+    <p class="sub">Paste one URL per line. Text after the URL becomes its label. This replaces the database list until you switch back.</p>
+    <textarea id="paste" placeholder="https://streeteasy.com/building/...   optional label"></textarea>
+    <div class="row">
+      <button id="useCustom">Use this list</button>
+      <button id="useDb">Back to database list</button>
+      <button id="copyLeft">Copy unvisited URLs</button>
+      <button id="reset">Reset visited</button>
+    </div>
+  </details>
+</header>
+<main>
+  <table>
+    <thead><tr><th>✓</th><th>#</th><th>Address</th><th class="hide-sm">Beds</th><th>Rent</th><th class="hide-sm">Database</th><th>Link</th></tr></thead>
+    <tbody id="rows"></tbody>
+  </table>
+  <div class="empty" id="empty" hidden>Nothing matches the current filter.</div>
+</main>
+<script>
+const DATA = /*__DATA__*/null || {generated:"", sources:[], skipped:{}, items:[]};
+const KEY = "linkOpener.v1";
+const WIN = "link-opener-viewer";
+
+function loadState(){
+  try { return Object.assign({visited:{}, custom:null, reuse:true, hide:false, cursor:null, src:"all"},
+                             JSON.parse(localStorage.getItem(KEY) || "{}")); }
+  catch(e){ return {visited:{}, custom:null, reuse:true, hide:false, cursor:null, src:"all"}; }
+}
+const state = loadState();
+function save(){ try { localStorage.setItem(KEY, JSON.stringify(state)); } catch(e){} }
+
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const money = r => r ? "$" + Math.round(r).toLocaleString("en-US") : "";
+const srcLabel = Object.fromEntries(DATA.sources.map(s => [s.id, s.label]));
+
+function parseList(text){
+  const out = [], seen = new Set();
+  for (const raw of text.split(/\r?\n/)){
+    const line = raw.trim();
+    if (!line || line.startsWith("#")) continue;
+    const m = line.match(/^(https?:\/\/\S+)\s*(.*)$/);
+    if (!m || seen.has(m[1])) continue;
+    seen.add(m[1]);
+    out.push({u:m[1], a:m[2] || m[1], h:"", b:"", r:0, s:"", d:[]});
+  }
+  return out;
+}
+
+let items = [];
+function currentItems(){ return state.custom ? parseList(state.custom) : DATA.items; }
+
+function render(){
+  items = currentItems();
+  $("rows").innerHTML = items.map((it, i) => `
+    <tr data-i="${i}">
+      <td class="ck"><input type="checkbox" data-i="${i}"></td>
+      <td class="n">${i + 1}</td>
+      <td class="addr">${esc(it.a)}${it.h ? ` <span class="hood">· ${esc(it.h)}</span>` : ""}${it.s && it.s !== "active" ? ` <span class="tag">${esc(it.s)}</span>` : ""}</td>
+      <td class="hide-sm">${esc(it.b)}</td>
+      <td class="rent">${money(it.r)}</td>
+      <td class="hide-sm">${it.d.map(d => `<span class="tag">${esc(srcLabel[d] || d)}</span>`).join("")}</td>
+      <td><a href="${esc(it.u)}" data-i="${i}">open ↗</a></td>
+    </tr>`).join("");
+
+  const sel = $("src");
+  sel.innerHTML = `<option value="all">All databases</option>` + DATA.sources.map(s =>
+    `<option value="${esc(s.id)}">${esc(s.label)}${s.active ? " (active)" : ""} · ${s.count}</option>`).join("");
+  sel.value = DATA.sources.some(s => s.id === state.src) ? state.src : "all";
+  sel.hidden = !!state.custom;
+
+  $("hide").checked = state.hide;
+  $("reuse").checked = state.reuse;
+  if (state.custom) $("paste").value = state.custom;
+  refresh();
+}
+
+function matches(it){
+  if (state.hide && state.visited[it.u] && it.u !== state.cursor) return false;
+  if (!state.custom && state.src !== "all" && !it.d.includes(state.src)) return false;
+  const q = $("q").value.trim().toLowerCase();
+  if (!q) return true;
+  return [it.a, it.h, it.b, money(it.r), String(it.r), it.u, it.s].join(" ").toLowerCase().includes(q);
+}
+
+function refresh(){
+  const target = state.reuse ? WIN : "_blank";
+  let shown = 0;
+  for (const tr of $("rows").children){
+    const it = items[+tr.dataset.i];
+    const visited = !!state.visited[it.u];
+    const show = matches(it);
+    tr.hidden = !show;
+    tr.classList.toggle("done", visited);
+    tr.classList.toggle("cur", it.u === state.cursor);
+    tr.querySelector("input").checked = visited;
+    tr.querySelector("a").target = target;
+    if (show) shown++;
+  }
+  const total = items.length;
+  const doneAll = items.filter(it => state.visited[it.u]).length;
+  $("fill").style.width = total ? (100 * doneAll / total) + "%" : "0";
+  $("empty").hidden = shown > 0;
+
+  const srcText = state.custom ? "your own list"
+    : DATA.sources.map(s => `${s.label}${s.active ? " (active)" : ""}: ${s.count}`).join(" · ");
+  const sk = DATA.skipped || {};
+  const skipText = state.custom ? "" : ` · skipped ${sk.no_url || 0} without URL, ${sk.not_a_listing || 0} search/home pages`;
+  $("sub").textContent = `${doneAll} / ${total} visited · showing ${shown} · ${srcText}${skipText}` +
+    (DATA.generated && !state.custom ? ` · built ${DATA.generated}` : "");
+
+  const cur = items.findIndex(it => it.u === state.cursor);
+  $("now").innerHTML = cur >= 0
+    ? `Last opened: <b>#${cur + 1} ${esc(items[cur].a)}</b> ${esc(items[cur].u)}`
+    : "Nothing opened yet. Press <b>Open next</b> or <kbd>N</kbd> to start at the top.";
+}
+
+function visibleIndexes(){
+  return items.map((it, i) => i).filter(i => matches(items[i]));
+}
+
+function openAt(i){
+  const it = items[i];
+  if (!it) return;
+  const w = window.open(it.u, state.reuse ? WIN : "_blank");
+  if (w && state.reuse) { try { w.focus(); } catch(e){} }
+  mark(i);
+}
+
+function mark(i){
+  state.visited[items[i].u] = Date.now();
+  state.cursor = items[i].u;
+  save();
+  refresh();
+  const tr = $("rows").querySelector(`tr[data-i="${i}"]`);
+  if (tr && !tr.hidden) tr.scrollIntoView({block:"center"});
+}
+
+function openNext(){
+  const view = visibleIndexes();
+  if (!view.length) return;
+  const curPos = view.findIndex(i => items[i].u === state.cursor);
+  const ordered = view.slice(curPos + 1).concat(view.slice(0, curPos + 1));
+  const next = ordered.find(i => !state.visited[items[i].u]);
+  if (next === undefined){ alert("Every link in this view has been visited."); return; }
+  openAt(next);
+}
+
+function openPrev(){
+  const view = items.map((it, i) => i).filter(i => matches(items[i]) || items[i].u === state.cursor);
+  const curPos = view.findIndex(i => items[i].u === state.cursor);
+  if (curPos > 0) openAt(view[curPos - 1]);
+}
+
+function openAgain(){
+  const i = items.findIndex(it => it.u === state.cursor);
+  if (i >= 0) openAt(i);
+}
+
+$("next").onclick = openNext;
+$("prev").onclick = openPrev;
+$("again").onclick = openAgain;
+
+$("rows").addEventListener("click", e => {
+  const a = e.target.closest("a[data-i]");
+  if (a) { mark(+a.dataset.i); return; }
+  const box = e.target.closest("input[data-i]");
+  if (box){
+    const it = items[+box.dataset.i];
+    if (box.checked) state.visited[it.u] = Date.now(); else delete state.visited[it.u];
+    save(); refresh();
+  }
+});
+$("rows").addEventListener("auxclick", e => {
+  const a = e.target.closest("a[data-i]");
+  if (a && e.button === 1) mark(+a.dataset.i);
+});
+
+$("q").addEventListener("input", refresh);
+$("src").onchange = e => { state.src = e.target.value; save(); refresh(); };
+$("hide").onchange = e => { state.hide = e.target.checked; save(); refresh(); };
+$("reuse").onchange = e => { state.reuse = e.target.checked; save(); refresh(); };
+
+$("useCustom").onclick = () => {
+  const text = $("paste").value;
+  if (!parseList(text).length){ alert("No http(s) URLs found in the box."); return; }
+  state.custom = text; state.cursor = null; save(); render();
+};
+$("useDb").onclick = () => { state.custom = null; state.cursor = null; save(); render(); };
+$("copyLeft").onclick = async () => {
+  const left = visibleIndexes().map(i => items[i]).filter(it => !state.visited[it.u]).map(it => it.u).join("\n");
+  try { await navigator.clipboard.writeText(left); alert(`Copied ${left ? left.split("\n").length : 0} URLs.`); }
+  catch(e){ $("paste").value = left; alert("Clipboard blocked; the URLs were put in the box instead."); }
+};
+$("reset").onclick = () => {
+  if (!confirm("Clear the visited marks for every link?")) return;
+  state.visited = {}; state.cursor = null; save(); refresh();
+};
+
+document.addEventListener("keydown", e => {
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  if (/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || "")) return;
+  const k = e.key.toLowerCase();
+  if (k === "n" || k === "j"){ e.preventDefault(); openNext(); }
+  else if (k === "p" || k === "k"){ e.preventDefault(); openPrev(); }
+  else if (k === "r"){ e.preventDefault(); openAgain(); }
+});
+
+render();
+</script>
+</body>
+</html>

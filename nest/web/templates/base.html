@@ -61,6 +61,9 @@
         <a class="tab{% if path == '/capture' or path.startswith('/intake') %} on{% endif %}" href="/capture">Capture</a>
         <a class="tab{% if path.startswith('/search') %} on{% endif %}" href="/search">Search</a>
         <a class="tab{% if path.startswith('/import') %} on{% endif %}" href="/import">Import</a>
+        <a class="tab{% if path.startswith('/harvest') %} on{% endif %}" href="/harvest"
+           {% if auth_enabled and not is_admin %}title="Maker only &mdash; log in to open"{% endif %}>
+          {% if auth_enabled and not is_admin %}<span class="lockglyph" aria-hidden="true" style="font-size:.78em;margin-right:3px;opacity:.7">&#128274;</span>{% endif %}Harvest</a>
       {% elif active_group == 'develop' %}
         {# G15.3: the /develop/* tabs are maker tools; with access control on, a logged-out
            viewer sees them marked locked (a click leads to the log-in page and back). #}

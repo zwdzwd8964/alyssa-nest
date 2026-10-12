@@ -2,7 +2,8 @@
 
 The Human's decision (2026-09-29): Nest is public on Railway, so lock ONLY the maker's
 tools (everything under /develop and /dev, the hub /export feed, the capture ingest and
-its endpoint setting, the search API keys, paid discovery, and the dedup actions) behind
+its endpoint setting, the search API keys, paid discovery, the dedup actions, and the Harvest
+runner under /harvest) behind
 ONE shared token. Alyssa's everyday pages stay login-free: the list, map, top picks,
 compare, a listing and its feedback, intake, preferences, "Tell the maker", Fossils and
 Memory (I3 — she must always be able to audit what Nest sent out).
@@ -130,6 +131,12 @@ ROUTE_POLICY = {
     ("GET", "/develop/notes/status"): ADMIN,
     ("GET", "/develop/costs"): ADMIN,
     ("POST", "/develop/costs/reprice"): ADMIN,
+    # Harvest: starts a local process that drives the maker's Chrome — a maker tool, page included.
+    ("GET", "/harvest"): ADMIN,
+    ("GET", "/harvest/preview"): ADMIN,
+    ("POST", "/harvest/start"): ADMIN,
+    ("POST", "/harvest/stop"): ADMIN,
+    ("GET", "/harvest/status"): ADMIN,
     ("POST", "/develop/enrich"): ADMIN,          # paid LLM calls
     ("POST", "/develop/engine"): ADMIN,
     ("POST", "/preferences/databases/new"): ADMIN,
@@ -166,7 +173,7 @@ def classify(method: str, path: str) -> str:
         if m == "POST" and _ACK_PATH.match(path):
             return PUBLIC
         return ADMIN
-    if _under(path, "/dev"):
+    if _under(path, "/dev") or _under(path, "/harvest"):
         return ADMIN
     if path in ("/export", "/search/keys", "/capture/endpoint") or path in _DUP_ACTIONS or path in _API_DOCS:
         return ADMIN
