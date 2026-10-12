@@ -31,6 +31,7 @@ RICH = ("6th floor walk up. No elevator. Rent stabilized lease. Pet friendly bui
 # §3.1: every section of the page and the view(s) it shows in.
 BOTH, FULL, SIMPLE = "both", "full", "simple"
 SECTIONS = {
+    "Where it is": BOTH,                  # the map (S2): both views
     "What we know about this unit": BOTH,
     "What the photos actually show": FULL,
     "What each photo shows": FULL,

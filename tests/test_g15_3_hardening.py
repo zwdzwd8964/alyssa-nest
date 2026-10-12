@@ -276,7 +276,9 @@ def test_the_map_popup_never_lets_a_listing_url_break_out_of_its_href(client, tm
     node = shutil.which("node")
     if not node:
         pytest.skip("node not available to run the popup builder")
-    script = max(re.findall(r"<script>(.*?)</script>", page, re.S), key=len)
+    # the map page's own script (G19: without a key its Google path is not rendered, so it is
+    # no longer the page's longest script)
+    script = next(s for s in re.findall(r"<script>(.*?)</script>", page, re.S) if "function popupHTML(" in s)
     fns = "\n".join(_js_function(script, n) for n in ("esc", "attr", "money", "photoHTML", "popupHTML"))
     pins = [{"id": 1, "title": "t", "url": evil, "photos": []},
             {"id": 2, "title": "t", "url": "javascript:alert(1)", "photos": []},

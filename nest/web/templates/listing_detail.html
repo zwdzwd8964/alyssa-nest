@@ -63,6 +63,76 @@
   {% endif %}
   {% endif %}
 
+  {# G19 (§3.2, Q5–Q8): where the place is, in both views. The position is /map's own rule (the
+     listing's lat/lng, never invented). Google's tiles load only with coordinates, a browser key
+     and the online map on — and only once the section scrolls into view and the page has logged
+     that session (the beacon, I3). Rendering this page logs nothing. #}
+  {% if geo %}
+  <section class="panel where">
+    <h3>Where it is</h3>
+    {% if geo.address %}<p class="where-addr">{{ geo.address }}</p>{% endif %}
+    {% if geo.state == 'map' %}
+    <div class="where-map" id="where-map" data-state="waiting" role="region" aria-label="Map of where this listing is"><span class="where-wait">The map loads as you reach it.</span></div>
+    <p class="where-off" hidden>The online map could not load here.</p>
+    {% elif geo.state == 'no_coords' %}
+    <p class="where-off">Location not available yet &mdash; this listing came without coordinates, so there is no pin (we never guess one).</p>
+    {% else %}
+    <p class="where-off">The online map is off here.</p>
+    {% endif %}
+    {% if geo.gmaps_url %}<p class="where-link"><a href="{{ geo.gmaps_url }}" target="_blank" rel="noopener">Open in Google Maps &#8599;</a></p>{% endif %}
+    {% if geo.state == 'map' %}
+    <script id="where-data" type="application/json">{{ {"id": listing.id, "coords": geo.coords, "key": geo.key, "mapId": geo.map_id, "title": listing.title or listing.address or ""}|tojson }}</script>
+    <script>
+    (function () {
+      var box = document.getElementById('where-map'), el = document.getElementById('where-data');
+      if (!box || !el) { return; }
+      var D = JSON.parse(el.textContent), started = false;
+      function fallback() {                  // the plain link stays; the map box goes, saying why
+        if (!box.parentNode) { return; }
+        var off = box.parentNode.querySelector('.where-off');
+        if (off) { off.hidden = false; }
+        box.parentNode.removeChild(box);
+      }
+      function inject() {
+        window.gm_authFailure = fallback;    // a refused key (bad key, wrong referrer) falls back too
+        window.__nestWhereInit = function () {
+          try {
+            var g = google.maps, pos = { lat: D.coords[0], lng: D.coords[1] };
+            box.textContent = '';
+            var map = new g.Map(box, { center: pos, zoom: 15, mapId: D.mapId || 'DEMO_MAP_ID',
+              clickableIcons: false, streetViewControl: false, gestureHandling: 'cooperative' });
+            new g.marker.AdvancedMarkerElement({ map: map, position: pos, title: D.title });
+            box.setAttribute('data-state', 'loaded');
+          } catch (e) { fallback(); }
+        };
+        var s = document.createElement('script');
+        s.src = 'https://maps.googleapis.com/maps/api/js?key=' + encodeURIComponent(D.key) + '&libraries=marker&callback=__nestWhereInit&loading=async';
+        s.async = true; s.onerror = fallback; document.head.appendChild(s);
+      }
+      function load() {                      // log the session first (I3); no ok answer, no tiles
+        if (started) { return; }
+        started = true;
+        var h = { 'Accept': 'application/json' }, ds = document.body.getAttribute('data-ds') || '';
+        if (ds) { h['X-Nest-Dataset'] = ds; }
+        fetch('/listings/' + D.id + '/map-session', { method: 'POST', headers: h, credentials: 'same-origin' })
+          .then(function (r) { return r.ok ? r.json() : null; })
+          .then(function (j) { if (j && j.ok) { inject(); } else { fallback(); } })
+          .catch(fallback);
+      }
+      if (!window.fetch) { fallback(); return; }
+      if (!('IntersectionObserver' in window)) { load(); return; }
+      var io = new IntersectionObserver(function (entries) {
+        for (var i = 0; i < entries.length; i++) {
+          if (entries[i].isIntersecting) { io.disconnect(); load(); return; }
+        }
+      }, { rootMargin: '120px' });
+      io.observe(box);
+    })();
+    </script>
+    {% endif %}
+  </section>
+  {% endif %}
+
   {% if chips %}
   <section class="panel knowrow">
     <h3>What we know about this unit</h3>

@@ -57,11 +57,15 @@
 </section>
 {% endif %}
 
-<script id="mapdata" type="application/json">{{ {"pins": pins, "anchor": anchor, "key": browser_key, "mapId": map_id}|tojson }}</script>
+{# G19 (Q7): "key" is set only when the online map is on (else the page draws the offline SVG
+   board), and the Google path below is not even rendered without it — so the page loads tiles
+   exactly when the server logged the session. #}
+<script id="mapdata" type="application/json">{{ {"pins": pins, "anchor": anchor, "key": browser_key, "mapId": map_id, "center": map_center}|tojson }}</script>
 <script>
 (function () {
   var DATA = JSON.parse(document.getElementById('mapdata').textContent);
   var pins = DATA.pins || [], anchor = DATA.anchor, KEY = DATA.key, MAPID = DATA.mapId || 'DEMO_MAP_ID';
+  var CENTER = DATA.center || [40.75, -73.98];
   var COLOR = { verified: '#6E8B74', unverified: '#C2673F', blocked: '#b3261e', none: '#8A8178' };
   function esc(s){ var d=document.createElement('div'); d.textContent=(s==null?'':String(s)); return d.innerHTML; }
   function attr(s){ return esc(s).replace(/"/g,'&quot;'); }   // attribute-safe (esc() misses ")
@@ -146,7 +150,8 @@
 
   if (KEY) { loadGoogle(); } else { renderSVG(); }
 
-  // ---- Google Maps path (activates when a browser tile key is present) ----
+  {% if browser_key %}
+  // ---- Google Maps path (rendered only when the key is set and the online map is on) ----
   function gmkEl(p){
     var el = document.createElement('div');
     el.className = 'gpill st-'+p.honesty_state
@@ -160,7 +165,7 @@
   function loadGoogle(){
     window.__nestInit = function(){
       var g = google.maps;
-      var center = anchor ? {lat:anchor[0], lng:anchor[1]} : {lat:40.75, lng:-73.98};
+      var center = anchor ? {lat:anchor[0], lng:anchor[1]} : {lat:CENTER[0], lng:CENTER[1]};
       var map = new g.Map(document.getElementById('map'), {center:center, zoom:12, mapId:MAPID,
         clickableIcons:false, streetViewControl:false, gestureHandling:'greedy'});
       map.addListener('click', function(e){ dropAnchor(e.latLng.lat(), e.latLng.lng()); });
@@ -188,6 +193,7 @@
     s.src='https://maps.googleapis.com/maps/api/js?key='+encodeURIComponent(KEY)+'&libraries=marker&callback=__nestInit&loading=async';
     s.async=true; s.onerror=function(){ renderSVG(); }; document.head.appendChild(s);
   }
+  {% endif %}
 
   // ---- SVG pin-board fallback (no key / offline — zero network, fully honest) ----
   function svgPin(p, x, y){

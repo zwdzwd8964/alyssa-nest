@@ -78,12 +78,18 @@ def test_exactly_one_best_and_never_blocked_or_unverified(repo):
     assert all("honesty_state" in p and "fit" in p and "status" in p for p in pins)
 
 
-def test_map_renders_pill_markers_on_both_paths(client):
+def test_map_renders_pill_markers_on_both_paths(client, monkeypatch):
     r = r2 = Repository()
     _add(r2, "A", 3200, is_no_fee=True, attributes={"lat": 40.78, "lng": -73.98})
     html = client.get("/map").text
-    assert "gpill" in html and "svgPin" in html and "fitScale" in html   # Google + SVG price pills
+    assert "svgPin" in html and "fitScale" in html                       # SVG price pills
     assert "Commute by" in html and "commutestatus" in html              # T1 selector + honest line
+    # G19 (Q7): the Google path is rendered only with a browser key and the online map on
+    assert "gpill" not in html
+    monkeypatch.setenv("NEST_GMAPS_BROWSER_KEY", "fake-browser-key")      # never a real key
+    r.set_setting("map_online_enabled", True)
+    html = client.get("/map").text
+    assert "gpill" in html and "svgPin" in html and "fitScale" in html   # Google + SVG price pills
 
 
 # --- T3 capture guards ------------------------------------------------------

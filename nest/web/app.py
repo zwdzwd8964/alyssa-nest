@@ -902,17 +902,18 @@ def map_page(request: Request, status: str = "shortlist",
     # for a one-off view; otherwise the persisted commute_mode setting is used.
     mode = request.query_params.get("mode") or settings.get("commute_mode") or "transit"
     data = services.map_rows(r, statuses=_statuses_for(status), filters=filters or None, mode=mode)
-    browser_key = get_secret("gmaps_browser_key", settings)
-    # I3 transparency floor for the browser tile channel: one 'map session' log entry
-    # when the online tile map actually loads (graft 10, closes the per-tile viewport gap).
-    if browser_key and data["online_enabled"] and data["anchor"]:
-        from ..models import DecisionLog
-        r.log_decision(DecisionLog(
-            event_type="outbound_geo",
-            summary="Map session opened — online Google tiles active, viewport near the commute anchor.",
-            payload={"provider": "google", "endpoint": "tiles",
-                     "origin": list(data["anchor"]), "destinations_count": 0},
-        ))
+    # G19 (Q7): Google's tiles load only when a browser key is set AND the online map is on —
+    # the page gets the key only then (else it draws the offline SVG board), so the page and
+    # this log always agree. I3 transparency floor for the browser tile channel: every page
+    # that loads tiles logs one 'map session' (graft 10), with or without a commute anchor.
+    tiles = services.map_tiles_on(settings)
+    browser_key = get_secret("gmaps_browser_key", settings) if tiles else None
+    if tiles:
+        if data["anchor"]:
+            services.log_tile_session(r, data["anchor"])
+        else:
+            services.log_tile_session(r, services.MAP_CENTER,
+                                      where="at the default city centre (no commute anchor set)")
     audit = [{"summary": d.summary, "when": d.created_at}
              for d in r.list_decisions(limit=200) if d.event_type == "outbound_geo"][:8]
     return templates.TemplateResponse(request, "map.html", _ctx(
@@ -926,6 +927,7 @@ def map_page(request: Request, status: str = "shortlist",
         # G6.1 T2: the styled vector Map ID (a real one enables the Nest palette +
         # advanced markers; ships as the DEMO placeholder until the director sets one).
         map_id=settings.get("map_id") or "DEMO_MAP_ID",
+        map_center=list(services.MAP_CENTER),     # G19: where the map opens without an anchor
         # G6 Places lens toggle: the SHARED filtered-set size (mapped + not-mapped),
         # so the count never overstates the map — map.html keeps its own on-map /
         # not-mapped disclosure.
@@ -1067,7 +1069,31 @@ def listing_detail(request: Request, listing_id: int, fb: str = "", fx: str = ""
         fb=fb,
         view=view if view in DETAIL_VIEWS else DETAIL_VIEWS[0],   # G19: the initial view
         fee_tags=_chips.fee_tags(listing, score),                 # G19 (Q11): a fee's quiet source tag
+        geo=services.detail_map(settings, listing),               # G19 (§3.2): "Where it is" (no log here)
     ))
+
+
+@app.post("/listings/{listing_id}/map-session")
+async def listing_map_session(listing_id: int, request: Request):
+    """G19 (§3.2, Q6): the listing page's beacon, sent once just before it injects Google's Maps
+    script — so ``outbound_geo`` records a tile session only when the tiles really load (I3), never
+    on a mere page render. PUBLIC like the page; this handler refuses another site's POST itself,
+    and the G17 middleware checks the page's dataset stamp. It writes ONE ``outbound_geo`` record
+    and nothing else (no rescore) — and only when ``detail_map`` says the map may load; the page
+    loads the tiles only after an ``ok`` answer, so a refused beacon means no tiles."""
+    if not auth.same_origin(request):
+        return JSONResponse({"ok": False, "error": "cross-site request refused"}, status_code=403)
+    r = repo()
+    listing = r.get_listing(listing_id)
+    if listing is None:
+        return JSONResponse({"ok": False, "error": "no such listing"}, status_code=404)
+    geo = services.detail_map(r.get_settings(), listing)
+    if geo["state"] != "map":
+        return JSONResponse({"ok": False, "state": geo["state"],
+                             "error": "the online map is not available for this listing"}, status_code=400)
+    services.log_tile_session(r, geo["coords"], listing_id=listing_id,
+                              where=f"on listing {listing_id}'s location")
+    return JSONResponse({"ok": True, "state": geo["state"]})
 
 
 @app.post("/listings/{listing_id}/feedback")

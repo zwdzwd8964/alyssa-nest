@@ -556,7 +556,10 @@ def _is_detail_capture(kind, url, html) -> bool:
 _STATE_ORDER = {"blocked": 3, "unverified": 2, "verified": 1, "none": 0}
 
 
-def _listing_coord(listing):
+def listing_coord(listing):
+    """Where a listing is, the ONE rule /map and the listing page share (G19 Q5): the listing's
+    own ``attributes`` lat/lng as a ``(lat, lng)`` float pair, or None. No building fallback, no
+    geocoding — a place without coordinates gets no pin, never an invented position (I2)."""
     a = listing.attributes or {}
     lat, lng = a.get("lat"), a.get("lng")
     if lat is None or lng is None:
@@ -565,6 +568,9 @@ def _listing_coord(listing):
         return (float(lat), float(lng))
     except (TypeError, ValueError):
         return None
+
+
+_listing_coord = listing_coord          # the G5 name, kept for map_rows / commute_for_rows
 
 
 def anchor_coords(settings):
@@ -579,6 +585,72 @@ def anchor_coords(settings):
 
 def _anchor_key(coord):
     return f"{round(coord[0], 5)}:{round(coord[1], 5)}" if coord else "none"
+
+
+# G19 (§3.2): Google's browser map. /map opens it at the commute anchor, else at this centre
+# (map.html reads it from the page data, so the logged origin is where the map really opens).
+MAP_CENTER = (40.75, -73.98)
+GMAPS_SEARCH_URL = "https://www.google.com/maps/search/?api=1&query="
+DETAIL_MAP_STATES = ("map", "no_coords", "no_key", "offline")
+
+
+def map_tiles_on(settings) -> bool:
+    """True when the browser may load Google's online tiles: a browser key is set AND the
+    online map is switched on. /map and the listing page both obey it (G19 Q7)."""
+    from .config import get_secret
+    return bool(get_secret("gmaps_browser_key", settings)) and bool(settings.get("map_online_enabled"))
+
+
+def log_tile_session(repo: Repository, origin, listing_id: Optional[int] = None,
+                     where: str = "near the commute anchor") -> int:
+    """I3 transparency floor for the browser tile channel: ONE ``outbound_geo`` record per online
+    Google map session, written when the tiles really load (/map: as it renders them; the listing
+    page: from its beacon, just before it injects the Maps script). ``endpoint`` stays ``tiles``,
+    so the routing budget never counts it. ``where`` finishes the summary ("viewport …")."""
+    lat, lng = float(origin[0]), float(origin[1])
+    return repo.log_decision(DecisionLog(
+        event_type="outbound_geo", listing_id=listing_id,
+        summary=f"Map session opened — online Google tiles active, viewport {where}.",
+        payload={"provider": "google", "endpoint": "tiles", "origin": [lat, lng], "destinations_count": 0},
+    ))
+
+
+def detail_map(settings, listing) -> dict:
+    """G19 (§3.2, Q5–Q8): what the listing page's "Where it is" section shows — pure, no network,
+    no log. ``state``: ``map`` (coordinates, a browser key and the online map on: the page may load
+    tiles), ``no_coords`` (no position — never invented), ``no_key`` or ``offline`` (a plain link
+    only). ``key`` is filled only for ``map``. ``gmaps_url`` is a Google Maps search link — by the
+    coordinates when known, else by the address (+ neighbourhood); None with neither. A link the
+    reader clicks sends nothing by itself, so it is never logged."""
+    from urllib.parse import quote_plus
+
+    from .config import get_secret
+
+    settings = settings or {}
+    coords = listing_coord(listing)
+    address = (listing.address or "").strip()
+    hood = (listing.neighborhood or "").strip()
+    if coords is not None:
+        query = f"{coords[0]},{coords[1]}"
+    else:
+        query = quote_plus(", ".join(x for x in (address, hood) if x)) if address else ""
+    key = get_secret("gmaps_browser_key", settings) or ""
+    if coords is None:
+        state = "no_coords"
+    elif not key:
+        state = "no_key"
+    elif not settings.get("map_online_enabled"):
+        state = "offline"
+    else:
+        state = "map"
+    return {
+        "state": state,
+        "coords": [coords[0], coords[1]] if coords is not None else None,
+        "key": key if state == "map" else "",
+        "map_id": settings.get("map_id") or "DEMO_MAP_ID",
+        "gmaps_url": (GMAPS_SEARCH_URL + query) if query else None,
+        "address": address,
+    }
 
 
 def _honesty_state(listing, score):
