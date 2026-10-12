@@ -1019,9 +1019,13 @@ _FACT_TOASTS = {
     "bad": "Nothing was saved — that choice does not fit this fact.",
 }
 
+# G19 (§3.1, Q13): the listing page's two views. Simple is the default for everyone; ``?view=``
+# picks one (and the page remembers it). Every section is rendered either way; CSS hides by view.
+DETAIL_VIEWS = ("simple", "full")
+
 
 @app.get("/listings/{listing_id}", response_class=HTMLResponse)
-def listing_detail(request: Request, listing_id: int, fb: str = "", fx: str = ""):
+def listing_detail(request: Request, listing_id: int, fb: str = "", fx: str = "", view: str = ""):
     r = repo()
     listing = r.get_listing(listing_id)
     if listing is None:
@@ -1061,6 +1065,8 @@ def listing_detail(request: Request, listing_id: int, fb: str = "", fx: str = ""
         feedback_history=r.list_feedback(listing_id),
         reject_reason=r.latest_reject_reason(listing_id),
         fb=fb,
+        view=view if view in DETAIL_VIEWS else DETAIL_VIEWS[0],   # G19: the initial view
+        fee_tags=_chips.fee_tags(listing, score),                 # G19 (Q11): a fee's quiet source tag
     ))
 
 

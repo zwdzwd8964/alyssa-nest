@@ -140,6 +140,36 @@ main { max-width: 960px; margin: 0 auto; padding: 28px 24px 60px; }
 .banner.blocked { background: #fbe9e7; color: var(--red); border: 1px solid #f2cfca; }
 .toast { background: var(--accent-soft); color: var(--accent); padding: 12px 16px; border-radius: 10px; margin: 14px 0; }
 
+/* ── G19 the listing page: a Simple | Full view (§3.1) ── */
+/* Every section is rendered; the view hides whole blocks. !important on purpose: a block's own
+   display rule (.vr-grid, .complete-list, .kn-ev ...) must never defeat the view (OPERATIONS §6). */
+.detail[data-view="simple"] [data-full],
+.detail[data-view="full"] [data-simple] { display: none !important; }
+.detail-side { display: flex; flex-direction: column; align-items: flex-end; gap: 10px; flex: none; }
+.viewtoggle { display: inline-flex; margin: 0; border: 1px solid var(--accent); border-radius: 999px;
+  overflow: hidden; background: var(--panel); box-shadow: var(--shadow); }
+.viewtoggle button { font: inherit; font-size: .9rem; font-weight: 600; padding: 7px 18px; margin: 0;
+  border: 0; background: transparent; color: var(--accent); cursor: pointer; }
+.viewtoggle button + button { border-left: 1px solid var(--accent); }
+.viewtoggle button:hover { background: var(--accent-soft); }
+.viewtoggle button:focus-visible { outline: 2px solid var(--terra); outline-offset: -3px; }
+/* the pressed half follows the article's view (set before paint), not only aria-pressed */
+.detail[data-view="simple"] .viewtoggle button[value="simple"],
+.detail[data-view="full"] .viewtoggle button[value="full"] { background: var(--accent); color: #fff; }
+/* Simple's quiet source tag: the quote is in the tooltip (touch devices see the tag only) */
+.kn-tag { font-size: .74rem; color: var(--muted); letter-spacing: .01em; }
+.kn-tag[title] { text-decoration: underline dotted; text-underline-offset: 3px; cursor: help; }
+.cost .cost-tag { margin-top: 2px; }
+.notes-desc { white-space: pre-line; overflow-wrap: anywhere; }
+@media (max-width: 560px) {
+  .detail-head { flex-wrap: wrap; }
+  .detail-side { align-items: flex-start; width: 100%; }   /* the toggle on its own line, then the fit */
+}
+@media print {
+  .viewtoggle { display: none; }           /* prints the view on screen, without the switch */
+  .detail-side { flex-direction: row; }
+}
+
 /* Cost grid */
 .cost-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; }
 .cost { background: #faf7f2; border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; }

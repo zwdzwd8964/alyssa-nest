@@ -3,7 +3,25 @@
 {% block title %}{{ listing.title or 'Listing' }}{% endblock %}
 {% block content %}
 <a class="back" href="/">← all places</a>
-<article class="detail">
+{# G19 (§3.1): two views of one page. Every section is rendered; a Full-only block carries
+   data-full, a Simple-only one data-simple, and CSS hides by the article's data-view. #}
+<article class="detail" data-view="{{ view }}">
+  {# Applies ?view= (remembered, Q13) or the remembered choice BEFORE the rest is parsed, so the
+     page never flashes the other view. Storage can be blocked: every read and write is guarded. #}
+  <script>
+  (function () {
+    var a = document.currentScript && document.currentScript.parentNode, k = 'nest_detail_view', q = null, v = null;
+    if (!a) { return; }
+    try { q = new URLSearchParams(location.search).get('view'); } catch (e) { q = null; }
+    if (q === 'simple' || q === 'full') {
+      v = q;
+      try { localStorage.setItem(k, q); } catch (e) { /* storage blocked: this visit only */ }
+    } else {
+      try { v = localStorage.getItem(k); } catch (e) { v = null; }
+    }
+    if (v === 'simple' || v === 'full') { a.setAttribute('data-view', v); }
+  })();
+  </script>
   <header class="detail-head">
     <div>
       <h1>{{ listing.title or listing.address or 'Untitled place' }}</h1>
@@ -11,7 +29,15 @@
         · <span class="status s-{{ listing.status }}">{{ listing.status }}</span></p>
       {% if listing.url %}<p><a href="{{ listing.url }}" target="_blank" rel="noopener">source link ↗</a></p>{% endif %}
     </div>
-    <div class="detail-score">{{ m.fit_pill(score, 'detail') }}</div>
+    <div class="detail-side">
+      {# G19: the Simple | Full toggle. Without script it is a plain GET (?view=); with script it
+         switches in place and remembers the choice. #}
+      <form class="viewtoggle" method="get" action="/listings/{{ listing.id }}" role="group" aria-label="How much of this listing to show">
+        <button type="submit" name="view" value="simple" aria-pressed="{{ 'true' if view == 'simple' else 'false' }}" title="The essentials: photos, the facts, the costs, the good and the bad">Simple</button>
+        <button type="submit" name="view" value="full" aria-pressed="{{ 'true' if view == 'full' else 'false' }}" title="Everything: the photo reads, the score, what we read in the description, the history">Full</button>
+      </form>
+      <div class="detail-score">{{ m.fit_pill(score, 'detail') }}</div>
+    </div>
   </header>
 
   {% if photos %}
@@ -33,7 +59,7 @@
     {% endif %}
   </section>
   {% if photos|length == 1 and photos[0].media_id is none %}
-  <p class="gallery-note">Only the search thumbnail so far — <a href="#complete">capture the detail page</a> to load the full gallery.</p>
+  <p class="gallery-note" data-full>Only the search thumbnail so far — <a href="#complete">capture the detail page</a> to load the full gallery.</p>
   {% endif %}
   {% endif %}
 
@@ -47,12 +73,14 @@
         <div class="kn-body">
           <span class="kn-label">{{ c.label }}</span>
           {% if c.state == 'likely' %}<span class="kn-cav">building-level signal — confirm this unit with DHCR</span>{% endif %}
-          {# G18: every chip quotes the listing's own words and says where its value came from #}
-          {% if c.quote %}<span class="kn-ev">&ldquo;{{ c.quote }}&rdquo;</span>
-          {% elif c.focus == 'pet' and c.state in ['yes','no','unclear'] and c.evidence %}<span class="kn-ev">&ldquo;{{ c.evidence }}&rdquo;</span>{% endif %}
-          {% if c.source %}<span class="kn-cav kn-src">{{ c.source }}</span>{% endif %}
+          {# G18: every chip quotes the listing's own words and says where its value came from (Full);
+             G19 (Q11): Simple shows a quiet tag instead, the quote in its tooltip #}
+          {% if c.quote %}<span class="kn-ev" data-full>&ldquo;{{ c.quote }}&rdquo;</span>
+          {% elif c.focus == 'pet' and c.state in ['yes','no','unclear'] and c.evidence %}<span class="kn-ev" data-full>&ldquo;{{ c.evidence }}&rdquo;</span>{% endif %}
+          {% if c.source %}<span class="kn-cav kn-src" data-full>{{ c.source }}</span>{% endif %}
+          {% if c.tag %}<span class="kn-tag" data-simple{% if c.tag_title %} title="{{ c.tag_title }}"{% endif %}>{{ c.tag }}</span>{% endif %}
           {% if c.state in ['unknown','unclear','likely'] %}<a class="kn-capture" href="#complete">Capture to confirm &rarr;</a>{% endif %}
-          {% if c.state == 'disputed' %}<a class="kn-capture" href="#facts">See what we read &rarr;</a>{% endif %}
+          {% if c.state == 'disputed' %}<a class="kn-capture" href="#facts"{% if c.source %} title="{{ c.source }}"{% endif %}>See what we read &rarr;</a>{% endif %}
         </div>
       </li>
       {% endfor %}
@@ -61,7 +89,7 @@
   {% endif %}
 
   {% if vision %}
-  <section class="panel vision-hero">
+  <section class="panel vision-hero" data-full>
     <h3>What the photos actually show</h3>
     <p class="vh-a">{% if vision.rooms_shown %}Real interior seen: <b>{{ vision.rooms_shown|join(' · ') }}</b>.{% else %}We read interior photos but couldn&rsquo;t confidently name the rooms.{% endif %}</p>
     <p class="vh-b">{% if vision.has_gaps %}Not clearly shown in the photos we read: {{ vision.gaps|join(' · ') }}.{% else %}All four core rooms are pictured.{% endif %}</p>
@@ -71,7 +99,7 @@
     <p class="vh-prov">{{ vision.provenance }}</p>
   </section>
 
-  <section class="panel vision-reads">
+  <section class="panel vision-reads" data-full>
     <h3>What each photo shows <small>&mdash; our read, photo by photo</small></h3>
     <div class="vr-grid">
       {% for ph in photos %}
@@ -131,8 +159,11 @@
       {% set up = upfront_view(listing, score) %}
       <div class="cost big"><span class="k">Move-in (upfront)</span><span class="v">{{ up.total|money }}{% if up.total and not up.complete %}<sup class="unverified" title="Some costs unknown{% if up.named %} ({{ up.named|join(', ') }}){% endif %} — may be higher. Capture the listing to complete this">+?</sup>{% endif %}</span></div>
       <div class="cost"><span class="k">First month</span><span class="v">{{ u.get('first_month')|money }}</span></div>
-      <div class="cost"><span class="k">Security deposit</span><span class="v">{{ u.get('security_deposit')|money }}</span></div>
-      <div class="cost"><span class="k">Application fee</span><span class="v">{{ u.get('application_fee')|money }}</span></div>
+      {# G19 (Q11): an amount read from the description says so quietly, its quote on hover #}
+      {% for key, label in [('security_deposit', 'Security deposit'), ('application_fee', 'Application fee')] %}
+      {% set ft = fee_tags.get(key) if fee_tags else none %}
+      <div class="cost"><span class="k">{{ label }}</span><span class="v">{{ u.get(key)|money }}</span>{% if ft %}<span class="kn-tag cost-tag"{% if ft.title %} title="{{ ft.title }}"{% endif %}>{{ ft.tag }}</span>{% endif %}</div>
+      {% endfor %}
       {% if u.get('other_listed_fee_labels') %}<div class="cost"><span class="k" title="{{ u.get('other_listed_fee_labels')|join(', ') }}">Other listed fees</span><span class="v">{{ u.get('other_listed_fees')|money }}{% if 'other_listed_fees' in (u.get('unknown_components') or []) %}<sup class="unverified" title="At least one listed fee has no flat dollar amount (e.g. it is charged per applicant)">+?</sup>{% endif %}</span></div>{% endif %}
       {% if u.get('legitimate_broker_fee') %}<div class="cost"><span class="k">Broker fee (you hired)</span><span class="v">{{ u.get('legitimate_broker_fee')|money }}</span></div>{% endif %}
       {% if u.get('contested_broker_fee') %}<div class="cost warn"><span class="k">Contested broker fee</span><span class="v">{{ u.get('contested_broker_fee')|money }}</span></div>{% endif %}
@@ -146,7 +177,7 @@
 
   {# G16: every capture is kept. The newest rent leads; a fact that disagreed is shown, never written. #}
   {% if rent_history|length > 1 or fact_conflicts %}
-  <section class="panel">
+  <section class="panel changed" data-full>
     <h3>How this listing changed <small>&mdash; every capture is kept</small></h3>
     {% if rent_history|length > 1 %}
     <p class="fine">Rent: {% for h in rent_history %}{% if loop.first %}now <strong>{{ h.rent|money }}</strong> (seen {{ h.date }}){% else %} · was {{ h.rent|money }} ({{ h.date }}){% endif %}{% endfor %}</p>
@@ -172,14 +203,14 @@
 
   {% set rs = listing.attributes.get('rentstab_building_signal') %}
   {% if rs %}
-  <section class="panel">
+  <section class="panel rentstab" data-full>
     <h3>Rent-stabilization signal</h3>
     <p class="fine">{{ rs.note }}{% if rs.units %} (~{{ rs.units }} registered units in this building, as of {{ rs.as_of }}).{% endif %}</p>
   </section>
   {% endif %}
 
   {% if score %}
-  <section class="panel">
+  <section class="panel why" data-full>
     <h3>Why this score
       <small>({{ score.metrics.get('earned') }} of {{ score.metrics.get('known_possible') }} known pts &rarr; {{ score.total }} fit &middot;
         based on {{ score.metrics.get('known_dims') }} of {{ score.metrics.get('active_dims') }} factors we could check)</small></h3>
@@ -204,7 +235,7 @@
      its quote and a correction; anything set by hand can be undone. The description is page text:
      every piece of it is escaped (facts_view.highlight). #}
   {% if facts %}
-  <section class="panel facts" id="facts">
+  <section class="panel facts" id="facts" data-full>
     <h3>What we read in the description</h3>
     {% if fact_toast %}<div class="toast fx-{{ fact_toast_key }}">{{ fact_toast }}</div>{% endif %}
     <p class="facts-status st-{{ facts.status_key }}">{{ facts.status }}</p>
@@ -276,7 +307,7 @@
      not "not captured yet" — and a chip it flips is the listing's claim, not a confirmation. #}
   {% set desc_read = facts and facts.has_text and facts.read and not facts.skipped %}
   {% if chips and (gap_count or thumb_only) %}
-  <section class="panel complete" id="complete">
+  <section class="panel complete" id="complete" data-full>
     <h3>Complete this listing</h3>
     <p class="fine">Nest only shows what&rsquo;s been captured — here&rsquo;s what&rsquo;s still unknown for this place.
       Fill a gap and its chip flips from &ldquo;?&rdquo; to &check; or &cross;.</p>
@@ -300,7 +331,7 @@
         <button name="kind" value="undecided" class="btn undecided">? Undecided</button>
         <button name="kind" value="reject" class="btn reject">✕ Reject</button>
       </div>
-      <p class="hint">With Like or Reject, naming one of your preferences in the reason (say, laundry or
+      <p class="hint" data-full>With Like or Reject, naming one of your preferences in the reason (say, laundry or
         elevator) makes {{ app_name }} weigh it a little more. Rejections are kept as fossils, never deleted.</p>
     </form>
     {% if reject_reason %}
@@ -313,7 +344,7 @@
   </section>
 
   {% if feedback_history %}
-  <section class="panel">
+  <section class="panel history-panel" data-full>
     <h3>Your history with this place</h3>
     <ul class="history">
       {% for e in feedback_history %}
@@ -324,9 +355,76 @@
   </section>
   {% endif %}
 
-  {# G18: a description the panel above shows (the text actually read) is not repeated here #}
-  {% if listing.notes and not (facts and facts.has_text) %}
-  <section class="panel"><h3>Notes</h3><p class="notes">{{ listing.notes }}</p></section>
+  {# G18: a description the panel above shows (the text actually read) is not repeated here.
+     G19 (Q10): the Simple view has no facts panel, so there Notes is that description, as plain
+     (escaped) text. #}
+  {% if facts and facts.has_text %}
+  <section class="panel notes-panel" data-simple><h3>Notes <small>&mdash; the listing&rsquo;s description</small></h3><p class="notes notes-desc">{{ facts.text }}</p></section>
+  {% elif listing.notes %}
+  <section class="panel notes-panel"><h3>Notes</h3><p class="notes">{{ listing.notes }}</p></section>
   {% endif %}
+
+  {# G19 (§3.1, Q12): the toggle, and links to a Full-only block. A link to (or a page opened at)
+     an anchor inside a data-full block switches to Full first, remembers it, then jumps. #}
+  <script>
+  (function () {
+    var me = document.currentScript, KEY = 'nest_detail_view';
+    var art = (me && me.closest && me.closest('article.detail')) || document.querySelector('article.detail');
+    if (!art) { return; }
+    var btns = art.querySelectorAll('.viewtoggle button[name="view"]');
+    function sync() {
+      var v = art.getAttribute('data-view');
+      for (var i = 0; i < btns.length; i++) { btns[i].setAttribute('aria-pressed', btns[i].value === v ? 'true' : 'false'); }
+    }
+    function setView(v) {
+      if (v !== 'simple' && v !== 'full') { return; }
+      art.setAttribute('data-view', v);
+      try { localStorage.setItem(KEY, v); } catch (e) { /* storage blocked: this visit only */ }
+      sync();
+    }
+    function dropViewParam() {             // the stored choice now speaks; a stale ?view= must not
+      try {
+        var u = new URL(location.href);
+        if (u.searchParams.has('view')) {
+          u.searchParams.delete('view');
+          history.replaceState(history.state, '', u.pathname + u.search + u.hash);
+        }
+      } catch (e) { /* old browser: the param stays, harmless */ }
+    }
+    for (var i = 0; i < btns.length; i++) {
+      btns[i].addEventListener('click', function (e) { e.preventDefault(); setView(this.value); dropViewParam(); });
+    }
+    function fullOnly(hash) {               // the element a hash names, when it sits in a data-full block
+      var id = String(hash || '').replace(/^#/, ''), el = null;
+      if (!id) { return null; }
+      try { id = decodeURIComponent(id); } catch (e) { /* keep it raw */ }
+      el = document.getElementById(id);
+      return el && art.contains(el) && el.closest('[data-full]') ? el : null;
+    }
+    function reveal(hash, scroll) {
+      var el = fullOnly(hash);
+      if (!el) { return null; }
+      if (art.getAttribute('data-view') !== 'full') { setView('full'); }
+      if (scroll && el.scrollIntoView) { el.scrollIntoView(); }
+      return el;
+    }
+    if (location.hash && reveal(location.hash, true)) {
+      var y = window.pageYOffset;            // images above may shift it: jump again unless the reader scrolled
+      window.addEventListener('load', function () {
+        var el = fullOnly(location.hash);
+        if (el && window.pageYOffset === y && el.scrollIntoView) { el.scrollIntoView(); }
+      });
+    }
+    document.addEventListener('click', function (e) {
+      var a = e.target && e.target.closest ? e.target.closest('a[href*="#"]') : null;
+      if (!a || a.target === '_blank') { return; }
+      var u;
+      try { u = new URL(a.getAttribute('href'), location.href); } catch (err) { return; }
+      if (u.origin === location.origin && u.pathname === location.pathname) { reveal(u.hash, false); }
+    });                                      // the link's own jump then lands on the now-shown block
+    window.addEventListener('hashchange', function () { reveal(location.hash, true); });
+    sync();
+  })();
+  </script>
 </article>
 {% endblock %}

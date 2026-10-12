@@ -25,6 +25,11 @@ value read from the description is never "confirmed for this unit" (D8). When th
 contradicts the stored value the chip is ``disputed`` (the stored value is kept; the conflict
 message says both sides). The pet chip reads ``cat_friendly`` — the field the scorer reads —
 and falls back to G8's ``llm_features.pet_friendly`` only while that is unknown.
+
+G19 (Q11): every chip also carries ``tag`` / ``tag_title`` — the listing page's Simple view shows
+the quiet tag ("from the description", "confirmed") with the quote in its tooltip, in place of the
+quote and source line the Full view keeps. ``fee_tags`` does the same for the deposit and the
+application fee in "The real numbers".
 """
 from __future__ import annotations
 
@@ -43,10 +48,59 @@ PET_CONF = 0.6
 # capture for. NONE of them is a "no".
 GAP_STATES = frozenset({"unknown", "unclear", "likely"})
 
+# G19 (§3.1, Q11): the Simple view's quiet source tag. A value read from the description (by the
+# rules or the AI) that nobody has reviewed says so; one set by hand says "confirmed". The quote
+# moves into a hover tooltip; the Full view keeps the quote and the source line as before.
+TAG_FROM_TEXT = "from the description"
+TAG_CONFIRMED = "confirmed"
+_GENERIC_TEXT_TAG = "from the listing text"     # evidence.evidence's default tag: the Simple tag says it
+# The move-in costs ("The real numbers") whose value can come from the description.
+FEE_FIELDS = ("security_deposit", "application_fee")
+
+
+def quiet_tag(ev) -> tuple:
+    """(tag, tooltip) for a value's CURRENT evidence (``evidence.evidence``): text → "from the
+    description" with its quote (and any hedge: "inferred from 'pet friendly'", the DHCR caveat)
+    in the tooltip; set by hand to a value → "confirmed" ("set by hand on <date>" in the tooltip).
+    Anything else (a page field, an amenity slug, a map estimate, a hand-set unknown) has no
+    tag: (None, None). Display only."""
+    if not ev:
+        return None, None
+    if ev.get("kind") == _evidence.TEXT:
+        parts = []
+        if ev.get("short"):
+            parts.append(f"“{ev['short']}”")
+        if ev.get("tag") and ev["tag"] != _GENERIC_TEXT_TAG:
+            parts.append(ev["tag"])
+        return TAG_FROM_TEXT, " — ".join(parts) or None
+    if ev.get("kind") == _evidence.HUMAN and (ev.get("entry") or {}).get("value") is not None:
+        return TAG_CONFIRMED, ev.get("label")
+    return None, None
+
+
+def fee_tags(listing, score) -> dict:
+    """G19 (Q11): ``{field: {tag, title}}`` for the deposit / application fee shown in "The real
+    numbers" — only while the amount shown (the score's breakdown) is the stored value its source
+    is about; nothing for a page field. Never changes a value."""
+    up = (score.metrics.get("upfront_breakdown") or {}) if score is not None else {}
+    out = {}
+    for f in FEE_FIELDS:
+        shown, cur = up.get(f), _evidence.stored(listing, f)
+        try:
+            if shown is None or cur is None or abs(float(shown) - float(cur)) >= 0.5:
+                continue
+        except (TypeError, ValueError):
+            continue
+        tag, title = quiet_tag(_evidence.evidence(listing, f))
+        if tag:
+            out[f] = {"tag": tag, "title": title}
+    return out
+
 
 def _sourced(chip: dict, listing, field: str) -> dict:
     """G18: attach the value's current source (quote + tag), or the 'disputed' state when the
-    description contradicts the stored value. Display only — the stored value is unchanged."""
+    description contradicts the stored value. Display only — the stored value is unchanged.
+    G19: plus the Simple view's quiet tag (none on a disputed chip: its label says so)."""
     ev = _evidence.evidence(listing, field)
     chip.setdefault("quote", None)
     chip.setdefault("source", None)
@@ -54,10 +108,11 @@ def _sourced(chip: dict, listing, field: str) -> dict:
         chip["source"] = chip["source"] or ev["tag"]
         if ev.get("short") and not chip["quote"]:
             chip["quote"] = ev["short"]
+    chip["tag"], chip["tag_title"] = quiet_tag(ev)
     c = _evidence.open_conflict(listing, field)
     if c is not None:
         chip.update(state="disputed", label=f"{chip['label']} · disputed",
-                    source=_ne.conflict_message(c))
+                    source=_ne.conflict_message(c), tag=None, tag_title=None)
     return chip
 
 
@@ -120,11 +175,14 @@ def _pet(listing) -> dict:
     except (TypeError, ValueError):
         conf = 1.0
     quote = (pf.get("source_quote") or "").strip() or None
+    # G19 (Q11): G8's reading is the AI's, of the description — never reviewed (G8 is out of the
+    # Approve / Reject scope, Q4), so the Simple view tags it like any unreviewed text value.
+    tag = {"tag": TAG_FROM_TEXT, "tag_title": f"“{quote}”" if quote else None}
     if conf < PET_CONF or (PET_LOW < value < PET_HIGH):
-        return {"state": "unclear", "label": "Pets · mentioned, unclear", "evidence": quote, "focus": "pet"}
+        return {"state": "unclear", "label": "Pets · mentioned, unclear", "evidence": quote, "focus": "pet", **tag}
     if value >= PET_HIGH:
-        return {"state": "yes", "label": "Pets OK", "evidence": quote, "focus": "pet"}
-    return {"state": "no", "label": "No pets", "evidence": quote, "focus": "pet"}   # value<=LOW & conf>=GATE
+        return {"state": "yes", "label": "Pets OK", "evidence": quote, "focus": "pet", **tag}
+    return {"state": "no", "label": "No pets", "evidence": quote, "focus": "pet", **tag}   # value<=LOW & conf>=GATE
 
 
 def _rent_stab(listing) -> dict:
@@ -178,6 +236,8 @@ def chip_states(listing) -> dict:
     }
     for key, chip in out.items():
         chip["name"] = CHIP_NAMES[key]
+        chip.setdefault("tag", None)                    # G19: every chip carries the Simple tag keys
+        chip.setdefault("tag_title", None)
     return out
 
 
