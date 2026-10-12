@@ -169,6 +169,22 @@ main { max-width: 960px; margin: 0 auto; padding: 28px 24px 60px; }
   color: var(--muted); font-size: .88rem; }
 .where-off { color: var(--muted); font-size: .92rem; margin: 0; }
 .where-link { margin: 10px 0 0; font-size: .92rem; }
+/* Approve / Reject on an LLM reading (§3.3): small and calm; a rejected reading stays readable, greyed */
+.rv-form { display: inline-flex; flex-wrap: wrap; gap: 5px; margin: 4px 0 0; }
+.rvbtn { font: inherit; font-size: .72rem; line-height: 1.3; padding: 1px 9px; border-radius: 999px; cursor: pointer;
+  background: transparent; color: var(--muted); border: 1px solid var(--line); }
+.rvbtn:hover { color: var(--accent); border-color: var(--accent); background: var(--accent-soft); }
+.rvbtn:focus-visible { outline: 2px solid var(--terra); outline-offset: 1px; }
+.rv-state { margin: 4px 0 0; font-size: .74rem; color: var(--muted); }
+.rv-state.rv-approve { color: var(--accent); }
+.rv-undo { display: inline; margin-left: 4px; }
+.vr-item.rv-rejected { background: transparent; border-style: dashed; }
+.vr-item.rv-rejected .vr-thumb { filter: grayscale(1); opacity: .6; }
+.vr-item.rv-rejected .vr-room, .vr-item.rv-rejected .vr-cap, li.rv-rejected, li.rv-rejected b { color: var(--muted); }
+.vr-notes li .rv-form, .vr-notes li .rv-state, .fact-rejected li .rv-form, .fact-rejected li .rv-state { margin-left: 4px; }
+.vision-hero .vh-rv { margin: 6px 0 0; font-size: .82rem; color: var(--muted); }
+/* the review redirect jumps to the item: land it below the sticky top bars, not under them */
+#vision-reads, .vr-item, .vr-notes li, #not-used, .fact-rejected li { scroll-margin-top: 150px; }
 @media (max-width: 560px) {
   .detail-head { flex-wrap: wrap; }
   .detail-side { align-items: flex-start; width: 100%; }   /* the toggle on its own line, then the fit */

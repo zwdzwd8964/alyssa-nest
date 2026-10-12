@@ -1025,9 +1025,32 @@ _FACT_TOASTS = {
 # picks one (and the page remembers it). Every section is rendered either way; CSS hides by view.
 DETAIL_VIEWS = ("simple", "full")
 
+# G19 (§3.3): what the review route says back (?rv=<where>-<outcome>). ``where`` places the toast:
+# 'vision' in "What each photo shows", 'reading' beside the readings not used.
+REVIEW_KINDS = ("vision_photo", "vision_note", "reading")
+_REVIEW_WHERE = ("vision", "reading")
+_REVIEW_TOASTS = {
+    "approved": "Approved — recorded. It changes no value, score or ranking.",
+    "rejected": "Rejected — recorded. The reading stays here, greyed; it changes no value, score or ranking.",
+    "cleared": "Undone — your verdict is cleared. Both records stay in Memory.",
+    "stale": "This reading changed since the page was loaded, so nothing was saved. Look again and retry.",
+    "gone": "Nothing was saved — that reading is not one of this listing's.",
+    "bad": "Nothing was saved — that verdict does not fit this reading.",
+}
+_REVIEW_PAST = {"approve": "approved", "reject": "rejected", "clear": "cleared"}
+
+
+def _review_toast(rv: str) -> tuple:
+    """(where, key, copy) for ``?rv=``, or ("", "", None) for anything else."""
+    where, _, key = (rv or "").partition("-")
+    if where in _REVIEW_WHERE and key in _REVIEW_TOASTS:
+        return where, key, _REVIEW_TOASTS[key]
+    return "", "", None
+
 
 @app.get("/listings/{listing_id}", response_class=HTMLResponse)
-def listing_detail(request: Request, listing_id: int, fb: str = "", fx: str = "", view: str = ""):
+def listing_detail(request: Request, listing_id: int, fb: str = "", fx: str = "", view: str = "",
+                   rv: str = ""):
     r = repo()
     listing = r.get_listing(listing_id)
     if listing is None:
@@ -1036,20 +1059,27 @@ def listing_detail(request: Request, listing_id: int, fb: str = "", fx: str = ""
             request, listing_id=listing_id, dataset_label=databases.current_label()), status_code=404)
     score = r.latest_score(listing_id)
     from ..vision import present as _present
+    from ..vision import verdicts as _verdicts
     from ..sources import llm as _llm
     from . import chips as _chips
     from . import facts_view as _facts
+    from . import reviews as _reviews
     settings = r.get_settings()
     llm_ready = _llm.get_provider(settings).available(settings)   # G18: is there an LLM key here?
     conn = r._conn()
     try:
         vision = _present.listing_view(conn, listing)   # G14: read-side vision; None when absent
+        # G19 (§3.3, Q14): this page's copy carries the reviewer's verdicts; a rejected photo reading
+        # leaves the coverage summary HERE only (Top Picks / welcome / cards never see a verdict)
+        vision = _verdicts.apply_verdicts(conn, listing, vision)
         photos = _photos_for(r, listing)                # gen9.1: full gallery (local-first)
         if _present._profile(listing) is not None:      # G15: interior-first display order (order only)
             photos = _present.interior_first(photos, _present.room_by_media(conn, listing.id))
         facts = _facts.panel(conn, listing, llm_ready)  # G18: "What we read in the description"
+        facts = _reviews.annotate(conn, listing, facts)  # G19 (Q4): a verdict on each reading not used
     finally:
         conn.close()
+    review_where, review_key, review_toast = _review_toast(rv)
     chips = _chips.chip_states(listing)                 # G15: the four tri-state chips (display-only)
     prefs = {p.key: p for p in r.list_preferences()}
     return templates.TemplateResponse(request, "listing_detail.html", _ctx(
@@ -1059,6 +1089,7 @@ def listing_detail(request: Request, listing_id: int, fb: str = "", fx: str = ""
         chips=chips, chip_order=_chips.CHIP_ORDER, gap_count=_chips.gap_count(chips),   # G15
         facts=facts, unknown_hints=_facts.unknown_hints(listing, score, prefs, facts),  # G18
         fact_toast=_FACT_TOASTS.get(fx), fact_toast_key=fx if fx in _FACT_TOASTS else "",
+        review_toast=review_toast, review_key=review_key, review_where=review_where,   # G19 (§3.3)
         groups=_breakdown_by_tier(score),
         # G16: how the listing changed over its captures (newest-wins history + kept conflicts)
         rent_history=_rent_history(r.list_observations([listing_id]).get(listing_id, [])),
@@ -1096,6 +1127,53 @@ async def listing_map_session(listing_id: int, request: Request):
     return JSONResponse({"ok": True, "state": geo["state"]})
 
 
+def _review_back(listing_id: int, where: str, key: str, anchor: str) -> RedirectResponse:
+    """Back to the item, inside a Full-only block, so the reviewer stays in Full (§3.1)."""
+    return RedirectResponse(f"/listings/{listing_id}?rv={where}-{key}#{anchor}", status_code=303)
+
+
+@app.post("/listings/{listing_id}/review")
+async def review_listing_reading(listing_id: int, request: Request):
+    """G19 (§3.3, Q1–Q4, Q14–Q16): Approve / Reject (or Undo: ``clear``) on one LLM reading of
+    this listing — a photo reading (``kind=vision_photo``, ``mv`` = its media_vision row id), a
+    photo note (``vision_note``, ``mv`` + ``note``) or a G18 reading not used (``reading``,
+    ``target`` / ``by`` / ``quote`` / ``text_hash``). Each appends ONE ``decision_log`` event beside
+    the reading and changes nothing else: no field, no attribute, no score row (never rescored).
+    PUBLIC like the page (anyone who opens it may review, Q15); this handler refuses another site's
+    POST itself, and the G17 middleware checks the page's dataset stamp. It never follows a posted
+    ``next``: it goes back to the item's own anchor."""
+    if not auth.same_origin(request):
+        return JSONResponse({"ok": False, "error": "cross-site request refused"}, status_code=403)
+    form = await request.form()
+    r = repo()
+    kind = (form.get("kind") or "").strip()
+    if r.get_listing(listing_id) is None or kind not in REVIEW_KINDS:
+        return RedirectResponse(f"/listings/{listing_id}", status_code=303)
+    verdict = (form.get("verdict") or "").strip()
+    from ..vision import verdicts as _verdicts
+    from . import reviews as _reviews
+
+    where, fallback = ("reading", "not-used") if kind == "reading" else ("vision", "vision-reads")
+    conn = r._conn()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        if kind == "reading":
+            out = _reviews.record_reading_verdict(
+                conn, listing_id, form.get("target"), form.get("by"), form.get("quote"),
+                form.get("text_hash"), verdict)
+        else:
+            out = _verdicts.record_verdict(
+                conn, listing_id, (form.get("mv") or "").strip(),
+                "photo" if kind == "vision_photo" else "note", form.get("note"), verdict)
+        conn.commit()
+    except (_verdicts.VerdictError, _reviews.ReviewError) as exc:
+        conn.rollback()
+        return _review_back(listing_id, where, exc.key, fallback)
+    finally:
+        conn.close()
+    return _review_back(listing_id, where, _REVIEW_PAST[verdict], out["anchor"])
+
+
 @app.post("/listings/{listing_id}/feedback")
 async def submit_feedback(listing_id: int, request: Request):
     form = await request.form()
@@ -1116,9 +1194,10 @@ def _facts_back(listing_id: int, key: str) -> RedirectResponse:
 
 @app.post("/listings/{listing_id}/facts")
 async def correct_listing_fact(listing_id: int, request: Request):
-    """G18 §3.12 (D14): Alyssa corrects a value read from the description — yes (the reading
-    is right), no (it is wrong: a yes/no flips, a category / number takes the optional picked
-    value, else becomes unknown) or unknown. PUBLIC like /reconsider (the Human's G15.3 access
+    """G18 §3.12 (D14): Alyssa corrects a value read from the description — Approve
+    (``confirm``: the reading is right), Reject (``wrong``: a yes/no flips, a category / number
+    takes the optional picked value, else becomes unknown) or Unknown; G19 (Q3) renamed the
+    buttons only. PUBLIC like /reconsider (the Human's G15.3 access
     model), so this handler refuses a form posted by another site itself; the page's dataset
     stamp is checked by the G17 middleware. The hand-set value outranks every writer (I7);
     only this listing is rescored."""

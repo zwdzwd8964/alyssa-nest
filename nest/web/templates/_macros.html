@@ -47,6 +47,28 @@
   </select>
 {% endmacro %}
 
+{# G19 (§3.3): the reviewer's Approve / Reject on one LLM reading (POST /listings/{id}/review),
+   or, once judged, "Approved / Rejected by you on <date>" and its Undo (verdict=clear). Each is
+   recorded beside the reading; nothing it does changes a value, a score or a ranking. #}
+{% macro review_control(listing_id, kind, fields, state, what) %}
+  {% if state %}
+  <div class="rv-state rv-{{ state.verdict }}">{{ 'Approved' if state.verdict == 'approve' else 'Rejected' }} by you on {{ state.date }}
+    <form method="post" action="/listings/{{ listing_id }}/review" class="rv-undo">
+      <input type="hidden" name="kind" value="{{ kind }}">
+      {% for k, v in fields.items() %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor %}
+      <button class="link" type="submit" name="verdict" value="clear" title="Clear your verdict (it stays on record in Memory)">Undo</button>
+    </form>
+  </div>
+  {% else %}
+  <form method="post" action="/listings/{{ listing_id }}/review" class="rv-form" aria-label="Your verdict on {{ what }}">
+    <input type="hidden" name="kind" value="{{ kind }}">
+    {% for k, v in fields.items() %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor %}
+    <button class="rvbtn" type="submit" name="verdict" value="approve" title="Approve — this reading is right (recorded only; it changes no score)">Approve</button>
+    <button class="rvbtn" type="submit" name="verdict" value="reject" title="Reject — this reading is wrong (it stays visible, greyed; it changes no score)">Reject</button>
+  </form>
+  {% endif %}
+{% endmacro %}
+
 {# G16: one line about a folded group's field. A market field (rent, fees) is HISTORY —
    the newest listing leads, the older values are what it was; anything else is a
    CONFLICT, shown and never merged. #}

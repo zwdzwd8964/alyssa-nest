@@ -166,22 +166,29 @@
     {% if vision.marker %}
     <p class="vh-marker" title="A neutral note about our photo read — it never affects the fit score or where this ranks">&#9680; {{ vision.marker.full }}</p>
     {% endif %}
+    {% if vision.rejected_by_you %}
+    <p class="vh-rv">{{ vision.rejected_by_you }} photo reading{{ 's' if vision.rejected_by_you != 1 }} rejected by you &mdash; left out of the rooms above (on this page only).</p>
+    {% endif %}
     <p class="vh-prov">{{ vision.provenance }}</p>
   </section>
 
-  <section class="panel vision-reads" data-full>
+  {# G19 (§3.3, Q2/Q16): every photo reading and every photo note carries the reviewer's Approve /
+     Reject (and its Undo). A rejected reading stays here, greyed; it is never deleted (I6). #}
+  <section class="panel vision-reads" id="vision-reads" data-full>
     <h3>What each photo shows <small>&mdash; our read, photo by photo</small></h3>
+    {% if review_toast and review_where == 'vision' %}<div class="toast rv-toast rv-{{ review_key }}">{{ review_toast }}</div>{% endif %}
     <div class="vr-grid">
       {% for ph in photos %}
         {% set v = vision.photo_vision.get(ph.media_id) %}
         {% if v %}
-        <figure class="vr-item">
+        <figure class="vr-item{% if v.verdict and v.verdict.verdict == 'reject' %} rv-rejected{% endif %}"{% if v.anchor %} id="{{ v.anchor }}"{% endif %}>
           <img class="vr-thumb" src="{{ ph.local or ph.url }}" data-fallback="{{ ph.url }}" loading="lazy" alt="">
           <figcaption class="vr-body">
             {% if v.unreadable %}<span class="vr-room dim">This photo couldn&rsquo;t be read.</span>
             {% else %}
               {% if v.room %}<span class="vr-room{% if v.muted %} dim{% endif %}">{{ v.room }}</span>{% endif %}
               {% if v.caption %}<span class="vr-cap">What we read here: {{ v.caption }}</span>{% endif %}
+              {% if v.mv_id %}{{ m.review_control(listing.id, 'vision_photo', {'mv': v.mv_id}, v.verdict, 'this photo reading') }}{% endif %}
             {% endif %}
           </figcaption>
         </figure>
@@ -193,7 +200,8 @@
       <h4>Photo notes <small>&mdash; surfaced as read, hedged by how sure the model was</small></h4>
       <ul>
         {% for note in vision.notes['items'] %}
-        <li class="{{ 'obs' if note.observed else 'inf' }}"><span class="vn-dot" aria-hidden="true"></span>{% if note.observed %}visible{% else %}the model reads this as, possibly{% endif %}: <b>{{ note.text }}</b> <span class="vn-ctx">({{ note.context }})</span>{% if note.cue %} <span class="vn-cue">&mdash; {{ note.cue }}</span>{% endif %}</li>
+        <li class="{{ 'obs' if note.observed else 'inf' }}{% if note.verdict and note.verdict.verdict == 'reject' %} rv-rejected{% endif %}"{% if note.anchor %} id="{{ note.anchor }}"{% endif %}><span class="vn-dot" aria-hidden="true"></span>{% if note.observed %}visible{% else %}the model reads this as, possibly{% endif %}: <b>{{ note.text }}</b> <span class="vn-ctx">({{ note.context }})</span>{% if note.cue %} <span class="vn-cue">&mdash; {{ note.cue }}</span>{% endif %}
+          {% if note.mv_id %}{{ m.review_control(listing.id, 'vision_note', {'mv': note.mv_id, 'note': note.key}, note.verdict, 'this photo note') }}{% endif %}</li>
         {% endfor %}
       </ul>
       {% if vision.notes['more'] %}<p class="vn-more">+ {{ vision.notes['more'] }} more note{{ 's' if vision.notes['more'] != 1 }}, deduped.</p>{% endif %}
@@ -339,9 +347,10 @@
           <input type="hidden" name="target" value="{{ r.target }}">
           <input type="hidden" name="seen" value="{{ r.token }}">
           <span class="fix-q">Is &ldquo;{{ r.reading }}&rdquo; right?</span>
-          <button class="fixbtn" name="verdict" value="confirm" title="Yes — keep it, set by hand">Yes</button>
+          {# G19 (Q3): Approve / Reject, the same confirm / wrong as before #}
+          <button class="fixbtn" name="verdict" value="confirm" title="Approve — the reading is right: keep it, set by hand">Approve</button>
           <button class="fixbtn" name="verdict" value="wrong"
-            title="{% if r.can_reverse %}No — it is the opposite{% else %}No — it is wrong (pick the right value, or leave it blank for unknown){% endif %}">No</button>
+            title="{% if r.can_reverse %}Reject — it is the opposite{% else %}Reject — it is wrong (pick the right value, or leave it blank for unknown){% endif %}">Reject</button>
           {% if r.choices %}
           <select name="value" aria-label="The right value (optional)"><option value="">the right value (optional)</option>{% for c in r.choices %}<option value="{{ c.value }}">{{ c.label }}</option>{% endfor %}</select>
           {% elif r.numeric %}
@@ -359,9 +368,12 @@
     <ul class="fact-also">{% for d in facts.display %}<li><b>{{ d.name }}:</b> {{ d.value }}{% if d.quote %} &mdash; &ldquo;{{ d.quote }}&rdquo;{% endif %}</li>{% endfor %}</ul>
     {% endif %}
     {% if facts.other_unit %}<p class="fine">This text describes unit {{ facts.other_unit }}, so facts about the apartment itself were not taken from it.</p>{% endif %}
+    {% if review_toast and review_where == 'reading' %}<div class="toast rv-toast rv-{{ review_key }}">{{ review_toast }}</div>{% endif %}
     {% if facts.rejected %}
-    <details class="fold fact-rejected"><summary>{{ facts.rejected|length }} reading{{ 's' if facts.rejected|length != 1 }} not used</summary>
-      <ul>{% for x in facts.rejected %}<li><b>{{ x.name }}</b> ({{ x.by }}): {{ x.reason }}{% if x.quote %} &mdash; &ldquo;{{ x.quote }}&rdquo;{% endif %}</li>{% endfor %}</ul>
+    {# G19 (Q4): a record-only Approve / Reject on each reading not used — it never makes one used #}
+    <details class="fold fact-rejected" id="not-used"{% if review_where == 'reading' %} open{% endif %}><summary>{{ facts.rejected|length }} reading{{ 's' if facts.rejected|length != 1 }} not used</summary>
+      <ul>{% for x in facts.rejected %}<li{% if x.review %} id="{{ x.review.anchor }}"{% if x.review.verdict and x.review.verdict.verdict == 'reject' %} class="rv-rejected"{% endif %}{% endif %}><b>{{ x.name }}</b> ({{ x.by }}): {{ x.reason }}{% if x.quote %} &mdash; &ldquo;{{ x.quote }}&rdquo;{% endif %}
+        {% if x.review %}{{ m.review_control(listing.id, 'reading', x.review.fields, x.review.verdict, 'this reading (recorded only)') }}{% endif %}</li>{% endfor %}</ul>
     </details>
     {% endif %}
     {% if facts.has_text %}

@@ -74,6 +74,7 @@ ROUTE_POLICY = {
     ("POST", "/listings/{listing_id}/facts"): PUBLIC,        # G18: her correction (same-origin checked)
     ("POST", "/listings/{listing_id}/facts/undo"): PUBLIC,   # G18: its Undo (same-origin checked)
     ("POST", "/listings/{listing_id}/map-session"): PUBLIC,  # G19: the map's I3 beacon (same-origin checked)
+    ("POST", "/listings/{listing_id}/review"): PUBLIC,       # G19: approve / reject a reading (same-origin checked)
     ("GET", "/intake"): PUBLIC,
     ("POST", "/intake"): PUBLIC,
     ("POST", "/intake/paste"): PUBLIC,
