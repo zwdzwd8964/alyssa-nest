@@ -59,8 +59,12 @@ def test_storage_paths_live_in_the_conftest_temp_dir():
 
 
 def test_no_nest_secret_or_config_leaks_into_the_suite():
+    # G19 Q19: NEST_SKIP_PRIVATE_GOLD is G18's test-control switch (conftest.KEPT_ENV), never a
+    # secret or a config value, so a run with it set is not a leak. Nothing else may pass.
+    allowed = {"NEST_DATA_DIR", "NEST_DB_PATH", "NEST_SKIP_PRIVATE_GOLD"}
+    assert conftest.KEPT_ENV <= allowed                     # widening KEPT_ENV must widen this too
     leaked = sorted(k for k in os.environ
-                    if k.upper().startswith("NEST_") and k.upper() not in {"NEST_DATA_DIR", "NEST_DB_PATH"})
+                    if k.upper().startswith("NEST_") and k.upper() not in allowed)
     assert leaked == []
     for name in ("gmaps_routing_key", "gmaps_browser_key", "openai_api_key", "rentcast_api_key",
                  "brave_api_key", "smtp_host", "smtp_user", "smtp_pass", "access_token", "hub_token"):
