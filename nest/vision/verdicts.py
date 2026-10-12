@@ -181,7 +181,8 @@ def _summary(kept, view) -> dict:
 
 def apply_verdicts(conn, listing, view):
     """The DETAIL PAGE's copy of ``present.listing_view(...)`` with the reviewer's verdicts on it:
-    each photo reading and each shown note gets its row id, page anchor and current verdict, and the
+    each photo reading and each note gets its row id, page anchor and current verdict — the notes
+    past the page's cap too (``notes['more_items']``, so every note can be judged) — and the
     coverage summary leaves out rejected photo readings (``rejected_by_you`` counts them). Returns a
     NEW dict — the view passed in is not changed — and nothing else on any page reads it."""
     if not view:
@@ -206,18 +207,24 @@ def apply_verdicts(conn, listing, view):
     for r in analyzed:
         for n in _note_keys(r):
             shown_on.setdefault(n["text"], r["mv_id"])
+
+    def _keyed(n):                   # one note with its row, page anchor and current verdict
+        it = dict(n)
+        mv = shown_on.get(n.get("text"))
+        it["key"] = n.get("text") or ""
+        it["mv_id"] = mv
+        it["anchor"] = note_anchor(mv, it["key"]) if mv else ""
+        it["verdict"] = verdicts.get((mv, "note", it["key"])) if mv else None
+        return it
+
     notes = view.get("notes")
     if isinstance(notes, dict):
-        items = []
-        for n in notes.get("items") or []:
-            it = dict(n)
-            mv = shown_on.get(n.get("text"))
-            it["key"] = n.get("text") or ""
-            it["mv_id"] = mv
-            it["anchor"] = note_anchor(mv, it["key"]) if mv else ""
-            it["verdict"] = verdicts.get((mv, "note", it["key"])) if mv else None
-            items.append(it)
-        out["notes"] = dict(notes, items=items)
+        items = [_keyed(n) for n in notes.get("items") or []]
+        # S6 (Q2): the notes past the page's first few are judged too — the same deduped list,
+        # uncapped, in the same order; the page folds them away under "+N more notes"
+        shown = {it["key"] for it in items}
+        more = [_keyed(n) for n in present._photo_notes(analyzed, cap=_ALL)["items"] if n["text"] not in shown]
+        out["notes"] = dict(notes, items=items, more_items=more)
 
     rejected = {r["mv_id"] for r in analyzed
                 if (verdicts.get((r["mv_id"], "photo", "")) or {}).get("verdict") == "reject"}

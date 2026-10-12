@@ -69,6 +69,13 @@
   {% endif %}
 {% endmacro %}
 
+{# G19 (§3.3, Q2): one photo note of the listing page — what the model read, its basis, room and cue,
+   and the reviewer's control on it (greyed, never dropped, once rejected). #}
+{% macro photo_note(listing_id, note) %}
+<li class="{{ 'obs' if note.observed else 'inf' }}{% if note.verdict and note.verdict.verdict == 'reject' %} rv-rejected{% endif %}"{% if note.anchor %} id="{{ note.anchor }}"{% endif %}><span class="vn-dot" aria-hidden="true"></span>{% if note.observed %}visible{% else %}the model reads this as, possibly{% endif %}: <b>{{ note.text }}</b> <span class="vn-ctx">({{ note.context }})</span>{% if note.cue %} <span class="vn-cue">&mdash; {{ note.cue }}</span>{% endif %}
+  {% if note.mv_id %}{{ review_control(listing_id, 'vision_note', {'mv': note.mv_id, 'note': note.key}, note.verdict, 'this photo note') }}{% endif %}</li>
+{%- endmacro %}
+
 {# G16: one line about a folded group's field. A market field (rent, fees) is HISTORY —
    the newest listing leads, the older values are what it was; anything else is a
    CONFLICT, shown and never merged. #}

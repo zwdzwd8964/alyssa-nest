@@ -149,7 +149,8 @@
           {% elif c.focus == 'pet' and c.state in ['yes','no','unclear'] and c.evidence %}<span class="kn-ev" data-full>&ldquo;{{ c.evidence }}&rdquo;</span>{% endif %}
           {% if c.source %}<span class="kn-cav kn-src" data-full>{{ c.source }}</span>{% endif %}
           {% if c.tag %}<span class="kn-tag" data-simple{% if c.tag_title %} title="{{ c.tag_title }}"{% endif %}>{{ c.tag }}</span>{% endif %}
-          {% if c.state in ['unknown','unclear','likely'] %}<a class="kn-capture" href="#complete">Capture to confirm &rarr;</a>{% endif %}
+          {# S6: "capture" is the maker's task (Full); a disputed chip's pointer stays in both views #}
+          {% if c.state in ['unknown','unclear','likely'] %}<a class="kn-capture" href="#complete" data-full>Capture to confirm &rarr;</a>{% endif %}
           {% if c.state == 'disputed' %}<a class="kn-capture" href="#facts"{% if c.source %} title="{{ c.source }}"{% endif %}>See what we read &rarr;</a>{% endif %}
         </div>
       </li>
@@ -199,12 +200,18 @@
     <div class="vr-notes">
       <h4>Photo notes <small>&mdash; surfaced as read, hedged by how sure the model was</small></h4>
       <ul>
-        {% for note in vision.notes['items'] %}
-        <li class="{{ 'obs' if note.observed else 'inf' }}{% if note.verdict and note.verdict.verdict == 'reject' %} rv-rejected{% endif %}"{% if note.anchor %} id="{{ note.anchor }}"{% endif %}><span class="vn-dot" aria-hidden="true"></span>{% if note.observed %}visible{% else %}the model reads this as, possibly{% endif %}: <b>{{ note.text }}</b> <span class="vn-ctx">({{ note.context }})</span>{% if note.cue %} <span class="vn-cue">&mdash; {{ note.cue }}</span>{% endif %}
-          {% if note.mv_id %}{{ m.review_control(listing.id, 'vision_note', {'mv': note.mv_id, 'note': note.key}, note.verdict, 'this photo note') }}{% endif %}</li>
-        {% endfor %}
+        {% for note in vision.notes['items'] %}{{ m.photo_note(listing.id, note) }}{% endfor %}
       </ul>
-      {% if vision.notes['more'] %}<p class="vn-more">+ {{ vision.notes['more'] }} more note{{ 's' if vision.notes['more'] != 1 }}, deduped.</p>{% endif %}
+      {# S6 (Q2): the notes past the first few, each with its control, folded away (closed; opened
+         when a review lands on one, and by a link to one) #}
+      {% set more_notes = vision.notes.get('more_items') or [] %}
+      {% if more_notes %}
+      <details class="fold vn-fold"{% if review_where == 'vision' %} open{% endif %}><summary>+ {{ more_notes|length }} more note{{ 's' if more_notes|length != 1 }}</summary>
+        <ul>
+          {% for note in more_notes %}{{ m.photo_note(listing.id, note) }}{% endfor %}
+        </ul>
+      </details>
+      {% elif vision.notes['more'] %}<p class="vn-more">+ {{ vision.notes['more'] }} more note{{ 's' if vision.notes['more'] != 1 }}, deduped.</p>{% endif %}
     </div>
     {% endif %}
   </section>
@@ -446,8 +453,9 @@
   <section class="panel notes-panel"><h3>Notes</h3><p class="notes">{{ listing.notes }}</p></section>
   {% endif %}
 
-  {# G19 (§3.1, Q12): the toggle, and links to a Full-only block. A link to (or a page opened at)
-     an anchor inside a data-full block switches to Full first, remembers it, then jumps. #}
+  {# G19 (§3.1, Q12/Q13): the toggle, and links to a Full-only block. A link to (or a page opened
+     at) an anchor inside a data-full block switches to Full first, then jumps — for this visit
+     only (S6): only the toggle and ?view= are a choice the page remembers. #}
   <script>
   (function () {
     var me = document.currentScript, KEY = 'nest_detail_view';
@@ -458,23 +466,25 @@
       var v = art.getAttribute('data-view');
       for (var i = 0; i < btns.length; i++) { btns[i].setAttribute('aria-pressed', btns[i].value === v ? 'true' : 'false'); }
     }
-    function setView(v) {
+    function setView(v) {                    // shows a view; remembers nothing
       if (v !== 'simple' && v !== 'full') { return; }
       art.setAttribute('data-view', v);
-      try { localStorage.setItem(KEY, v); } catch (e) { /* storage blocked: this visit only */ }
       sync();
     }
-    function dropViewParam() {             // the stored choice now speaks; a stale ?view= must not
-      try {
+    function remember(v) {                   // the reader's own choice (the toggle) is kept
+      try { localStorage.setItem(KEY, v); } catch (e) { /* storage blocked: this visit only */ }
+    }
+    function cleanUrl() {                    // the choice now speaks: a stale ?view= or #anchor must
+      try {                                  // not override it on a reload
         var u = new URL(location.href);
-        if (u.searchParams.has('view')) {
+        if (u.searchParams.has('view') || u.hash) {
           u.searchParams.delete('view');
-          history.replaceState(history.state, '', u.pathname + u.search + u.hash);
+          history.replaceState(history.state, '', u.pathname + u.search);
         }
-      } catch (e) { /* old browser: the param stays, harmless */ }
+      } catch (e) { /* old browser: the URL stays, harmless */ }
     }
     for (var i = 0; i < btns.length; i++) {
-      btns[i].addEventListener('click', function (e) { e.preventDefault(); setView(this.value); dropViewParam(); });
+      btns[i].addEventListener('click', function (e) { e.preventDefault(); setView(this.value); remember(this.value); cleanUrl(); });
     }
     function fullOnly(hash) {               // the element a hash names, when it sits in a data-full block
       var id = String(hash || '').replace(/^#/, ''), el = null;
@@ -483,10 +493,13 @@
       el = document.getElementById(id);
       return el && art.contains(el) && el.closest('[data-full]') ? el : null;
     }
-    function reveal(hash, scroll) {
+    function reveal(hash, scroll) {          // Full for this visit, any fold around the item opened
       var el = fullOnly(hash);
       if (!el) { return null; }
       if (art.getAttribute('data-view') !== 'full') { setView('full'); }
+      for (var d = el; d && d !== art; d = d.parentNode) {
+        if (d.tagName === 'DETAILS') { d.open = true; }
+      }
       if (scroll && el.scrollIntoView) { el.scrollIntoView(); }
       return el;
     }

@@ -318,6 +318,65 @@ def test_anchors_to_full_only_blocks_switch_to_full(repo):
     assert 'href="#complete"' in page                           # the chips link there from Simple
 
 
+def _late_script(page):
+    tail = page[page.index("Notes <small>"):page.index("</article>")]
+    m = re.search(r"<script>(.*?)</script>", tail, re.S)
+    assert m, "no toggle / anchor script"
+    return m.group(1)
+
+
+def _js_fn(js, name):
+    """The body of ``function <name>(...) { ... }`` in the page's script (brace-matched)."""
+    j, depth = js.index("{", js.index("function %s(" % name)), 0
+    for k in range(j, len(js)):
+        depth += {"{": 1, "}": -1}.get(js[k], 0)
+        if depth == 0:
+            return js[j:k + 1]
+    raise AssertionError("unbalanced function " + name)
+
+
+def test_an_anchor_shows_full_for_this_visit_only_and_the_toggle_clears_it(repo):
+    """S6 (S5-1): following a link to a Full-only block (a chip's pointer, a review redirect's
+    #vr-…) showed Full AND stored it, so every later listing opened in Full, and after toggling
+    back to Simple the #anchor in the URL forced Full again on a reload. Now only the reader's own
+    choice (the toggle, ?view=) is remembered, and the toggle drops a stale ?view= and #anchor."""
+    lid = _rich(repo)
+    js = _late_script(_get(f"/listings/{lid}"))
+    set_view, reveal, clean = _js_fn(js, "setView"), _js_fn(js, "reveal"), _js_fn(js, "cleanUrl")
+    assert "data-view" in set_view and "localStorage" not in set_view          # showing is not choosing
+    assert "setView('full')" in reveal
+    assert "localStorage" not in reveal and "remember(" not in reveal         # an anchor is not a choice
+    # the one storage write is remember(), and only the toggle's click calls it
+    assert js.count("localStorage.setItem") == 1 and "localStorage.setItem" in _js_fn(js, "remember")
+    assert js.count("remember(") == 2                                         # its definition + the toggle
+    assert re.search(r"btns\[i\]\.addEventListener\('click', function \(e\) \{ e\.preventDefault\(\); "
+                     r"setView\(this\.value\); remember\(this\.value\); cleanUrl\(\); \}\)", js)
+    # the toggle drops both a ?view= and an #anchor, so a reload honours the choice
+    assert "searchParams.delete('view')" in clean and "u.hash" in clean
+    assert "history.replaceState(history.state, '', u.pathname + u.search)" in clean
+    assert "u.pathname + u.search + u.hash" not in js
+    # a linked item inside a closed fold (the more-notes / not-used folds) is opened, then shown
+    assert "'DETAILS'" in reveal and ".open = true" in reveal
+
+
+def test_the_capture_prompt_on_a_chip_is_full_only(repo):
+    """S6 (S5-4): "Capture to confirm →" is the maker's task (and its jump to #complete forced Full);
+    Simple keeps only a disputed chip's "See what we read →" pointer."""
+    _seed(repo)
+    lid = _add(repo, notes="Laundry located 1.5 blocks away.", laundry="in_building")
+    l = repo.get_listing(lid)
+    l.attributes = {"derived": {"laundry": {"from": "amenities", "evidence": "laundry", "value": "in_building"}}}
+    repo.update_listing(l)
+    _run(df.apply_note_evidence, lid)
+    services.score_and_store(repo, repo.get_listing(lid), log=False)
+    page = _get(f"/listings/{lid}")
+    know = page[page.index("What we know about this unit"):page.index("</section>", page.index("What we know about this unit"))]
+    capture = re.findall(r'<a class="kn-capture" href="#complete"([^>]*)>Capture to confirm', know)
+    assert capture and all("data-full" in a for a in capture)                # every one of them
+    disputed = re.findall(r'<a class="kn-capture" href="#facts"([^>]*)>See what we read', know)
+    assert len(disputed) == 1 and "data-full" not in disputed[0] and "data-simple" not in disputed[0]
+
+
 def test_css_hides_whole_blocks_by_view_and_prints_without_the_toggle():
     css = (ROOT / "nest" / "web" / "static" / "style.css").read_text(encoding="utf-8")
     block = css[css.index("G19 the listing page"):]

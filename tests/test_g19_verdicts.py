@@ -503,6 +503,57 @@ def test_notes_are_keyed_by_the_occurrence_the_page_shows(repo):
     assert "Rejected by you" not in crack[:crack.index("</li>")]       # one note, not the photo's others
 
 
+def _flag(name, basis="observed"):
+    return {"name": name, "basis": basis, "confidence": 0.9, "cue": "seen in the photo"}
+
+
+def test_every_photo_note_past_the_first_six_has_its_control_in_a_closed_fold(repo):
+    """S6 (S5-2, Q2): the page shows six photo notes; the rest used to be a bare "+ N more notes,
+    deduped" line with no control (86 of 115 vision listings). Now each of them is listed — keyed by
+    its shown occurrence, deduped the same way — inside a closed fold, each with Approve / Reject."""
+    _seed(repo)
+    lid = _add(repo, address="Many Notes St")
+    a = [_flag(n) for n in ("water stain", "cracked tile", "peeling paint", "old radiator", "dim light")]
+    b = [_flag(n) for n in ("dim light", "low ceiling", "virtual staging", "worn floor", "no window")]
+    _install_vision(repo, lid, [_photo("kitchen", red=a), _photo("bedroom", red=b)], available=2)
+    first, second = list(_mv_ids(lid).values())
+    conn = db.connect()
+    try:
+        view = present.listing_view(conn, repo.get_listing(lid))
+        out = verdicts.apply_verdicts(conn, repo.get_listing(lid), view)
+        every = present._photo_notes([r for r in vstore.list_listing_vision(conn, lid, ENGINE)], cap=10 ** 6)["items"]
+    finally:
+        conn.close()
+    assert view["notes"]["more"] == 3 and "more_items" not in view["notes"]          # present's view: unchanged
+    assert [n["text"] for n in out["notes"]["items"] + out["notes"]["more_items"]] == [n["text"] for n in every]
+    extra = out["notes"]["more_items"]
+    assert [(n["key"], n["mv_id"]) for n in extra] == [("virtual staging", second), ("worn floor", second),
+                                                       ("no window", second)]
+    with _client() as c:
+        page = c.get(f"/listings/{lid}", headers=HTML).text
+        fold = page[page.index('<details class="fold vn-fold"'):]
+        fold = fold[:fold.index("</details>")]
+        assert fold.startswith('<details class="fold vn-fold"><summary>+ 3 more notes</summary>')   # closed
+        assert fold.count('class="rv-form"') == 3 and fold.count('name="kind" value="vision_note"') == 3
+        for n in extra:
+            assert f'id="vn-{second}-{n["key"].replace(" ", "-")}"' in fold and f'value="{n["key"]}"' in fold
+        assert "deduped" not in page                                     # no dead-end count line
+        assert page.count('name="kind" value="vision_note"') == 9         # every note: 6 shown + 3 folded
+        assert "data-full" in _section_of(page, page.index('<details class="fold vn-fold"'))
+        state, world, n = _score_state(), _world(), _log_count()
+        r = _post(c, lid, kind="vision_note", mv=second, note="virtual staging", verdict="reject")
+        assert r.headers["location"] == f"/listings/{lid}?rv=vision-rejected#vn-{second}-virtual-staging"
+        assert _log_count() == n + 1 and _score_state() == state and _world() == world
+        page = c.get(r.headers["location"].split("#")[0], headers=HTML).text
+    fold = page[page.index('<details class="fold vn-fold"'):]
+    fold = fold[:fold.index("</details>")]
+    assert fold.startswith('<details class="fold vn-fold" open>')       # the review lands inside it, open
+    li = fold[fold.rindex("<li", 0, fold.index(f'id="vn-{second}-virtual-staging"')):]
+    li = li[:li.index("</li>")]
+    assert "rv-rejected" in li and "Rejected by you on" in li and "<b>virtual staging</b>" in li
+    assert ">Undo</button>" in li and fold.count('class="rv-form"') == 2
+
+
 # --------------------------------------------------------------------------- #
 #  G18 readings not used: a record-only verdict                                 #
 # --------------------------------------------------------------------------- #

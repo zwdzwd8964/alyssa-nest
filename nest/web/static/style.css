@@ -183,6 +183,10 @@ main { max-width: 960px; margin: 0 auto; padding: 28px 24px 60px; }
 .vr-item.rv-rejected .vr-room, .vr-item.rv-rejected .vr-cap, li.rv-rejected, li.rv-rejected b { color: var(--muted); }
 .vr-notes li .rv-form, .vr-notes li .rv-state, .fact-rejected li .rv-form, .fact-rejected li .rv-state { margin-left: 4px; }
 .vision-hero .vh-rv { margin: 6px 0 0; font-size: .82rem; color: var(--muted); }
+/* the photo notes past the first few: folded, each still judged (S6) */
+.vr-notes details.vn-fold { margin-top: 8px; }
+.vr-notes details.vn-fold > summary { color: var(--muted); }
+.vr-notes details.vn-fold > ul { margin-top: 6px; }
 /* the review redirect jumps to the item: land it below the sticky top bars, not under them */
 #vision-reads, .vr-item, .vr-notes li, #not-used, .fact-rejected li { scroll-margin-top: 150px; }
 @media (max-width: 560px) {
