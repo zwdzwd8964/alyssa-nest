@@ -471,3 +471,49 @@ def test_a_page_field_fee_or_a_stale_score_has_no_tag(repo):
     score.metrics["upfront_breakdown"]["security_deposit"] = 9999.0          # the score shows another amount
     assert "security_deposit" not in chips.fee_tags(l, score)
     assert chips.fee_tags(l, None) == {}
+
+
+# --------------------------------------------------------------------------- #
+#  Q21: Simple leaves out the wording meant for whoever captures listings       #
+# --------------------------------------------------------------------------- #
+FEES = ("Fee and deposit details aren't confirmed for this place yet, so the move-in cost below "
+        "counts only what's known. Open the listing and use the capture bookmarklet to check the "
+        "FARE-Act broker fee, security deposit, and no-fee status.")
+
+
+def test_simple_flag_drops_capture_instructions_and_keeps_the_risk():
+    s = chips.simple_flag({"message": FEES, "verify_hint": "Until then, treat the move-in total as partial."})
+    assert s == {"message": "Fee and deposit details aren't confirmed for this place yet, so the move-in "
+                            "cost below counts only what's known.",
+                 "hint": "Until then, treat the move-in total as partial."}
+    unknown = chips.simple_flag({"message": "Could not verify the 'X' deal-breaker — data missing.",
+                                 "verify_hint": "Fill in this field to be sure."})
+    assert unknown == {"message": "Could not verify the 'X' deal-breaker — data missing.", "hint": ""}
+    disputed = chips.simple_flag({"message": "Disputed.",
+                                  "verify_hint": "See 'What we read in the description' on the listing page."})
+    assert disputed["hint"] == ""
+    why = "Post-FARE Act, a landlord's agent generally can't charge you a broker fee."
+    assert chips.simple_flag({"message": "Must-have not met.", "verify_hint": why})["hint"] == why
+    only = chips.simple_flag({"message": "Use the capture bookmarklet.", "verify_hint": ""})
+    assert only["message"] == "Use the capture bookmarklet."      # never an empty risk
+
+
+def _sliced(page, needle):
+    i = page.index(needle)
+    return page[page.rindex("<span", 0, i):i]
+
+
+def test_the_page_words_flags_and_the_fit_pill_for_each_view(repo):
+    _seed(repo)
+    lid = _add(repo, address="9 Unknown Fees St")          # no fee facts: fees_unverified + unknown deal-breakers
+    services.score_and_store(repo, repo.get_listing(lid), log=False)
+    with TestClient(__import__("nest.web.app", fromlist=["app"]).app) as c:
+        page = c.get(f"/listings/{lid}", headers=HTML).text
+        cards = c.get("/", headers=HTML).text
+    assert 'data-full' in _sliced(page, "use the capture bookmarklet")
+    assert 'data-full' in _sliced(page, "Fill in this field to be sure.")
+    simple = page[page.index('class="flag-msg" data-simple'):]
+    assert simple.index("counts only what&#39;s known.") < simple.index("</span>")
+    assert "capture bookmarklet" not in simple[:simple.index("</span>")]
+    assert '<span class="fit-sharpen" data-full> &middot; capture more to sharpen</span>' in page
+    assert "capture more to sharpen" in cards                  # cards keep their prompt

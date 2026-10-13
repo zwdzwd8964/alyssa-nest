@@ -47,6 +47,10 @@ view an approve / reject on every LLM-produced reading.
 | Q17 | Trying it | a separate **:8965** on a copy of the current data (`:8964` keeps running `feat/harvest-tool`) |
 | Q18 | Review | this short doc + a **light** review and a browser smoke run |
 | Q19 | G18 test leak (`NEST_SKIP_PRIVATE_GOLD` flagged as a leaked config) | **fix it** (allowlist) |
+| Q20 | (after the review, S5-3) Simple hides every photo note, e.g. "virtually staged" | **one Simple-only line** under the gallery: "N notes from our photo read — e.g. … See them in Full →" (rejected notes not counted) |
+| Q21 | (S5-4) capture prompts in Simple ("Fill in this field to be sure", "use the capture bookmarklet", the fit pill's "capture more to sharpen") | **left out of Simple**; the risk itself stays in both views; Full unchanged |
+| Q22 | (S5-5) the fees' "from the description" tag | **keep it in both views** |
+| Q23 | next step | **the Human tries it on :8965 first**; merge and deploy decided later |
 
 Fixed by the spec: Simple is the default for everyone; any visitor can switch; the section table below.
 
@@ -255,15 +259,26 @@ English only; every reading §3.3 lists has its control on screen. Findings and 
   screen, a fresh browser at the redirect sees Full and the next listing Simple), 375px with the fold open;
   and **8/8** for a plain link (no `?rv=`) into a closed fold (#389's notes, #54's not-used readings).
 
+### 8.1 The Human's follow-up (Q20–Q22, after the review)
+
+- **Q20:** `verdicts.simple_hint(view)` (detail page only) counts the notes the reviewer has not rejected
+  and names one, an observed note first; `listing_detail.html` shows `p.photo-hint[data-simple]` under the
+  gallery, linking to `#vision-reads` (a Full-only anchor: Full for this visit).
+- **Q21:** `chips.simple_flag(flag)` drops the sentences addressed to whoever captures listings (capture,
+  bookmarklet, "fill in this field") and the pointer to the Full-only facts panel; a message made only of
+  such sentences is kept whole, so a risk is never blanked (I2). `_macros.flag_item_views` renders a flag
+  once when both wordings agree, else a `data-full` and a `data-simple` span. The fit pill's "capture more
+  to sharpen" is `span.fit-sharpen[data-full]` — it acts only inside the listing page; cards keep it.
+- **Tests:** +5 (`test_g19_verdicts.py` 3, `test_g19_views.py` 2) → **1,442 passed, 14 skipped, 0 failed
+  in 408 s** (`NEST_SKIP_PRIVATE_GOLD=1`).
+
 ## 9. Open for the Human (I7)
 
-1. **S5-3, Simple and photo notes.** Simple shows no photo note, so a client in Simple does not learn that
-   #71's photos are "virtually staged", while the footer promises Nest "never hides a red flag". Options:
-   keep it (the decision as made); add one Simple-only line under the gallery — "N notes from our photo
-   read (e.g. virtual staging) — see Full", linking to the notes; or the same line without the example.
-2. **The rest of S5-4:** the older capture prompts in What to know and on the fit pill, in Simple.
-3. **S5-5:** move `/map`'s tile record onto a beacon like the listing page's, and whether the fees' tag
-   should be Simple-only.
+1. ~~S5-3~~ decided (Q20) and built. ~~The rest of S5-4~~ decided (Q21) and built. ~~The fees' tag~~ stays
+   in both views (Q22).
+2. ~~—~~
+3. **S5-5, the `/map` record:** it still logs at render (Google's script is requested on load there);
+   moving it onto a beacon like the listing page's is a possible follow-up.
 4. **The map's coverage:** no building-coordinate fallback (the research counted +5 / +28 more maps if the
    building's coordinates were used); a listing without its own coordinates gets the address link only.
 5. **Q17:** try it on `:8965` on a copy of the current data (`:8964` keeps `feat/harvest-tool`).

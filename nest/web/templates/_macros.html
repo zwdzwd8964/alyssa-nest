@@ -26,7 +26,9 @@
       <span class="fit-meter" aria-hidden="true">
         {% for i in range(mtot) %}<i class="{{ 'on' if i < n else 'off' }}"></i>{% endfor %}
       </span>
-      <small class="fit-cov">{{ n }} of {{ mtot }} factors{% if variant == 'detail' %} we could check{% endif %}{% if tier != 'confident' and not score.blocked %} &middot; capture more to sharpen{% endif %}</small>
+      {# G19 (Q21): the capture prompt is for whoever captures listings — Full only on the listing page
+         (data-full acts only inside the page's article; cards are unchanged) #}
+      <small class="fit-cov">{{ n }} of {{ mtot }} factors{% if variant == 'detail' %} we could check{% endif %}{% if tier != 'confident' and not score.blocked %}<span class="fit-sharpen" data-full> &middot; capture more to sharpen</span>{% endif %}</small>
     </span>
   {% endif %}
 {% endmacro %}
@@ -35,6 +37,21 @@
   <li class="flag flag-{{ f.level }}">
     <span class="flag-dot"></span>
     <span class="flag-msg">{{ f.message }}{% if f.verify_hint %} <em class="verify">{{ f.verify_hint }}</em>{% endif %}</span>
+  </li>
+{% endmacro %}
+
+{# G19 (Q21): the listing page's flag, worded for each view — Simple leaves out the sentences
+   addressed to whoever captures listings (chips.simple_flag); the risk itself is in both. #}
+{% macro flag_item_views(f) %}
+  {% set s = simple_flag(f) %}
+  <li class="flag flag-{{ f.level }}">
+    <span class="flag-dot"></span>
+    {% if s.message == f.message and s.hint == (f.verify_hint or '') %}
+    <span class="flag-msg">{{ f.message }}{% if f.verify_hint %} <em class="verify">{{ f.verify_hint }}</em>{% endif %}</span>
+    {% else %}
+    <span class="flag-msg" data-full>{{ f.message }}{% if f.verify_hint %} <em class="verify">{{ f.verify_hint }}</em>{% endif %}</span>
+    <span class="flag-msg" data-simple>{{ s.message }}{% if s.hint %} <em class="verify">{{ s.hint }}</em>{% endif %}</span>
+    {% endif %}
   </li>
 {% endmacro %}
 

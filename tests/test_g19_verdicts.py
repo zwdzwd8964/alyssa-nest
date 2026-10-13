@@ -628,3 +628,41 @@ def test_only_the_web_app_imports_the_verdict_modules():
         src = path.read_text(encoding="utf-8")                          # they reach no scorer, no writer of fields
         assert not re.search(r"^\s*(from|import)\s.*(scoring|recommend|data_foundation|services|feedback)",
                              src, re.M), path.name
+
+
+# --------------------------------------------------------------------------- #
+#  Q20: Simple hides the photo read, but one line points at its notes (I2)      #
+# --------------------------------------------------------------------------- #
+def test_simple_shows_one_line_about_the_photo_notes_and_drops_a_rejected_one(repo):
+    _seed(repo)
+    lid = _rooms_listing(repo)
+    mv = _mv_ids(lid)
+    with _client() as c:
+        page = c.get(f"/listings/{lid}", headers=HTML).text
+        i = page.index('class="photo-hint"')
+        line = page[page.rindex("<p", 0, i):page.index("</p>", i)]
+        assert "data-simple" in line                       # Simple only; Full has the notes themselves
+        assert "1 note from our photo read" in line and "e.g. water stain" in line
+        assert 'href="#vision-reads"' in line              # a Full-only anchor: opens Full for this visit
+        bedroom = sorted(mv.values())[-1]
+        _post(c, lid, kind="vision_note", mv=bedroom, note="water stain", verdict="reject")
+        assert 'class="photo-hint"' not in c.get(f"/listings/{lid}", headers=HTML).text
+
+
+def test_no_photo_notes_no_line(repo):
+    _seed(repo)
+    plain = _add(repo, address="1 Plain St")
+    calm = _add(repo, address="2 Calm St")
+    _install_vision(repo, calm, [_photo("kitchen", caption="a kitchen")], available=1)
+    with _client() as c:
+        for lid in (plain, calm):
+            assert 'class="photo-hint"' not in c.get(f"/listings/{lid}", headers=HTML).text
+
+
+def test_the_hint_names_an_observed_note_first():
+    view = {"notes": {"items": [{"text": "possible mold", "observed": False}],
+                      "more_items": [{"text": "virtual staging", "observed": True},
+                                     {"text": "cracked tile", "observed": True,
+                                      "verdict": {"verdict": "reject"}}]}}
+    assert verdicts.simple_hint(view) == {"count": 2, "example": "virtual staging"}
+    assert verdicts.simple_hint(None) is None and verdicts.simple_hint({"notes": None}) is None

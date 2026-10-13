@@ -63,6 +63,12 @@
   {% endif %}
   {% endif %}
 
+  {# G19 (Q20): Simple hides the photo read, but never silently (I2) — one line points at its notes
+     (rejected ones not counted); the link opens Full for this visit #}
+  {% if photo_hint %}
+  <p class="photo-hint" data-simple><span aria-hidden="true">&#9680;</span> {{ photo_hint.count }} note{{ 's' if photo_hint.count != 1 }} from our photo read{% if photo_hint.example %} &mdash; e.g. {{ photo_hint.example }}{% endif %}. <a href="#vision-reads">See {{ 'them' if photo_hint.count != 1 else 'it' }} in Full &rarr;</a></p>
+  {% endif %}
+
   {# G19 (§3.2, Q5–Q8): where the place is, in both views. The position is /map's own rule (the
      listing's lat/lng, never invented). Google's tiles load only with coordinates, a browser key
      and the online map on — and only once the section scrolls into view and the page has logged
@@ -281,7 +287,7 @@
   <section class="panel">
     <h3>What to know — the good and the bad</h3>
     <ul class="flags">
-      {% for f in score.flags %}{{ m.flag_item(f) }}{% endfor %}
+      {% for f in score.flags %}{{ m.flag_item_views(f) }}{% endfor %}
     </ul>
   </section>
   {% endif %}

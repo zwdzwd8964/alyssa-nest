@@ -33,6 +33,8 @@ application fee in "The real numbers".
 """
 from __future__ import annotations
 
+import re
+
 from ..domain.nyc_rules import dhcr_applies, rent_stab_text_label
 from ..enrichment import evidence as _evidence
 from ..enrichment import note_evidence as _ne
@@ -95,6 +97,25 @@ def fee_tags(listing, score) -> dict:
         if tag:
             out[f] = {"tag": tag, "title": title}
     return out
+
+
+# G19 (Q21): wording meant for whoever captures listings ("use the capture bookmarklet", "Fill in
+# this field to be sure", a pointer to a Full-only panel) is left out of the Simple view's flags.
+_CAPTURE_WORDS = re.compile(r"\b(capture|bookmarklet|fill in this field)\b", re.I)
+_FULL_ONLY_HINTS = ("See 'What we read in the description' on the listing page.",)
+_SENTENCE = re.compile(r"(?<=[.!?])\s+")
+
+
+def simple_flag(flag) -> dict:
+    """G19 (Q21): the Simple view's wording of one flag — ``{message, hint}`` without the sentences
+    addressed to the person capturing listings. The risk itself always stays (I2): a message whose
+    every sentence is such an instruction is kept whole. Display only; the flag is unchanged."""
+    msg = (flag.get("message") or "") if isinstance(flag, dict) else ""
+    hint = (flag.get("verify_hint") or "") if isinstance(flag, dict) else ""
+    kept = [s for s in _SENTENCE.split(msg) if s and not _CAPTURE_WORDS.search(s)]
+    if hint in _FULL_ONLY_HINTS or _CAPTURE_WORDS.search(hint):
+        hint = ""
+    return {"message": " ".join(kept) if kept else msg, "hint": hint}
 
 
 def _sourced(chip: dict, listing, field: str) -> dict:

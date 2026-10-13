@@ -1086,6 +1086,7 @@ def listing_detail(request: Request, listing_id: int, fb: str = "", fx: str = ""
         request, listing=listing, score=score,
         photos=photos,
         vision=vision,                             # G14: coverage hero + per-photo reads + marker
+        photo_hint=_verdicts.simple_hint(vision),  # G19 (Q20): Simple's one line about photo notes
         chips=chips, chip_order=_chips.CHIP_ORDER, gap_count=_chips.gap_count(chips),   # G15
         facts=facts, unknown_hints=_facts.unknown_hints(listing, score, prefs, facts),  # G18
         fact_toast=_FACT_TOASTS.get(fx), fact_toast_key=fx if fx in _FACT_TOASTS else "",
@@ -1721,6 +1722,9 @@ def _upfront_view(listing, score) -> dict:
 
 
 templates.env.globals["upfront_view"] = _upfront_view
+
+from . import chips as _chips_for_templates  # noqa: E402  (G19, Q21: Simple's wording of a flag)
+templates.env.globals["simple_flag"] = _chips_for_templates.simple_flag
 
 
 def _cmp_cat_win(good_idxs, n):

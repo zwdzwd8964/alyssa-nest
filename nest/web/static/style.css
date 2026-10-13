@@ -161,6 +161,8 @@ main { max-width: 960px; margin: 0 auto; padding: 28px 24px 60px; }
 .kn-tag[title] { text-decoration: underline dotted; text-underline-offset: 3px; cursor: help; }
 .cost .cost-tag { margin-top: 2px; }
 .notes-desc { white-space: pre-line; overflow-wrap: anywhere; }
+/* G19 (Q20): Simple's one line about the photo read's notes */
+.photo-hint { margin: 8px 0 0; font-size: .85rem; color: var(--muted); overflow-wrap: anywhere; }
 /* "Where it is" (§3.2): its own box — not #map, which is /map's 560px board */
 .where-addr { margin: 0 0 10px; overflow-wrap: anywhere; }
 .where-map { position: relative; width: 100%; height: 280px; border-radius: 12px; overflow: hidden;

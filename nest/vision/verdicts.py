@@ -179,6 +179,22 @@ def _summary(kept, view) -> dict:
             "gaps": [present._humanize(g) for g in gaps], "has_gaps": bool(gaps), "marker": marker}
 
 
+def simple_hint(view):
+    """G19 (Q20): the one line the Simple view shows under the gallery, so a note from our photo
+    read (virtual staging, a water stain) is never silently hidden (I2): how many notes the
+    reviewer has not rejected, and one example — an observed note first. ``view`` is this page's
+    ``apply_verdicts`` copy. None when there is no note to point at. Display only."""
+    notes = (view or {}).get("notes")
+    if not isinstance(notes, dict):
+        return None
+    every = list(notes.get("items") or []) + list(notes.get("more_items") or [])
+    live = [n for n in every if ((n.get("verdict") or {}).get("verdict")) != "reject"]
+    if not live:
+        return None
+    example = next((n for n in live if n.get("observed")), live[0])
+    return {"count": len(live), "example": example.get("text") or ""}
+
+
 def apply_verdicts(conn, listing, view):
     """The DETAIL PAGE's copy of ``present.listing_view(...)`` with the reviewer's verdicts on it:
     each photo reading and each note gets its row id, page anchor and current verdict — the notes
