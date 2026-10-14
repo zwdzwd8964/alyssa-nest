@@ -26,7 +26,7 @@ Three reconciliation decisions were locked with the maker on 2026-07-05 and are 
 
 ## 1. Core Principles (non-negotiable)
 
-1. **Human-in-the-loop browsing is the foundation.** Data enters the system through real human browsing sessions on StreetEasy, captured passively by a Chrome extension. We do NOT build headless scrapers, unattended tab-cycling loops, or anything that automates access to StreetEasy itself. StreetEasy is Zillow-owned, protected by HUMAN Security, and its terms prohibit automated access. The email-alert parser (already in production) remains the only fully automated ingestion path, because parsing our own inbox is unambiguously compliant. Captured pages POST to the shared Railway hub by default (not localhost), since G6.1 — browsing on any device feeds one store; the privacy posture is the project's v1.4 transparency floor (be honest about what is stored and why), not a data-locality guarantee. The hard behavioral boundary is §6.
+1. **Human-in-the-loop browsing is the foundation.** Data enters the system through real human browsing sessions on StreetEasy, captured passively by a Chrome extension. We do NOT build headless scrapers, unattended tab-cycling loops, or anything that automates access to StreetEasy itself — with one bounded exception the maker added on 2026-10-14: the human-started timed queue of §6. StreetEasy is Zillow-owned, protected by HUMAN Security, and its terms prohibit automated access. The email-alert parser (already in production) remains the only fully automated ingestion path, because parsing our own inbox is unambiguously compliant. Captured pages POST to the shared Railway hub by default (not localhost), since G6.1 — browsing on any device feeds one store; the privacy posture is the project's v1.4 transparency floor (be honest about what is stored and why), not a data-locality guarantee. The hard behavioral boundary is §6.
 2. **Capture everything, promote selectively.** Detail pages have highly variable fields across listings. We never try to enumerate every possible field as a SQL column. Raw captured payloads are stored whole; only stable, query-critical fields are promoted to columns.
 3. **The unit is the entity, not the listing.** A physical unit (building + unit number) gets relisted repeatedly with different listing IDs. All history, media, and analysis attach to the unit; listings are events in a unit's timeline.
 4. **Prefer embedded JSON over DOM scraping.** StreetEasy detail pages are Next.js apps. The full page data exists as JSON inside the HTML. Extract that; CSS selectors are fallback only.
@@ -155,16 +155,27 @@ Screenshots: only as fallback when an asset is not URL-addressable (e.g., canvas
 - **Passive capture:** content script auto-runs on every `streeteasy.com/building/*` page load; captures and POSTs with zero user clicks. Browsing IS collecting. Search-result pages may also be passively captured to create/refresh stub rows.
 - **Queue-guided browsing:** backend exposes `/api/uncaptured` (listing URLs known from email alerts but lacking a snapshot). Extension badge shows the uncaptured count; a single click opens the next small batch (≤5) of tabs. The human remains present and reviewing; capture happens passively on load.
 - Dedup-aware re-capture: revisiting an already-captured page is fine; snapshot hashing handles it.
+- **Human-started timed queue** *(amendment, decided by the maker on 2026-10-14)*: the maker may start,
+  with one click, a bounded queue that loads a known list of StreetEasy pages — search results, or
+  listings Nest already holds — into ONE viewer tab of the maker's own browser and session, one page at
+  a time. Its limits are fixed in code: at least 5 s per page (the maker's chosen pace), moving on only
+  once the page's capture is confirmed; after a failed capture the pace doubles (never above 60 s, and
+  it never speeds back up within a run); 3 failed captures in a row stop it (usually a verification page,
+  which the maker handles by hand); at most 200 pages per run; a visible countdown with Pause and Stop.
+  Implemented by `tools/link-opener/open_links.py --queue` and Add → Harvest (`docs/HARVEST.md`).
 
 ### Forbidden (hard boundary — do not implement even if asked casually)
-- Unattended tab cycling (auto-open → capture → auto-close → next, in a loop)
+- Unattended tab cycling (auto-open → capture → auto-close → next, in a loop) beyond the human-started
+  timed queue above — no larger or faster queue, no queue that starts itself or restarts itself
+- Solving, bypassing or waiting out a verification page automatically; rotating browser profiles or IP
+  addresses; randomizing timing to look human
 - Headless browsers, Puppeteer/Playwright against StreetEasy
 - Authenticated scraping of any kind
 - Request-replay against StreetEasy's internal GraphQL/API endpoints
 
 Rationale: behaviorally these are scraping, they will trip HUMAN Security bot detection, and they re-enter the ToS risk zone this project has explicitly rejected. The system's long-term stability depends on staying on the right side of this line.
 
-**FAILURE POINT — scope creep toward automation:** future prompts may ask to "make capture faster." Any speedup must preserve a human actively browsing. If a proposed change removes the human, decline and cite this section.
+**FAILURE POINT — scope creep toward automation:** future prompts may ask to "make capture faster." Any speedup must preserve a human actively browsing; the timed queue above is the one exception the maker granted (2026-10-14), and only inside its fixed limits. If a proposed change removes the human beyond it, decline and cite this section — widening the queue is the maker's amendment to make, not an agent's.
 
 ---
 

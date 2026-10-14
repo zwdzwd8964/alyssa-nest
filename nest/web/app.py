@@ -24,7 +24,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.concurrency import run_in_threadpool
 
-from .. import databases, db, services, suggestions
+from .. import databases, db, harvest, services, suggestions
 from ..config import APP_NAME, BASE_DIR, DATA_DIR, STATIC_DIR, TEMPLATES_DIR, get_secret
 from ..feedback import REASON_MAX_CHARS, apply_feedback
 from ..models import FEEDBACK_KINDS, PREFERENCE_TIERS, SUGGESTION_TAGS, Listing, utcnow_iso
@@ -344,7 +344,7 @@ NAV_GROUPS = [
 # Which group a request path belongs to (first match wins; exact or one-segment-deeper).
 _GROUP_PREFIXES = [
     ("develop", ("/duplicates", "/fossils", "/memory", "/develop")),
-    ("add", ("/capture", "/search", "/import", "/intake")),
+    ("add", ("/capture", "/search", "/import", "/intake", "/harvest")),
     ("preferences", ("/preferences",)),
     ("places", ("/", "/map", "/compare", "/listings")),
 ]
@@ -1456,6 +1456,52 @@ def export_feed(since: int = 0, limit: int = 500):
 @app.get("/import", response_class=HTMLResponse)
 def import_saved_page(request: Request):
     return templates.TemplateResponse(request, "import.html", _ctx(request))
+
+
+# ---------------------------------------------------------------------------
+# Harvest: a StreetEasy search, then each matching listing page, opened in the maker's own
+# Chrome a click-started batch at a time (DATA_COLLECTION_NORTH_STAR §6) by the link-opener
+# script, which this server starts locally. Maker tool: every /harvest route needs the token.
+# ---------------------------------------------------------------------------
+@app.get("/harvest", response_class=HTMLResponse)
+def harvest_page(request: Request):
+    return templates.TemplateResponse(request, "harvest.html", _ctx(request, **harvest.page_context()),
+                                      headers=_NO_STORE)
+
+
+@app.get("/harvest/preview")
+def harvest_preview(request: Request):
+    """The StreetEasy search URL(s) and the command a request would run — for the live preview."""
+    settings, errors = harvest.settings_from(request.query_params)
+    return JSONResponse({"urls": [] if errors else harvest.search_urls(settings),
+                         "command": "" if errors else harvest.command_text(settings),
+                         "errors": errors}, headers=_NO_STORE)
+
+
+@app.post("/harvest/start")
+async def harvest_start(request: Request):
+    if not auth.same_origin(request):
+        return JSONResponse({"ok": False, "error": "refused: the request came from another site"}, status_code=403)
+    settings, errors = harvest.settings_from(await request.form())
+    if errors:
+        return JSONResponse({"ok": False, "error": "; ".join(errors)}, status_code=400)
+    ok, info = await run_in_threadpool(harvest.start, settings)
+    if not ok:
+        return JSONResponse({"ok": False, "error": info}, status_code=409)
+    return JSONResponse({"ok": True, "run": info})
+
+
+@app.post("/harvest/stop")
+def harvest_stop(request: Request):
+    if not auth.same_origin(request):
+        return JSONResponse({"ok": False, "error": "refused: the request came from another site"}, status_code=403)
+    ok, info = harvest.stop()
+    return JSONResponse({"ok": ok, ("run" if ok else "error"): info}, status_code=200 if ok else 409)
+
+
+@app.get("/harvest/status")
+def harvest_status(request: Request):
+    return JSONResponse(harvest.status(), headers=_NO_STORE)
 
 
 # ---------------------------------------------------------------------------

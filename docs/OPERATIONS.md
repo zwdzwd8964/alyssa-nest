@@ -243,3 +243,11 @@ On Railway (G17 is not deployed there; deploying it needs the Human's approval):
 created on the hub, a rollback first sets the Railway variable `NEST_DB_PATH=/data/databases/<active
 file>.db`, then redeploys the previous deployment from Railway's history. Never run `railway up`
 without `-p/-s/-e` (§4).
+
+## 10. Harvesting a StreetEasy search (Add → Harvest)
+
+Collecting a whole search (borough/neighborhood, rent cap, bedrooms) through the capture extension,
+a click per batch of ≤ 5 pages in the maker's own Chrome: **`docs/HARVEST.md`** (the method, the §6
+boundary it keeps, and the lessons — above all the Chrome-profile trap: Chrome opens command-line
+pages in the last-used profile, which may not have the extension). Local Nest only; runs and logs
+live in `data/link-opener/runs/`.
