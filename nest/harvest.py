@@ -29,13 +29,14 @@ from .config import BASE_DIR
 TOOL = BASE_DIR / "tools" / "link-opener" / "open_links.py"
 TOOL_DISPLAY = "tools/link-opener/open_links.py"
 
-BOROUGHS = [("queens", "Queens"), ("brooklyn", "Brooklyn"), ("manhattan", "Manhattan"),
-            ("bronx", "Bronx"), ("staten island", "Staten Island")]
+FIVE_BOROUGHS = ["manhattan", "brooklyn", "queens", "bronx", "staten island"]
+BOROUGHS = [("all", "All five boroughs"), ("queens", "Queens"), ("brooklyn", "Brooklyn"),
+            ("manhattan", "Manhattan"), ("bronx", "Bronx"), ("staten island", "Staten Island")]
 BEDS_CHOICES = [("0", "Studio only"), ("1", "Studio or 1 bedroom"), ("2", "Up to 2 bedrooms"),
                 ("3", "Up to 3 bedrooms"), ("", "Any size")]
 DEFAULTS = {"borough": "queens", "neighborhoods": "", "min_rent": None, "max_rent": 2000,
             "max_beds": 1, "search_urls": [], "profile": "auto", "dwell": 12.0, "batch": 5,
-            "skip_days": 7.0}
+            "skip_days": 7.0, "search_only": False}
 LOG_TAIL = 14
 
 _lock = threading.Lock()
@@ -102,6 +103,7 @@ def settings_from(form) -> tuple[dict, list[str]]:
         "dwell": _number(get("dwell")) or t.DEFAULT_DWELL,
         "batch": _number(get("batch"), int) or t.MAX_BATCH,
         "skip_days": _number(get("skip_days")),
+        "search_only": str(get("search_only") or "").lower() in ("1", "on", "true", "yes"),
     }
     if s["skip_days"] is None:
         s["skip_days"] = DEFAULTS["skip_days"]
@@ -127,7 +129,11 @@ def settings_from(form) -> tuple[dict, list[str]]:
 
 def areas_of(s: dict) -> list[str]:
     hoods = tool().split_areas([s.get("neighborhoods") or ""])
-    return hoods or ([s["borough"]] if s.get("borough") else [])
+    if hoods:
+        return hoods
+    if s.get("borough") == "all":
+        return list(FIVE_BOROUGHS)
+    return [s["borough"]] if s.get("borough") else []
 
 
 def search_urls(s: dict) -> list[str]:
@@ -150,6 +156,8 @@ def command(s: dict, *, status_file=None, out=None, db_path=None, python=None) -
             cmd += [flag, f"{s[key]:g}" if isinstance(s[key], float) else str(s[key])]
     cmd += ["--batch", str(s["batch"]), "--dwell", f"{s['dwell']:g}", "--skip-days", f"{s['skip_days']:g}",
             "--profile", s.get("profile") or "auto"]
+    if s.get("search_only"):
+        cmd += ["--search-only"]
     if db_path:
         cmd += ["--db-path", str(db_path)]
     if status_file:

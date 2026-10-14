@@ -59,7 +59,8 @@ re-opens the page that was interrupted.
 ## 4. Running it
 
 **From Nest:** Add → Harvest (maker-only; local Nest only — a deployed Nest has no Chrome). Borough
-or neighborhoods, max rent, bedrooms; optional: pasted StreetEasy URLs, Chrome profile, seconds per
+(or *All five boroughs*, one search each) or neighborhoods, max rent, bedrooms, and *Search pages only*
+(record every result now — a few clicks — and open the listing pages in a later run); optional: pasted StreetEasy URLs, Chrome profile, seconds per
 page, pages per click, skip window. Start, switch to the *Link Opener* tab in Chrome, click. The page
 shows progress, the log, a Stop button, and past runs (`data/link-opener/runs/`).
 

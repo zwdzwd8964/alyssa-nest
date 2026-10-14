@@ -239,3 +239,14 @@ def test_every_harvest_route_is_a_maker_tool():
     for method, path in (("GET", "/harvest"), ("GET", "/harvest/status"), ("POST", "/harvest/start"),
                          ("POST", "/harvest/stop"), ("GET", "/harvest/preview")):
         assert auth.classify(method, path) == auth.ADMIN
+
+
+def test_all_five_boroughs_and_search_only(client):
+    j = client.get("/harvest/preview", params={"borough": "all", "max_rent": "2000", "max_beds": "1",
+                                                "search_only": "1"}).json()
+    assert [u.split("/for-rent/")[1].split("/")[0] for u in j["urls"]] ==         ["manhattan", "brooklyn", "queens", "bronx", "staten-island"]
+    assert "--search-only" in j["command"]
+    j = client.get("/harvest/preview", params={"borough": "all", "max_rent": "2000"}).json()
+    assert "--search-only" not in j["command"]
+    j = client.get("/harvest/preview", params={"borough": "all", "neighborhoods": "Astoria"}).json()
+    assert len(j["urls"]) == 1 and "/astoria" in j["urls"][0]       # neighborhoods still win

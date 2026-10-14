@@ -32,6 +32,8 @@
       <label>Max rent
         <input type="number" name="max_rent" min="0" step="50" value="{{ hv_settings.max_rent or '' }}"></label>
     </div>
+    <label class="check hv-gap"><input type="checkbox" name="search_only" value="1"{% if hv_settings.search_only %} checked{% endif %}>
+      Search pages only &mdash; record every result now, open the listing pages in a later run</label>
     <datalist id="hvHoods">{% for n in hv_neighborhoods %}<option value="{{ n }}">{% endfor %}</datalist>
     <p class="hint">Neighborhoods replace the borough: each one becomes its own StreetEasy search, under the
       name StreetEasy shows in its address bar. If a search finds nothing, set it up on StreetEasy and paste
