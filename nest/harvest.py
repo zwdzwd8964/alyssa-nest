@@ -36,7 +36,10 @@ BEDS_CHOICES = [("0", "Studio only"), ("1", "Studio or 1 bedroom"), ("2", "Up to
                 ("3", "Up to 3 bedrooms"), ("", "Any size")]
 DEFAULTS = {"borough": "queens", "neighborhoods": "", "min_rent": None, "max_rent": 2000,
             "max_beds": 1, "search_urls": [], "profile": "auto", "dwell": 12.0, "batch": 5,
-            "skip_days": 7.0, "search_only": False}
+            "skip_days": 7.0, "mode": "full"}
+MODES = [("full", "Search, then each listing's own page"),
+         ("search", "Search pages only \u2014 record every result now, open the listing pages later"),
+         ("listings", "Listing pages only \u2014 for the listings already in this dataset (no search)")]
 LOG_TAIL = 14
 
 _lock = threading.Lock()
@@ -103,14 +106,19 @@ def settings_from(form) -> tuple[dict, list[str]]:
         "dwell": _number(get("dwell")) or t.DEFAULT_DWELL,
         "batch": _number(get("batch"), int) or t.MAX_BATCH,
         "skip_days": _number(get("skip_days")),
-        "search_only": str(get("search_only") or "").lower() in ("1", "on", "true", "yes"),
+        "mode": (get("mode") or "").strip().lower(),
     }
+    if s["mode"] not in dict(MODES):
+        # an older form (or a hand-written query) says search_only=1
+        legacy = str(get("search_only") or "").lower() in ("1", "on", "true", "yes")
+        s["mode"] = "search" if legacy else "full"
     if s["skip_days"] is None:
         s["skip_days"] = DEFAULTS["skip_days"]
     bad = [u for u in s["search_urls"] if not u.startswith("https://streeteasy.com/for-rent/")]
     if bad:
         errors.append("a pasted search URL must start with https://streeteasy.com/for-rent/")
-    if not s["search_urls"] and not s["neighborhoods"] and s["borough"] not in dict(BOROUGHS):
+    if (s["mode"] != "listings" and not s["search_urls"] and not s["neighborhoods"]
+            and s["borough"] not in dict(BOROUGHS)):
         errors.append("choose a borough or name a neighborhood")
     for key in ("min_rent", "max_rent"):
         if s[key] is not None and s[key] <= 0:
@@ -137,6 +145,8 @@ def areas_of(s: dict) -> list[str]:
 
 
 def search_urls(s: dict) -> list[str]:
+    if s.get("mode") == "listings":
+        return []
     if s.get("search_urls"):
         return list(s["search_urls"])
     return [tool().build_search_url(a, s.get("min_rent"), s.get("max_rent"), s.get("max_beds"))
@@ -146,7 +156,9 @@ def search_urls(s: dict) -> list[str]:
 def command(s: dict, *, status_file=None, out=None, db_path=None, python=None) -> list:
     """The script's command line for this request."""
     cmd = [python or sys.executable, "-u", str(TOOL), "harvest"]
-    if s.get("search_urls"):
+    if s.get("mode") == "listings":
+        cmd += ["--listings-only"]
+    elif s.get("search_urls"):
         cmd += list(s["search_urls"])
     else:
         for area in areas_of(s):
@@ -156,7 +168,7 @@ def command(s: dict, *, status_file=None, out=None, db_path=None, python=None) -
             cmd += [flag, f"{s[key]:g}" if isinstance(s[key], float) else str(s[key])]
     cmd += ["--batch", str(s["batch"]), "--dwell", f"{s['dwell']:g}", "--skip-days", f"{s['skip_days']:g}",
             "--profile", s.get("profile") or "auto"]
-    if s.get("search_only"):
+    if s.get("mode") == "search":
         cmd += ["--search-only"]
     if db_path:
         cmd += ["--db-path", str(db_path)]
@@ -291,7 +303,10 @@ def last_settings() -> dict:
     past = history(1)
     s = dict(DEFAULTS)
     if past and past[0].get("settings"):
-        s.update({k: v for k, v in past[0]["settings"].items() if k in DEFAULTS})
+        old = past[0]["settings"]
+        s.update({k: v for k, v in old.items() if k in DEFAULTS})
+        if "mode" not in old and old.get("search_only"):
+            s["mode"] = "search"
     return s
 
 
@@ -320,7 +335,7 @@ def page_context() -> dict:
     t = tool() if TOOL.exists() else None
     s = last_settings()
     return {
-        "hv_settings": s, "hv_boroughs": BOROUGHS, "hv_beds": BEDS_CHOICES,
+        "hv_settings": s, "hv_boroughs": BOROUGHS, "hv_beds": BEDS_CHOICES, "hv_modes": MODES,
         "hv_profiles": profiles(), "hv_neighborhoods": neighborhoods(),
         "hv_unavailable": unavailable_reason(), "hv_status": status(), "hv_history": history(),
         "hv_urls": search_urls(s) if t else [], "hv_command": command_text(s) if t else "",

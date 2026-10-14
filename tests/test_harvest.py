@@ -250,3 +250,35 @@ def test_all_five_boroughs_and_search_only(client):
     assert "--search-only" not in j["command"]
     j = client.get("/harvest/preview", params={"borough": "all", "neighborhoods": "Astoria"}).json()
     assert len(j["urls"]) == 1 and "/astoria" in j["urls"][0]       # neighborhoods still win
+
+
+def test_listings_only_takes_the_stored_listings_with_their_own_page(tmp_path):
+    import sqlite3
+    db = tmp_path / "w.db"
+    con = sqlite3.connect(db)
+    con.execute("CREATE TABLE listings (id INTEGER PRIMARY KEY, url TEXT, address TEXT, neighborhood TEXT, "
+                "unit_type TEXT, bedrooms REAL, rent REAL, status TEXT)")
+    con.executemany("INSERT INTO listings (url, address, unit_type, rent, status) VALUES (?,?,?,?,?)", [
+        ("https://streeteasy.com/building/a/1", "1 A St", "studio", 1800, "active"),
+        ("https://streeteasy.com/for-rent/queens/price:-2000", "a search page", None, 0, "active"),
+        ("https://streeteasy.com/building/b/2", "2 B St", "1BR", 1900, "rejected"),
+        ("", "a hand-entered place", "studio", 1500, "active"),
+        ("https://streeteasy.com/rental/123", "3 C St", "1BR", 1950, None),
+    ])
+    con.commit()
+    con.close()
+    assert [r["address"] for r in tool.stored_listings(db)] == ["1 A St", "3 C St"]
+
+
+def test_the_listings_only_mode_skips_the_search(client, monkeypatch):
+    j = client.get("/harvest/preview", params={"mode": "listings", "borough": "", "max_rent": "2000",
+                                                "max_beds": "1"}).json()
+    assert j["errors"] == [] and j["urls"] == []
+    assert "--listings-only" in j["command"] and "--area" not in j["command"]
+    assert "--search-only" not in j["command"]
+    started = []
+    monkeypatch.setattr(harvest, "unavailable_reason", lambda: None)
+    monkeypatch.setattr(subprocess, "Popen", lambda cmd, **kw: started.append(FakeProc(cmd, **kw)) or started[-1])
+    r = client.post("/harvest/start", data={"mode": "listings", "max_rent": "2000", "max_beds": "1"})
+    assert r.status_code == 200 and "--listings-only" in started[0].cmd
+    assert 'value="listings"' in client.get("/harvest").text

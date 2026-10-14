@@ -1095,6 +1095,9 @@ td.unk .cval, dd.unk .cval { color: var(--muted); border-bottom: 1px dotted var(
 .hv-form input, .hv-form select, .hv-form textarea { width: 100%; min-width: 0; box-sizing: border-box; }
 #hvStop[hidden] { display: none; }
 .hv-gap { margin-top: 12px; }
+.hv-modes { border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px 10px; margin: 14px 0 0; }
+.hv-modes legend { font-size: .82rem; color: var(--muted); padding: 0 4px; }
+.hv-modes .check { margin: 4px 0; }
 .hv-more, .hv-cmd, .hv-logbox { margin-top: 14px; }
 .hv-more summary, .hv-cmd summary, .hv-logbox summary { cursor: pointer; color: var(--accent); font-size: .9rem; }
 .hv-preview { margin-top: 16px; }

@@ -32,8 +32,12 @@
       <label>Max rent
         <input type="number" name="max_rent" min="0" step="50" value="{{ hv_settings.max_rent or '' }}"></label>
     </div>
-    <label class="check hv-gap"><input type="checkbox" name="search_only" value="1"{% if hv_settings.search_only %} checked{% endif %}>
-      Search pages only &mdash; record every result now, open the listing pages in a later run</label>
+    <fieldset class="hv-modes">
+      <legend>What to open</legend>
+      {% for value, label in hv_modes %}
+      <label class="check"><input type="radio" name="mode" value="{{ value }}"{% if hv_settings.mode == value %} checked{% endif %}> {{ label }}</label>
+      {% endfor %}
+    </fieldset>
     <datalist id="hvHoods">{% for n in hv_neighborhoods %}<option value="{{ n }}">{% endfor %}</datalist>
     <p class="hint">Neighborhoods replace the borough: each one becomes its own StreetEasy search, under the
       name StreetEasy shows in its address bar. If a search finds nothing, set it up on StreetEasy and paste
@@ -149,6 +153,12 @@
       .then(function (j) {
         var ul = el('hvUrls');
         ul.innerHTML = '';
+        if (new FormData(form).get('mode') === 'listings') {
+          var note = document.createElement('li');
+          note.textContent = 'No search: opens the listing pages of the listings already in this dataset ' +
+            '(inside the rent and bedroom limits, not captured in the skip window).';
+          ul.appendChild(note);
+        }
         (j.urls || []).forEach(function (u) {
           var li = document.createElement('li'), a = document.createElement('a');
           a.href = u; a.textContent = u; a.target = '_blank'; a.rel = 'noopener';

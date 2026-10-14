@@ -722,6 +722,22 @@ def observed_after(db_path: Path, mark: int, kind: str) -> list[dict]:
     return [dict(r) for r in rows]
 
 
+def stored_listings(db_path: Path) -> list[dict]:
+    """Every listing already in the database that has its own StreetEasy page and was not
+    rejected, oldest first (the candidates of a --listings-only run)."""
+    con = _ro(db_path)
+    con.row_factory = sqlite3.Row
+    try:
+        cols = {r[1] for r in con.execute("PRAGMA table_info(listings)")}
+        not_rejected = " AND COALESCE(status, '') <> 'rejected'" if "status" in cols else ""
+        rows = con.execute(
+            "SELECT id AS listing_id, url, address, neighborhood, unit_type, bedrooms, rent FROM listings "
+            "WHERE url LIKE 'http%'" + not_rejected + " ORDER BY id").fetchall()
+    finally:
+        con.close()
+    return [dict(r) for r in rows if is_listing_url(r["url"])]
+
+
 def detail_captured_since(db_path: Path, listing_ids: list[int], since: str) -> set[int]:
     if not listing_ids:
         return set()
@@ -808,11 +824,15 @@ def _sentence(text: str) -> str:
 
 
 def cmd_harvest(args) -> int:
+    if args.listings_only and args.search_only:
+        print("--listings-only and --search-only exclude each other.")
+        return 2
     areas = split_areas(args.area)
-    searches = list(args.search) or [build_search_url(a, args.min_rent, args.max_rent, args.max_beds)
-                                     for a in areas]
-    if not searches:
-        print("Say where to search: --area queens (or a neighborhood), or paste StreetEasy search URL(s).")
+    searches = [] if args.listings_only else (
+        list(args.search) or [build_search_url(a, args.min_rent, args.max_rent, args.max_beds) for a in areas])
+    if not searches and not args.listings_only:
+        print("Say where to search: --area queens (or a neighborhood), or paste StreetEasy search URL(s); "
+              "or --listings-only to open the listings already in the database.")
         return 2
     if args.db_path:
         db = {"label": Path(args.db_path).name, "path": Path(args.db_path)}
@@ -841,7 +861,11 @@ def cmd_harvest(args) -> int:
     ok = True
     result = ""
     try:
-        # 1) the search pages, until one adds nothing new
+        if args.listings_only:
+            found = {r["listing_id"]: r for r in stored_listings(db["path"])}
+            print(f"Listing pages only: {len(found)} listings already in {db['label']}.", flush=True)
+            status.update(phase="listings", found=len(found))
+        # 1) the search pages, until one adds nothing new (none with --listings-only)
         for base in searches:
             n = 1
             while n <= args.max_pages:
@@ -957,6 +981,10 @@ def cmd_harvest(args) -> int:
     except KeyboardInterrupt:
         print()
         ok = False
+    except Exception as exc:                      # never leave the viewer tab behind
+        result = f"the run failed: {exc}"
+        print(f"  ! {_sentence(result)}")
+        ok = False
 
     if session.ctl.stopped:
         result = result or "stopped from the browser"
@@ -1013,6 +1041,8 @@ def main() -> int:
     h.add_argument("--max-pages", type=int, default=63, help="search pages per search")
     h.add_argument("--skip-days", type=float, default=7, help="skip listings captured this recently")
     h.add_argument("--search-only", action="store_true", help="stop after the search pages")
+    h.add_argument("--listings-only", action="store_true",
+                   help="skip the search: open the listing pages of listings already in the database")
     h.add_argument("--out", default=str(DEFAULT_OUT / "harvest.txt"), help="where to write the matching list")
     h.add_argument("--data-dir", default=str(DEFAULT_DATA))
     h.add_argument("--db-path", help="watch this Nest database file instead of the registry's active one")
