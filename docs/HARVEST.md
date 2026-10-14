@@ -18,22 +18,31 @@ what still needs opening.
 ## 2. The boundary it keeps
 
 `DATA_COLLECTION_NORTH_STAR.md` §6 allows *queue-guided browsing* — one click opens a small batch
-(≤ 5) of pages while the person stays present — and forbids unattended tab cycling. So:
+(≤ 5) of pages while the person stays present — and, since the maker's amendment of 2026-10-14, a
+*human-started timed queue*. Everything else that cycles tabs unattended stays forbidden. So there
+are exactly two ways to pace a run:
 
-- **A person starts every batch.** The controller tab has one button; a press loads the next ≤ 5
-  pages into one viewer tab (one after another, ≥ 8 s each, default 12 s), then waits. There is no
-  automatic mode and no option to create one (`MAX_BATCH = 5`, `MIN_DWELL = 8` in the script; a test
-  pins both).
+- **Batch mode.** Each press of the controller tab's button loads the next ≤ 5 pages into one viewer
+  tab, then waits (`MAX_BATCH = 5`).
+- **Timed queue** (`--queue`, the default on the Harvest page). One press starts it; then a page goes
+  into the viewer tab every few seconds — at least 5 s (`MIN_DWELL`), and it moves on only once the
+  page's capture is confirmed. A failed capture doubles the pace (up to 60 s, `MAX_PACE`; it never
+  speeds back up within a run); 3 failures in a row stop it; 200 pages per run at most (`QUEUE_CAP`).
+  The controller tab shows a countdown, Pause and Stop. A test pins these limits.
+
+In both modes:
+
 - **The person's own browser.** Real Chrome, the person's own profile and session. No headless
   browser, no Playwright/Puppeteer against StreetEasy, no request replay.
-- **No evasion.** If StreetEasy shows a verification page, captures stop arriving; the tool notices
-  (three listing pages in a row with no capture) and stops for the person. It never solves, retries
-  around, or rotates anything.
+- **No evasion.** If StreetEasy shows a verification page, captures stop arriving; the tool slows
+  down, then stops for the person after 3 failures. It never solves or waits out a verification page,
+  rotates profiles or addresses, or randomizes its timing to look human.
 
 > History: the first version (2026-10-06 → 10-12) cycled pages automatically every 12–15 s. That
-> broke §6 as written — the agent that built it had not read the data-collection doc. The Human
-> chose the click-per-batch form on 2026-10-12 rather than amending §6; the automatic loop was
-> removed. Recorded here so it is not rebuilt.
+> broke §6 as written — the agent that built it had not read the data-collection doc. On 2026-10-12
+> the Human chose the click-per-batch form; on 2026-10-14, finding a click every 5 pages too tiring
+> for a 130-listing run, the Human amended §6 to allow the bounded timed queue above (pace 5 s, their
+> choice, slowing down when the site pushes back). Recorded here so neither step is undone silently.
 
 ## 3. How a run goes
 
@@ -63,7 +72,7 @@ re-opens the page that was interrupted.
 (record every result now — a few clicks — and open the listing pages in a later run), or *Listing
 pages only* (no search: open the listing pages of every listing already in the dataset that is inside
 the limits and not captured in the skip window — `--listings-only` on the command line); optional: pasted StreetEasy URLs, Chrome profile, seconds per
-page, pages per click, skip window. Start, switch to the *Link Opener* tab in Chrome, click. The page
+page, pages per click, skip window. Start, switch to the *Link Opener* tab in Chrome, click (once, with the timed queue). The page
 shows progress, the log, a Stop button, and past runs (`data/link-opener/runs/`).
 
 **From a terminal** (repository folder):

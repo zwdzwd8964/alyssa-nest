@@ -36,7 +36,7 @@ button:disabled{opacity:.55;cursor:default}
 <main>
   <div class="card">
     <h1>Link Opener</h1>
-    <div class="muted">Each click loads the next few pages (at most 5) into one viewer tab, one after
+    <div class="muted" id="intro">Each click loads the next few pages (at most 5) into one viewer tab, one after
       another, then waits for you. The viewer tab is closed when the run ends.</div>
     <div class="message" id="message">Waiting for the command line…</div>
     <div class="row">
@@ -44,13 +44,15 @@ button:disabled{opacity:.55;cursor:default}
       <button id="stop">Stop and close the viewer</button>
     </div>
     <div class="now" id="now"></div>
+    <div class="muted" id="timer"></div>
     <div class="status" id="status"></div>
   </div>
 </main>
 <script>
-const CONFIG = /*__CONFIG__*/null || {batch: 5};
+const CONFIG = /*__CONFIG__*/null || {batch: 5, queue: false, cap: 200};
 const NAME = "link-opener-viewer";
 let viewer = null, after = 0, finished = false, awaiting = null, lostReported = false;
+let running = false, pausing = false, countdown = null;   // queue mode
 
 const $ = id => document.getElementById(id);
 const post = (type, extra) => fetch("/event", {
@@ -85,9 +87,23 @@ function viewerLost(seq){
   post("closed", {seq});
 }
 
+if (CONFIG.queue) {
+  $("intro").textContent = "Timed queue: one click starts it, then a page every few seconds goes into one " +
+    "viewer tab (slower by itself if captures fail), up to " + CONFIG.cap + " pages. Pause or Stop any " +
+    "time; the viewer tab is closed when the run ends.";
+}
+
 // The click is what opens the viewer tab, so the browser never blocks it as a pop-up.
 $("next").onclick = () => {
-  if (!awaiting || finished) return;
+  if (finished) return;
+  if (!awaiting) {
+    if (CONFIG.queue && running && !pausing) {        // Pause: the queue stops after this page
+      pausing = true;
+      setButton(false, "Pausing after this page…");
+      post("pause");
+    }
+    return;
+  }
   if (!alive()) {
     viewer = window.open("about:blank", NAME);
     if (!alive()) {
@@ -97,9 +113,10 @@ $("next").onclick = () => {
     lostReported = false;
   }
   awaiting = null;
-  setButton(false, "Opening…");
   setStatus("");
   document.title = TITLE;
+  if (CONFIG.queue) { running = true; pausing = false; setButton(true, "Pause"); }
+  else setButton(false, "Opening…");
   post("batch");
 };
 
@@ -107,9 +124,28 @@ $("next").onclick = () => {
 const TITLE = document.title;
 function waitForClick(cmd){
   awaiting = cmd;
+  running = pausing = false;
+  stopCountdown();
   $("message").textContent = cmd.message || "";
   setButton(true, cmd.label || "Open the next pages");
-  document.title = "▶ Click for the next pages · Link Opener";
+  document.title = (CONFIG.queue ? "▶ Click to start the queue" : "▶ Click for the next pages") +
+    " · Link Opener";
+}
+
+function stopCountdown(){
+  if (countdown) { clearInterval(countdown); countdown = null; }
+  $("timer").textContent = "";
+}
+function startCountdown(seconds){
+  stopCountdown();
+  if (!seconds) return;
+  let left = Math.round(seconds);
+  const tick = () => {
+    $("timer").textContent = left > 0 ? "Next page in about " + left + " s" : "Waiting for the capture…";
+    left -= 1;
+  };
+  tick();
+  countdown = setInterval(tick, 1000);
 }
 
 function go(cmd){
@@ -117,6 +153,7 @@ function go(cmd){
   if (!alive()) { viewerLost(cmd.seq); return; }
   try { viewer.location.replace(cmd.url); }
   catch (e) { viewerLost(cmd.seq); return; }
+  if (CONFIG.queue) startCountdown(cmd.pace);
   post("ack", {seq: cmd.seq});
 }
 
@@ -127,6 +164,7 @@ function closeViewer(){
 async function finish(cmd, message){
   finished = true;
   awaiting = null;
+  stopCountdown();
   closeViewer();
   setButton(false, "Finished");
   $("stop").hidden = true;

@@ -17,11 +17,17 @@ Examples:
     python tools/link-opener/open_links.py harvest --area queens --max-rent 2000 --max-beds 1
 
 How 'open' and 'harvest' drive the browser: they start a small controller page on 127.0.0.1 in
-Chrome. Each click on its button loads the next batch (at most 5 pages) into ONE viewer tab, then
-waits for the next click; the viewer tab is closed when the run ends, is stopped, or the command
-line dies. A person starts every batch: DATA_COLLECTION_NORTH_STAR §6 allows one click opening a
-small batch (<= 5) and forbids unattended tab cycling, so there is deliberately no fully automatic
-mode. The method and its lessons: docs/HARVEST.md.
+Chrome, which loads pages into ONE viewer tab; the viewer tab is closed when the run ends, is
+stopped, or the command line dies. Two ways to pace it (DATA_COLLECTION_NORTH_STAR §6):
+
+    batch mode (default)  each click on the page's button opens the next <= 5 pages
+    --queue               one click starts a timed queue: a page every --dwell seconds (>= 5),
+                          slowing down by itself when captures fail, stopping after 3 failures in
+                          a row or 200 pages, with Pause and Stop on the page (§6 as amended by the
+                          maker on 2026-10-14)
+
+It never solves or bypasses a verification page, rotates profiles, or randomizes its timing.
+The method and its lessons: docs/HARVEST.md.
 
 A list file is one URL per line; anything after the URL (tab or spaces) is a label.
 Blank lines and lines starting with '#' are ignored.
@@ -50,9 +56,11 @@ DEFAULT_OUT = DEFAULT_DATA / "link-opener"
 TEMPLATE = HERE / "template.html"
 RUNNER = HERE / "runner.html"
 
-MAX_BATCH = 5         # DATA_COLLECTION_NORTH_STAR §6: one click opens at most 5 pages
-MIN_DWELL = 8.0       # seconds on each page, at least
-DEFAULT_DWELL = 12.0
+MAX_BATCH = 5         # batch mode: one click opens at most 5 pages (DATA_COLLECTION_NORTH_STAR §6)
+QUEUE_CAP = 200       # queue mode: pages per run (§6 as amended by the maker, 2026-10-14)
+MIN_DWELL = 5.0       # seconds on each page, at least (the maker's choice, 2026-10-14)
+DEFAULT_DWELL = 5.0
+MAX_PACE = 60.0       # a failed capture doubles the pace, up to this; a run never speeds back up
 ACK_WAIT = 30.0
 PAGE_GONE = 60.0      # the controller page re-polls at least every 20s; silence this long = gone
 
@@ -340,6 +348,7 @@ class Controller:
         self.acked = 0
         self.clicks = 0             # presses of the page's "open the next batch" button
         self.viewer_lost = False    # the viewer tab went away (closed by hand, or detached)
+        self.paused = False         # queue mode: the person pressed Pause
         self.page_closed = False
         self.stopped = False
         self.last_seen = time.monotonic()
@@ -373,6 +382,9 @@ class Controller:
             elif kind == "batch":
                 self.clicks += 1
                 self.viewer_lost = False    # the click reopened the viewer
+                self.paused = False
+            elif kind == "pause":
+                self.paused = True
             elif kind == "closed":
                 self.viewer_lost = True
             elif kind == "page-closed":
@@ -482,18 +494,22 @@ def clamp_dwell(seconds) -> float:
 
 
 class ViewerSession:
-    """The controller page in the browser plus its one viewer tab. Pages are opened in batches:
-    a press of the page's button allows the next `batch` pages, then the run waits again."""
+    """The controller page in the browser plus its one viewer tab. In batch mode a press of the
+    page's button allows the next `batch` pages, then the run waits again; in queue mode one press
+    starts it and it carries on (Pause waits for the next press) up to QUEUE_CAP pages."""
 
     def __init__(self, browser: str | None, port: int, profile: str | None, batch: int,
-                 on_wait=None) -> None:
+                 on_wait=None, queue: bool = False) -> None:
         self.ctl = Controller()
         self.batch = clamp_batch(batch)
+        self.queue = bool(queue)
         self.credits = 0
         self.used_clicks = 0
+        self.allowed = 0            # pages let through so far (queue mode stops at QUEUE_CAP)
+        self.capped = False
         self.on_wait = on_wait
         page = RUNNER.read_text(encoding="utf-8").replace(
-            "/*__CONFIG__*/null", json.dumps({"batch": self.batch}))
+            "/*__CONFIG__*/null", json.dumps({"batch": self.batch, "queue": self.queue, "cap": QUEUE_CAP}))
         self.server = start_server(self.ctl, port, page.encode("utf-8"))
         self.page_url = f"http://127.0.0.1:{self.server.server_address[1]}/"
         make_launcher(browser, profile)(self.page_url)
@@ -508,11 +524,20 @@ class ViewerSession:
         return False
 
     def ask(self, label: str, message: str) -> bool:
-        """Take the next page from the current batch; when the batch is used up, wait for the
-        person to press the button again. False when the run is over instead."""
+        """Let the next page through: from the current batch (or the running queue); otherwise wait
+        for the person to press the button. False when the run is over instead."""
+        if self.ctl.paused:
+            self.credits = 0
+        if self.queue and self.allowed >= QUEUE_CAP:
+            self.capped = True
+            print(f"  ! Reached the {QUEUE_CAP}-page limit for one run; start it again to carry on.")
+            return False
         if self.credits > 0:
             self.credits -= 1
+            self.allowed += 1
             return True
+        if self.queue:
+            label = "Resume the queue" if self.used_clicks else "Start the queue"
         self.ctl.send("await", label=label, message=message)
         print(f"  ... waiting for your click in the Link Opener tab: \"{label}\"", flush=True)
         if self.on_wait:
@@ -523,13 +548,14 @@ class ViewerSession:
         if outcome != "click":
             return False
         self.used_clicks = self.ctl.clicks
-        self.credits = self.batch - 1
+        self.credits = (QUEUE_CAP - self.allowed if self.queue else self.batch) - 1
+        self.allowed += 1
         return True
 
-    def show(self, url: str, label: str, counter: str) -> str:
+    def show(self, url: str, label: str, counter: str, pace: float | None = None) -> str:
         """Load one URL into the viewer tab: 'ack', 'lost' (the viewer is gone: the batch ends and
         the next click reopens it) or 'stop' (the run can't go on)."""
-        seq = self.ctl.send("go", url=url, label=label, counter=counter)
+        seq = self.ctl.send("go", url=url, label=label, counter=counter, pace=pace)
         outcome = self.ctl.wait_ack(seq, ACK_WAIT)
         if outcome == "ack":
             return "ack"
@@ -609,10 +635,11 @@ def cmd_open(args) -> int:
         progress_path.write_text(json.dumps({"next": n, "total": total}), encoding="utf-8")
 
     profile = resolve_profile(args.browser, args.profile)
-    session = ViewerSession(args.browser, args.port, profile, args.batch)
+    session = ViewerSession(args.browser, args.port, profile, args.batch, queue=args.queue)
     if not session.connect():
         return 1
-    print(f"From #{i + 1} of {total}: {session.batch} links per click, {dwell:g}s on each.", flush=True)
+    how = "a timed queue" if session.queue else f"{session.batch} links per click"
+    print(f"From #{i + 1} of {total}: {how}, {dwell:g}s on each.", flush=True)
     try:
         while i < total:
             left = total - i
@@ -621,7 +648,7 @@ def cmd_open(args) -> int:
                 break
             url, label = entries[i]
             print(f"[{i + 1}/{total}] {label or url}", flush=True)
-            shown = session.show(url, label or url, f"#{i + 1} of {total}")
+            shown = session.show(url, label or url, f"#{i + 1} of {total}", pace=dwell)
             if shown == "lost":
                 continue
             if shown == "stop":
@@ -848,16 +875,19 @@ def cmd_harvest(args) -> int:
     print(f"Watching captures land in: {db['label']} ({db['path'].name})")
 
     profile = resolve_profile(args.browser, args.profile)
-    session = ViewerSession(args.browser, args.port, profile, args.batch,
+    session = ViewerSession(args.browser, args.port, profile, args.batch, queue=args.queue,
                             on_wait=lambda label, message: status.update(waiting=True, button=label,
                                                                          message=message))
     if not session.connect():
         status.update(phase="stopped", result="the controller page never loaded")
         return 1
-    print(f"{session.batch} pages per click, {dwell:g}s on each page.", flush=True)
+    how = f"a timed queue (up to {QUEUE_CAP} pages)" if session.queue else f"{session.batch} pages per click"
+    print(f"{_sentence(how)}, {dwell:g}s on each page, slower if captures fail.", flush=True)
+    status.update(queue=session.queue, pace=dwell)
 
     found: dict[int, dict] = {}
-    pages = opened = misses = 0
+    pages = opened = misses = search_misses = 0
+    pace = dwell
     ok = True
     result = ""
     try:
@@ -877,19 +907,35 @@ def cmd_harvest(args) -> int:
                 mark = last_observation(db["path"])
                 status.update(phase="search", waiting=False, current=url)
                 print(f"[search page {n}] {url}", flush=True)
-                shown = session.show(url, f"Search results, page {n}", f"Search page {n}")
+                shown = session.show(url, f"Search results, page {n}", f"Search page {n}", pace=pace)
                 if shown == "lost":
                     continue
                 if shown == "stop":
                     ok = False
                     break
-                rows = wait_for_capture(session, lambda: observed_after(db["path"], mark, "search"), dwell)
+                rows = wait_for_capture(session, lambda: observed_after(db["path"], mark, "search"), pace)
                 if session.ended:
                     ok = False
                     break
                 if session.take_lost() and not rows:
                     continue                          # the same page again after the next click
                 pages += 1
+                if n > 1 and not rows:
+                    # Past the end StreetEasy repeats the last page, so an EMPTY page means the
+                    # capture failed (often a verification page): slow down and try it again.
+                    search_misses += 1
+                    pace = min(pace * 2, MAX_PACE)
+                    status.update(pace=pace, misses=search_misses)
+                    if search_misses >= MISS_LIMIT:
+                        result = (f"{MISS_LIMIT} search pages in a row left no capture -- StreetEasy may be "
+                                  "showing a verification page, or the extension stopped")
+                        print(f"  ! {_sentence(result)}.")
+                        ok = False
+                        break
+                    print(f"  ! Nothing captured from this search page; slowing down to {pace:g}s a page "
+                          "and trying it again.", flush=True)
+                    continue
+                search_misses = 0
                 new = [r for r in rows if r["listing_id"] not in found]
                 found.update((r["listing_id"], r) for r in new)
                 fit = sum(within(r, *limits) for r in rows)
@@ -938,7 +984,8 @@ def cmd_harvest(args) -> int:
         # 2) each matching listing's own page, until done or captures stop arriving. A fresh click
         #    starts this stage, after the person has seen what the search found.
         if ok and todo and not args.search_only:
-            session.credits = 0
+            if not session.queue:
+                session.credits = 0
             k = 0
             while k < len(todo):
                 left = len(todo) - k
@@ -951,13 +998,13 @@ def cmd_harvest(args) -> int:
                 mark = last_observation(db["path"])
                 status.update(phase="listings", waiting=False, current=label, done=k)
                 print(f"[{k + 1}/{len(todo)}] {label}", flush=True)
-                shown = session.show(row["url"], label, f"Listing {k + 1} of {len(todo)}")
+                shown = session.show(row["url"], label, f"Listing {k + 1} of {len(todo)}", pace=pace)
                 if shown == "lost":
                     continue
                 if shown == "stop":
                     ok = False
                     break
-                got = wait_for_capture(session, lambda: observed_after(db["path"], mark, "detail"), dwell)
+                got = wait_for_capture(session, lambda: observed_after(db["path"], mark, "detail"), pace)
                 if session.ended:
                     ok = False
                     break
@@ -969,8 +1016,9 @@ def cmd_harvest(args) -> int:
                     misses = 0
                 else:
                     misses += 1
-                    print("  ! No capture recorded for this page.", flush=True)
-                status.update(done=k, captured=opened, misses=misses)
+                    pace = min(pace * 2, MAX_PACE)
+                    print(f"  ! No capture recorded for this page; slowing down to {pace:g}s a page.", flush=True)
+                status.update(done=k, captured=opened, misses=misses, pace=pace)
                 if misses >= MISS_LIMIT:
                     result = (f"{MISS_LIMIT} listing pages in a row left no capture -- StreetEasy may be "
                               "showing a verification page, or the extension stopped")
@@ -986,6 +1034,8 @@ def cmd_harvest(args) -> int:
         print(f"  ! {_sentence(result)}")
         ok = False
 
+    if session.capped:
+        result = result or f"reached the {QUEUE_CAP}-page limit for one run"
     if session.ctl.stopped:
         result = result or "stopped from the browser"
     elif session.ctl.page_closed:
@@ -1022,6 +1072,9 @@ def main() -> int:
                             "whose capture extension sends to a local Nest")
         p.add_argument("--port", type=int, default=8975, help="local port for the controller page")
         p.add_argument("--batch", type=int, default=MAX_BATCH, help=f"pages per click (1-{MAX_BATCH})")
+        p.add_argument("--queue", action="store_true",
+                       help=f"one click starts a timed queue: a page every --dwell seconds, up to {QUEUE_CAP} "
+                            "pages, slowing down when captures fail (DATA_COLLECTION_NORTH_STAR section 6)")
         p.add_argument("--dwell", type=float, default=DEFAULT_DWELL,
                        help=f"seconds on each page (at least {MIN_DWELL:g})")
 

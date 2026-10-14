@@ -68,8 +68,10 @@ def test_batches_are_capped_at_five_and_pages_get_a_minimum_dwell():
     assert tool.clamp_dwell(2) == tool.MIN_DWELL and tool.clamp_dwell(15) == 15
 
 
-def test_there_is_no_unattended_mode():
-    """The click-per-batch rule is structural: no option makes the script run without clicks."""
+def test_the_timed_queue_is_bounded_and_there_is_no_other_unattended_mode():
+    """DATA_COLLECTION_NORTH_STAR §6 as amended 2026-10-14: a queue the maker starts, >= 5 s a page,
+    at most 200 pages a run, slowing down (never speeding up) on failures. Nothing else runs alone."""
+    assert tool.QUEUE_CAP == 200 and tool.MIN_DWELL == 5 and tool.MAX_PACE == 60
     import sys
     real = sys.argv
     try:
@@ -282,3 +284,13 @@ def test_the_listings_only_mode_skips_the_search(client, monkeypatch):
     r = client.post("/harvest/start", data={"mode": "listings", "max_rent": "2000", "max_beds": "1"})
     assert r.status_code == 200 and "--listings-only" in started[0].cmd
     assert 'value="listings"' in client.get("/harvest").text
+
+
+def test_the_queue_is_the_default_and_reaches_the_command(client, monkeypatch, tmp_path):
+    monkeypatch.setattr(harvest, "runs_dir", lambda: tmp_path / "runs")   # no earlier run to prefill from
+    page = client.get("/harvest").text
+    assert 'name="queue" value="1" checked' in page
+    on = client.get("/harvest/preview", params={"borough": "queens", "max_rent": "2000", "queue": "1"}).json()
+    off = client.get("/harvest/preview", params={"borough": "queens", "max_rent": "2000"}).json()
+    assert "--queue" in on["command"] and "--queue" not in off["command"]
+    assert "--dwell 5" in on["command"]

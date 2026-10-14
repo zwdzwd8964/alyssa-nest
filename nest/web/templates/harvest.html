@@ -5,8 +5,9 @@
   <h1>Harvest a StreetEasy search</h1>
   <p class="sub">Say what you&rsquo;re looking for. Nest opens StreetEasy&rsquo;s results page by page in
     your own Chrome, then each matching listing&rsquo;s own page, and your capture extension records them
-    into <b>{{ hv_dataset }}</b>. You start every batch of up to {{ hv_max_batch }} pages with a click in
-    the Link Opener tab &mdash; nothing runs on its own.</p>
+    into <b>{{ hv_dataset }}</b>. You start it with a click in the Link Opener tab: either a timed queue
+    that carries on by itself (Pause and Stop any time), or one click per batch of up to
+    {{ hv_max_batch }} pages.</p>
 </section>
 
 <section class="panel">
@@ -38,6 +39,10 @@
       <label class="check"><input type="radio" name="mode" value="{{ value }}"{% if hv_settings.mode == value %} checked{% endif %}> {{ label }}</label>
       {% endfor %}
     </fieldset>
+    <label class="check hv-gap"><input type="checkbox" name="queue" value="1"{% if hv_settings.queue %} checked{% endif %}>
+      <span><b>Timed queue</b> &mdash; one click starts it, then a page every few seconds (slower by itself
+        when captures fail; stops after 3 failures in a row or {{ hv_queue_cap }} pages). Off: one click per
+        batch of up to {{ hv_max_batch }} pages.</span></label>
     <datalist id="hvHoods">{% for n in hv_neighborhoods %}<option value="{{ n }}">{% endfor %}</datalist>
     <p class="hint">Neighborhoods replace the borough: each one becomes its own StreetEasy search, under the
       name StreetEasy shows in its address bar. If a search finds nothing, set it up on StreetEasy and paste
@@ -61,7 +66,7 @@
       <div class="grid3 hv-gap">
         <label>Seconds on each page (at least {{ hv_min_dwell|int }})
           <input type="number" name="dwell" min="{{ hv_min_dwell|int }}" step="1" value="{{ hv_settings.dwell|int }}"></label>
-        <label>Pages per click (1&ndash;{{ hv_max_batch }})
+        <label>Pages per click (1&ndash;{{ hv_max_batch }}, without the queue)
           <input type="number" name="batch" min="1" max="{{ hv_max_batch }}" step="1" value="{{ hv_settings.batch }}"></label>
         <label>Skip listings captured in the last &hellip; days
           <input type="number" name="skip_days" min="0" step="1" value="{{ hv_settings.skip_days|int }}"></label>
