@@ -20,6 +20,7 @@ import shlex
 import subprocess
 import sys
 import threading
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
@@ -200,10 +201,16 @@ def _paths(run_id: str) -> dict:
 
 
 def _read_json(path: Path) -> dict:
-    try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
+    # The script replaces its status file while this reads it; on Windows a read can land in that
+    # instant and fail, so try a few times before reporting "nothing yet".
+    for attempt in range(4):
+        try:
+            return json.loads(path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return {}
+        except (OSError, ValueError):
+            time.sleep(0.05 * (attempt + 1))
+    return {}
 
 
 def _tail(path: Path, n: int = LOG_TAIL) -> list:
