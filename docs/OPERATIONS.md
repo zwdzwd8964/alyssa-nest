@@ -239,10 +239,13 @@ dataset files present, Nest refuses to start a new registry over them.
 7. Rolling forward: stop the server, check out G17, start with `NEST_DB_PATH` UNSET, and check that the
    chip names the registry's active dataset.
 
-On Railway (G17 is not deployed there; deploying it needs the Human's approval): if datasets are ever
-created on the hub, a rollback first sets the Railway variable `NEST_DB_PATH=/data/databases/<active
-file>.db`, then redeploys the previous deployment from Railway's history. Never run `railway up`
-without `-p/-s/-e` (§4).
+On Railway: G17 has run on the hub since 2026-10-08, and since 2026-10-15 the hub has datasets —
+`/data/databases.json` lists `main` ("Archive · Jul–Oct 2026", `/data/nest.db`) and the active
+`nyc-under-2000-oct-2026` (`/data/databases/nyc-under-2000-oct-2026.db`, uploaded from the local Nest
+with the hub's preferences and settings). Switching back is "Use this one" on the hub's Datasets page.
+A rollback to a pre-G17 build first sets the Railway variable `NEST_DB_PATH=/data/databases/<active
+file>.db`, then redeploys the previous deployment from Railway's history; without the pin the old
+build serves and captures into `nest.db`. Never run `railway up` without `-p/-s/-e` (§4).
 
 ## 10. Harvesting a StreetEasy search (Add → Harvest)
 
