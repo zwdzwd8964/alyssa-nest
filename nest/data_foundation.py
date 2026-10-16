@@ -2039,7 +2039,7 @@ def _strip_times(ne_):
 
 
 def apply_note_evidence(conn, listing_id, text=None, live=False, llm=None, *, snapshot_id=None,
-                        captured_at=None, log=True, photos=True) -> dict:
+                        captured_at=None, log=True, photos=True, only=None) -> dict:
     """G18 §3.6 — read ONE listing's description and write what it states into the scored
     fields (columns or attributes, where ``get_field`` reads them), under the ladder, the
     currency rule and the human lock.
@@ -2070,6 +2070,8 @@ def apply_note_evidence(conn, listing_id, text=None, live=False, llm=None, *, sn
     dispute); a field an open photo dispute left unknown is not refilled from a reading that still
     disagrees. ``photos`` re-applies the stored photo record at $0 after a write, so the two writers
     settle in one pass (``apply_listing_evidence`` does that itself, after the derivation).
+    ``only`` (a set of targets) re-decides just those targets — every other target keeps its stored
+    value, fact, rejections and conflicts as they were (the photo pass's $0 settle, an Undo).
 
     Writes nothing when nothing changes. ``log`` appends ONE decision_log entry when a field
     changed or a conflict opened. Returns ``{listing_id, read, changes: {target: [prior, new,
@@ -2160,7 +2162,15 @@ def apply_note_evidence(conn, listing_id, text=None, live=False, llm=None, *, sn
         conflicts.append(c)
         return "conflict"
 
+    old_facts = ne_old.get("facts") if isinstance(ne_old.get("facts"), dict) else {}
     for t in _ne.TARGETS:
+        if only is not None and t not in only:   # not re-decided: carried exactly as stored
+            if isinstance(old_facts.get(t), dict):
+                facts[t] = old_facts[t]
+            rejected.extend(r for r in ne_old.get("rejected") or [] if isinstance(r, dict) and r.get("target") == t)
+            conflicts.extend(dict(c) for c in ne_old.get("conflicts") or []
+                             if isinstance(c, dict) and c.get("target") == t)
+            continue
         d = decisions.get(t)
         stored = _field_value(row, attrs, t)
         entry = provenance(attrs, t)
@@ -2350,8 +2360,9 @@ def apply_listing_evidence(conn, listing_id, text=None, live=False, llm=None, *,
                       "rules_version": _ne.RULES_VERSION},
              listing_id=listing_id)
     # G20: then the stored photo answers, re-applied at $0 (an amenity or the text may have moved a
-    # field; D6 is settled here). They log their own entry, after the step above (I6).
-    photo = apply_photo_evidence(conn, listing_id, None, log=log)
+    # field; D6 is settled here). They ALWAYS log their own entry when they move something, after the
+    # step above (I6) — an archive replay moving a photo-held field is a real change too.
+    photo = apply_photo_evidence(conn, listing_id, None, log=True)
     return {"listing_id": listing_id, "changes": changes, "conflicts_new": note["conflicts_new"],
             "note": note, "photo": photo,
             "wrote": bool(changes or derived or mta_changes or note["wrote"] or photo["wrote"])}
@@ -2826,7 +2837,7 @@ def undo_fact_correction(conn, listing_id, target, at, *, when=None) -> dict:
     _log(conn, CORRECTION_EVENT,
          f"Listing {listing_id}: undid the hand-set {_ne.TARGET_LABELS.get(target, target)} "
          f"({_ne.show_value(entry.get('value'), target)}); {_ne.show_value(prior.get('value'), target)} and its "
-         "earlier source are back"
+         "earlier source are back (the description and the photos are then applied again)"
          + (f", and {_ne.TARGET_LABELS.get(undo[1][0], undo[1][0])} is "
             f"{_ne.show_value(undo[1][1].get('value'))} again" if restored_pair else "") + ".",
          payload={"target": target, "undo_of": at, "restored": prior.get("value"),
@@ -2835,7 +2846,7 @@ def undo_fact_correction(conn, listing_id, target, at, *, when=None) -> dict:
                   "restored_pair": restored_pair, "at": when or utcnow_iso()},
          listing_id=listing_id)
     # G20: the photo status and value are recomputed from what the photos say NOW (never a snapshot)
-    _reapply_photos(conn, listing_id, when)
+    _reapply_photos(conn, listing_id, when, targets={t for t, _pr in undo})
     row = conn.execute("SELECT * FROM listings WHERE id = ?", (listing_id,)).fetchone()
     now_attrs = _load_attrs(row["attributes"]) if row is not None else None
     out.update(ok=True, reason=None, value=_field_value(row, now_attrs, target) if now_attrs is not None
@@ -2905,14 +2916,18 @@ def _photo_changes(rep) -> dict:
     return {**(rep.get("changes") or {}), **(rep.get("refilled") or {})}
 
 
-def _reapply_photos(conn, listing_id, when=None):
+def _reapply_photos(conn, listing_id, when=None, targets=None):
     """Re-apply ``listing_id``'s stored photo record at $0 when it has one (after a hand correction,
-    its Undo, or a Preferences change): statuses, D6 and D19 follow the CURRENT state."""
+    its Undo, or a Preferences change): statuses, D6 and D19 follow the CURRENT state. ``targets``
+    (an Undo): G18 first re-decides those fields, so a description entry the Undo restored as it was
+    is refreshed to what the description says NOW before the photos compare against it."""
     row = conn.execute("SELECT attributes FROM listings WHERE id = ?", (listing_id,)).fetchone()
     attrs = _load_attrs(row["attributes"]) if row is not None else None
-    if attrs is not None and _pe.record(attrs):
-        return apply_photo_evidence(conn, listing_id, None, when=when, log=True)
-    return None
+    if attrs is None or not _pe.record(attrs):
+        return None
+    if targets and isinstance(attrs.get("note_evidence"), dict):
+        apply_note_evidence(conn, listing_id, log=True, photos=False, only=set(targets))
+    return apply_photo_evidence(conn, listing_id, None, when=when, log=True)
 
 
 def reapply_photo_records(conn, log=True) -> list:
@@ -2961,9 +2976,9 @@ def apply_photo_evidence(conn, listing_id, rollup=None, *, engine=None, model=No
     recorded at intake) keeps its value and the disagreement is shown. A rejected answer is not used;
     a proposal whose state is neither ``fill`` nor ``hold`` is not used either (fail closed).
 
-    ``settle``: when the photos let go of a field the description states (a dispute that closed, a
-    value retracted or rejected) the field is not left unknown — G18 re-reads the description at $0
-    and the record is re-applied once, so the two writers settle in ONE call.
+    ``settle``: on the fields this pass touched, G18 re-decides its reading at $0 (``only``) and the
+    record is re-applied once, so the two writers settle in ONE call — a field the photos let go of
+    goes back to what the description states, and G18's statuses and conflicts follow.
 
     Never commits; writes nothing when nothing changes; ``log`` appends ONE ``photo_evidence``
     decision_log entry when a field changed, a dispute opened or closed, or an answer was newly held.
@@ -3171,11 +3186,18 @@ def apply_photo_evidence(conn, listing_id, rollup=None, *, engine=None, model=No
                           "engine": rec.get("engine"), "model": rec.get("model"),
                           "engine_version": rec.get("engine_version"), "read_at": rec.get("read_at")},
                  listing_id=listing_id)
-    # Settle: a field the photos let go of goes back to what the description states (D6 needs a live
-    # disagreement to leave it unknown). G18 re-reads its recorded text at $0; then this record is
+    # Settle: on every field this pass TOUCHED (a value moved, a status or a dispute changed) G18
+    # re-decides its own reading at $0, against the new state — a field the photos let go of goes back
+    # to what the description states (D6 needs a live disagreement to leave it unknown), and G18's
+    # statuses and its own conflicts (e.g. the text against an amenity value) follow. Only those
+    # fields: an unrelated verdict never re-reads the rest of the description. Then this record is
     # re-applied once (statuses follow), never looping.
-    if settle and _needs_text(new_attrs, row, col_sets, confl):
-        note = apply_note_evidence(conn, listing_id, log=log, photos=False)
+    old_sig = _conflict_sig(old_conf.values())
+    new_sig = _conflict_sig(confl)
+    touched = {t for t in _pe.FIELDS if t in changes or st.get(t) != old_status.get(t)
+               or old_sig.get(t) != new_sig.get(t)}
+    if settle and touched and _text_facts(new_attrs) & touched:
+        note = apply_note_evidence(conn, listing_id, log=log, photos=False, only=touched)
         again = apply_photo_evidence(conn, listing_id, None, when=now, log=log, settle=False)
         report["refilled"] = dict(note.get("changes") or {})
         report["text"] = note
@@ -3186,16 +3208,18 @@ def apply_photo_evidence(conn, listing_id, rollup=None, *, engine=None, model=No
     return report
 
 
-def _needs_text(attrs, row, col_sets, confl) -> bool:
-    """Is a photo field now unknown although the description states it, with no open dispute?"""
-    disputed = {c["target"] for c in confl if c.get("kind") == "text"}
-    for t in _pe.FIELDS:
-        if t in disputed or human_locked(attrs, t) or _text_says(attrs, t) is None:
-            continue
-        cur = attrs.get(t) if t in _ne.ATTRIBUTE_TARGETS else col_sets.get(t, row[t])
-        if is_unknown(t, cur):
-            return True
-    return False
+def _conflict_sig(conflicts) -> dict:
+    out = {}
+    for c in conflicts:
+        out.setdefault(c.get("target"), []).append(json.dumps(_photo_conflict_key(c), default=str))
+    return {t: sorted(v) for t, v in out.items()}
+
+
+def _text_facts(attrs) -> set:
+    """The photo fields G18 holds a reading for (any outcome)."""
+    ne_ = attrs.get("note_evidence") if isinstance(attrs, dict) else None
+    facts = ne_.get("facts") if isinstance(ne_, dict) else None
+    return {t for t in _pe.FIELDS if isinstance(facts, dict) and isinstance(facts.get(t), dict)}
 
 
 def _photo_summary(listing_id, changes, conflicts_new, held_new, props, closed=()) -> str:

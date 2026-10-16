@@ -97,10 +97,19 @@ def apply_listing(repo, listing_id, engine=SURVIVOR, model=None, *, rescore=True
             raise
     finally:
         conn.close()
-    rep.update(photos=len(per_image), skipped=None)
+    rep.update(photos=len(per_image), skipped=None, rescore_error=None)
     if rescore and rep["wrote"]:
         from .. import services                 # lazy: services imports the vision package
-        services.score_and_store(repo, repo.get_listing(listing_id), log=False)
+        try:
+            services.score_and_store(repo, repo.get_listing(listing_id), log=False)
+        except Exception as exc:
+            # The fields ARE written (committed above); only the stored score is behind. Say so apart
+            # from an apply failure, and queue a full rescore for the next start (G18's flag).
+            rep["rescore_error"] = f"{type(exc).__name__}: {exc}"[:200]
+            try:
+                repo.set_setting(_df.G18_RESCORE_PENDING, True)
+            except Exception:
+                pass
     return rep
 
 
@@ -138,6 +147,8 @@ def apply_all(repo, listing_ids=None, engine=SURVIVOR, model=None, cancel=None, 
         out["changed_fields"] += len(rep.get("changes") or {})
         out["held"] += len(rep.get("held_new") or [])
         out["disputes"] += len(rep.get("conflicts_new") or [])
+        if rep.get("rescore_error"):
+            out.setdefault("rescore_failed", []).append({"listing_id": lid, "error": rep["rescore_error"]})
     return out
 
 
@@ -288,6 +299,8 @@ def read_and_apply(repo, listing_ids, model, cancel=None, progress=None, engine=
         out["changed_fields"] += len(rep.get("changes") or {})
         out["held"] += len(rep.get("held_new") or [])
         out["disputes"] += len(rep.get("conflicts_new") or [])
+        if rep.get("rescore_error"):
+            out.setdefault("rescore_failed", []).append({"listing_id": lid, "error": rep["rescore_error"]})
     if cancel is not None and cancel.is_set():
         out["stopped"] = True
     return out
@@ -309,12 +322,18 @@ def run_note(out, *, read=False) -> tuple:
     if out.get("stopped"):
         parts.append("stopped before the end")
     text = " · ".join(parts)
-    if not errors:
-        return text, None
-    tried = int(out.get("listings") or 0) + len(errors)
-    first = errors[0]
-    error = "%d of %d listing(s) failed — first: #%s %s" % (len(errors), tried, first.get("listing_id"),
-                                                           first.get("error") or "an unknown error")
-    if read:
-        error += ". What was read is stored; 'Apply stored readings' ($0) retries applying it."
-    return text, error
+    stale = [e for e in (out.get("rescore_failed") or []) if isinstance(e, dict)]
+    msgs = []
+    if errors:
+        tried = int(out.get("listings") or 0) + len(errors)
+        first = errors[0]
+        msg = "%d of %d listing(s) failed — first: #%s %s" % (len(errors), tried, first.get("listing_id"),
+                                                             first.get("error") or "an unknown error")
+        if read:
+            msg += ". What was read is stored; 'Apply stored readings' ($0) retries applying it."
+        msgs.append(msg)
+    if stale:
+        msgs.append("%d listing(s) were changed but their score could not be refreshed — first: #%s %s. "
+                    "The fields are saved; every score is recomputed at the next start."
+                    % (len(stale), stale[0].get("listing_id"), stale[0].get("error") or "an unknown error"))
+    return text, (" ".join(msgs) or None)

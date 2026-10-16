@@ -1015,7 +1015,8 @@ def _rent_history(observations) -> list:
 # G18 (§3.12): what the correction route says back on the listing page (?fx=...).
 _FACT_TOASTS = {
     "saved": "Saved — set by hand. No capture or description reading will change it; Undo puts it back.",
-    "undone": "Undone — the earlier value and its source are back.",
+    "undone": ("Undone — the earlier value and its source are back. If the photos answer this field, "
+               "their answer is applied again under the usual rules."),
     "moved": "this value changed since; nothing was undone",
     "stale": "The reading changed since this page was loaded, so nothing was saved. Look again and retry.",
     "bad": "Nothing was saved — that choice does not fit this fact.",
@@ -1065,7 +1066,8 @@ _PA_TOASTS = {
                            "description, so the field is left unknown until you settle it.",
     "unrejected-kept": "Rejection undone — the photos' answer is considered again; another source is kept, so "
                        "it is not used.",
-    "undone": "Undone — the earlier value and its source are back.",
+    "undone": ("Undone — the hand-set value is gone; the field follows the description and the photos "
+               "again under the usual rules."),
     "moved": "this value changed since; nothing was undone",
     "stale": "The photos' answer changed since this page was loaded, so nothing was saved. Look again and retry.",
     "bad": "Nothing was saved — that action does not apply to this answer now. Reload the page to see where it stands.",

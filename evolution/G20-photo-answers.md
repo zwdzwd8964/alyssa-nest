@@ -490,6 +490,17 @@ and why; git history keeps every earlier wording (I6). This section records the 
   chip pointed at the description panel; "Undo rejection" claimed the answer was used; a malformed record
   returned a 500. Known limit, stated on the maker page: a survivor version bump needs a re-read migration
   (the reading cache ignores the version), so none is planned without one.
+- **Review round 6** (35 agents: a fix-check of every round-5 item, four fresh reviewers on the fix delta at a
+  raised materiality bar, 2 verifiers per new finding): 36 of 42 round-5 items fixed, 6 partly; 11 new
+  findings, 7 confirmed (2 medium), 3 split. One design change closed most of them: after a photo pass, G18
+  re-decides **only the fields that pass touched** (`apply_note_evidence(only=...)`), so G18's statuses
+  and its own conflicts (e.g. the description against an amenity value) follow the photos at once, a
+  laundry in-unit the description states is upgraded again, and an unrelated verdict never re-reads the
+  rest of the description (it used to undo the rollback tool). After an Undo, G18 first refreshes the
+  restored field, so a description entry restored as it was is never taken for what the description says
+  now. Also: a rescore that fails after the fields were saved is reported apart and queues a full rescore
+  at the next start; the photo pass logs its changes even on archive replays; the Undo copy says the field
+  follows its sources again. Left as stated limits: a survivor version bump needs a re-read migration.
 - **Found on the way (G18, not fixed here):** the rules read "bedroom has a window", "bedroom with
   window(s)" and "each bedroom has windows" as **no** window (`bedroom_window.neg` accepts "has / with" before
   an optional article), which triggers the deal-breaker. In the local copy of the active dataset one listing

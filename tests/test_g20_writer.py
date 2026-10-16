@@ -657,7 +657,7 @@ def test_a_photo_value_is_labelled_the_same_on_every_surface(repo):
     assert evidence.cell_source(l, ("dishwasher",))[0] == "from photos"                 # Compare
 
 
-def test_no_photo_answer_path_ever_calls_a_provider(repo, monkeypatch):
+def test_no_photo_answer_path_ever_calls_a_provider(repo, monkeypatch, tmp_path):
     from nest.vision import provider as vprov
 
     def boom(*a, **k):
@@ -667,14 +667,130 @@ def test_no_photo_answer_path_ever_calls_a_provider(repo, monkeypatch):
             if hasattr(cls, name):
                 monkeypatch.setattr(cls, name, boom)
     monkeypatch.setattr(vprov, "get_vision_provider", boom)
+    monkeypatch.setattr(pa, "analyze_listing", boom)
     _seed(repo)
     lid = _add(repo, floor=3, notes="Walk-up building.")
+    (m1,) = _gallery(repo, tmp_path, lid, 1)
+    _reading(lid, m1, _photo("unit_room", "kitchen", {"room_in_full": "most_of_room", "dishwasher": "present"}))
     _apply(lid, _rollup(walkup_or_elevator=_prop("elevator"), dishwasher=_prop(True)))
     services.apply_evidence(repo, lid)                                # capture / hub pull path
     _run(df.reapply_photo_records)                                    # a Preferences change
-    pa.apply_all(repo)                                                # the maker's $0 apply
+    out = pa.apply_all(repo)                                          # the maker's $0 apply
+    assert out["listings"] == 1 and not out["errors"]
     for key in (df.G15_3_MARKER, df.G16_MARKER):
         repo.set_setting(key, True)
     _run(df.run_g18_migration, True)                                  # start-up / deploy
     _run(df.reject_photo_answer, lid, "dishwasher", seen=df.reading_token(True))
     assert not [d for d in repo.list_decisions() if d.event_type == "outbound_vision"]
+
+
+# --- review round 6: the settle step touches only what the photo pass touched --------------------------
+def _amenities(lid, slugs):
+    conn = db.connect()
+    a = json.loads(conn.execute("SELECT attributes FROM listings WHERE id = ?", (lid,)).fetchone()[0])
+    a["amenities"] = list(slugs)
+    conn.execute("UPDATE listings SET attributes = ? WHERE id = ?", (json.dumps(a), lid))
+    conn.commit()
+    conn.close()
+    _run(df.apply_listing_evidence, lid)
+
+
+def test_an_unrelated_verdict_never_rereads_the_rest_of_the_description(repo):
+    _seed(repo)
+    lid = _add(repo)
+    _text(lid, "Windowless bedroom. Dishwasher.")
+    _apply(lid, _rollup(dishwasher=_prop(True), laundry=_prop("in_building")))
+    assert _rescore(repo, lid).blocked is True
+    _run(df.retract_note_evidence, None, False)                      # the rollback tool
+    l = repo.get_listing(lid)
+    assert "has_bedroom_window" not in l.attributes and l.attributes["dishwasher"] is True   # photos re-applied
+    assert _entry(repo, lid, "dishwasher")["from"] == "photos"
+    _run(df.reject_photo_answer, lid, "laundry", seen=df.reading_token("in_building"))
+    assert "has_bedroom_window" not in repo.get_listing(lid).attributes   # not re-read as a side effect
+    assert _rescore(repo, lid).blocked is False
+
+
+def test_letting_go_of_in_unit_over_an_amenity_gives_the_description_its_upgrade(repo):
+    lid = _add(repo)
+    _amenities(lid, ["laundry"])
+    assert repo.get_listing(lid).laundry == "in_building"
+    _apply(lid, _rollup(laundry=_prop("in_unit")))
+    _text(lid, "Washer/dryer in unit.")
+    _run(df.reject_photo_answer, lid, "laundry", seen=df.reading_token("in_unit"))
+    l = repo.get_listing(lid)
+    assert l.laundry == "in_unit" and _entry(repo, lid, "laundry")["from"] == "listing_text"
+
+
+def test_the_description_keeps_its_conflict_with_the_amenity_list_after_the_photos_let_go(repo):
+    _seed(repo)
+    lid = _add(repo)
+    _amenities(lid, ["laundry"])
+    _apply(lid, _rollup(laundry=_prop("in_unit")))
+    _run(df.apply_listing_evidence, lid, "No laundry in the building.", True)
+    l = repo.get_listing(lid)
+    assert l.laundry == "in_building" and _entry(repo, lid, "laundry")["from"] == "amenities"
+    assert l.attributes["note_evidence"]["facts"]["laundry"]["status"] == "conflict"
+    assert "text_conflict_laundry" in _codes(_rescore(repo, lid))
+
+
+def test_the_description_panel_status_follows_when_a_dispute_closes(repo):
+    lid = _add(repo)
+    _text(lid, "No dishwasher.")
+    _apply(lid, _rollup(dishwasher=_prop(True)))
+    assert repo.get_listing(lid).attributes["note_evidence"]["facts"]["dishwasher"]["status"] == "disputed"
+    _apply(lid, _rollup(dishwasher=_prop(False)), read_at="2026-10-17T00:00:00Z")    # the photos come round
+    l = repo.get_listing(lid)
+    assert l.attributes["dishwasher"] is False and not pe.conflicts(l.attributes)
+    assert l.attributes["note_evidence"]["facts"]["dishwasher"]["status"] in ("applied", "agrees")
+
+
+def test_undo_refreshes_a_stale_description_entry_before_the_photos_compare(repo):
+    lid = _add(repo)
+    _text(lid, "Dishwasher.")
+    _apply(lid, _rollup(dishwasher=_prop(True)))
+    assert _rec(repo, lid)["status"]["dishwasher"] == "corroborated"
+    out = _run(df.correct_fact, lid, "dishwasher", "unknown", seen=df.reading_token(True))
+    _text(lid, "No dishwasher.")                                     # a recapture says otherwise
+    assert _run(df.undo_fact_correction, lid, "dishwasher", out["at"])["ok"]
+    l = repo.get_listing(lid)
+    assert "dishwasher" not in l.attributes                          # D6 on what the description says NOW
+    assert pe.text_dispute(l.attributes, "dishwasher")["kept"] is False
+
+
+def test_the_description_panel_says_a_disputed_reading_is_not_used(repo):
+    from nest.web import facts_view
+    lid = _add(repo, floor=3)
+    _text(lid, "Walk-up building.")
+    _apply(lid, _rollup(walkup_or_elevator=_prop("elevator")))
+    conn = db.connect()
+    try:
+        panel = facts_view.panel(conn, repo.get_listing(lid), False)
+    finally:
+        conn.close()
+    row = next(r for r in panel["rows"] if r["target"] == "walkup_or_elevator")
+    assert "the photos say otherwise" in row["status_text"]
+
+
+def test_the_rollback_tool_lets_the_photos_fill_what_it_cleared(repo):
+    lid = _add(repo)
+    _text(lid, "Dishwasher.")
+    _apply(lid, _rollup(dishwasher=_prop(True)))
+    assert _entry(repo, lid, "dishwasher")["from"] == "listing_text"
+    _run(df.retract_note_evidence, None, False)
+    assert _entry(repo, lid, "dishwasher")["from"] == "photos"
+
+
+def test_a_failed_rescore_is_reported_apart_and_queued(repo, tmp_path, monkeypatch):
+    lid = _add(repo)
+    (m1,) = _gallery(repo, tmp_path, lid, 1)
+    _reading(lid, m1, _photo("unit_room", "kitchen", {"room_in_full": "most_of_room", "dishwasher": "present"}))
+
+    def broken(*a, **k):
+        raise RuntimeError("scorer down")
+    monkeypatch.setattr(services, "score_and_store", broken)
+    out = pa.apply_all(repo)
+    assert repo.get_listing(lid).attributes["dishwasher"] is True and not out["errors"]
+    assert out["rescore_failed"][0]["listing_id"] == lid
+    assert repo.get_settings()[df.G18_RESCORE_PENDING] is True
+    _text_, err = pa.run_note(out)
+    assert "could not be refreshed" in err and "fields are saved" in err

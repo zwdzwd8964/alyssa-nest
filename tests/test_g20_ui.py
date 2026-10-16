@@ -395,7 +395,7 @@ def test_undo_approval_puts_the_prior_value_back(repo):
     assert a["has_bedroom_window"] is True and "has_bedroom_window" not in (a.get("derived") or {})
     assert _status(lid, "has_bedroom_window") == "held" and _score_id(lid) > before
     assert _events(lid, "correction")[-1]["undo_of"] == at
-    assert "Undone — the earlier value and its source are back." in page
+    assert "Undone — the hand-set value is gone" in page
     assert 'value="approve"' in _row(page, "has_bedroom_window")
 
 
