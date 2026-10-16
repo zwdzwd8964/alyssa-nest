@@ -501,6 +501,16 @@ and why; git history keeps every earlier wording (I6). This section records the 
   now. Also: a rescore that fails after the fields were saved is reported apart and queues a full rescore
   at the next start; the photo pass logs its changes even on archive replays; the Undo copy says the field
   follows its sources again. Left as stated limits: a survivor version bump needs a re-read migration.
+- **Review round 7** (17 agents, convergence check): 12 of 15 round-6 items fixed; 6 fresh findings, 2
+  confirmed, 3 split. Fixed: the settle step re-reads the description only where the photos MOVED a
+  value or a description dispute opened or closed (a bare status change, e.g. an answer newly held, never
+  does — after the rollback tool it brought a retracted deal-breaker back); it first re-derives from the
+  amenity list, so a value the photos were shadowing comes back when they let go; an Undo always refreshes
+  the undone field from the CURRENT description (with or without photos) and reports when its sources then
+  moved it, and the facts panel says so instead of "the earlier value is back"; Approve no longer promises
+  that Undo restores the earlier value. The loop is dry at the materiality bar: what remains is the stated
+  version-bump limit and a test-only gap (no provider-raising test drives a dataset switch, a hub pull or a
+  backfill; none of those paths can reach a provider).
 - **Found on the way (G18, not fixed here):** the rules read "bedroom has a window", "bedroom with
   window(s)" and "each bedroom has windows" as **no** window (`bedroom_window.neg` accepts "has / with" before
   an optional article), which triggers the deal-breaker. In the local copy of the active dataset one listing

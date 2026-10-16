@@ -794,3 +794,55 @@ def test_a_failed_rescore_is_reported_apart_and_queued(repo, tmp_path, monkeypat
     assert repo.get_settings()[df.G18_RESCORE_PENDING] is True
     _text_, err = pa.run_note(out)
     assert "could not be refreshed" in err and "fields are saved" in err
+
+
+# --- review round 7 ------------------------------------------------------------------------------------
+@pytest.mark.parametrize("then_reject", [False, True])
+def test_after_the_rollback_a_held_answer_never_rereads_the_description(repo, then_reject):
+    _seed(repo)
+    lid = _add(repo)
+    _text(lid, "Windowless bedroom. Dishwasher.")
+    _run(df.retract_note_evidence, None, False)                      # the rollback tool
+    assert _rescore(repo, lid).blocked is False
+    _apply(lid, _rollup(has_bedroom_window=_prop(False, "hold")))      # held: it moves nothing (D5)
+    if then_reject:
+        _run(df.reject_photo_answer, lid, "has_bedroom_window", seen=df.reading_token(False))
+    assert "has_bedroom_window" not in repo.get_listing(lid).attributes
+    assert _rescore(repo, lid).blocked is False
+
+
+def test_undo_refreshes_from_the_current_description_even_without_photos(repo):
+    _seed(repo)
+    lid = _add(repo)
+    _text(lid, "Windowless bedroom.")
+    out = _run(df.correct_fact, lid, "has_bedroom_window", "unknown", seen=df.reading_token(False))
+    _text(lid, "Bright one-bedroom with a dishwasher.")               # a recapture drops the claim
+    res = _run(df.undo_fact_correction, lid, "has_bedroom_window", out["at"])
+    assert res["ok"] and res["moved"] and res["restored"] is False and res["value"] is None
+    assert "has_bedroom_window" not in repo.get_listing(lid).attributes
+    assert _rescore(repo, lid).blocked is False                       # never the stale deal-breaker
+
+
+def test_the_facts_undo_toast_says_when_the_sources_moved_the_field(repo):
+    from starlette.testclient import TestClient
+    from nest.web.app import app
+    _seed(repo)
+    lid = _add(repo)
+    _text(lid, "Windowless bedroom.")
+    out = _run(df.correct_fact, lid, "has_bedroom_window", "unknown", seen=df.reading_token(False))
+    _text(lid, "Bright one-bedroom with a dishwasher.")
+    with TestClient(app) as c:
+        r = c.post(f"/listings/{lid}/facts/undo", data={"target": "has_bedroom_window", "at": out["at"]},
+                   headers={"Accept": "text/html"})
+    assert "what they say now differs from the earlier value" in r.text
+    assert "the earlier value and its source are back" not in r.text
+
+
+def test_an_amenity_value_the_photos_shadowed_comes_back_when_they_let_go(repo):
+    lid = _add(repo)
+    _apply(lid, _rollup(laundry=_prop("in_unit")))
+    _amenities(lid, ["laundry"])                                      # never stored: in-unit is more specific
+    assert repo.get_listing(lid).laundry == "in_unit"
+    _run(df.reject_photo_answer, lid, "laundry", seen=df.reading_token("in_unit"))
+    l = repo.get_listing(lid)
+    assert l.laundry == "in_building" and _entry(repo, lid, "laundry")["from"] == "amenities"

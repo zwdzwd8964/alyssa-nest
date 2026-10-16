@@ -229,7 +229,7 @@
   {# G20 (§3.7, D20): what the photos answer about six of the fields the score reads — facts only,
      each answer with the photos it rests on (photo_answers_view.panel). Approve = setting the field by
      hand to the photos' answer, exactly like Approve under "What we read" (it counts in the score;
-     Undo puts the earlier value back); Reject = the answer is not used. Every control posts to
+     Undo removes the hand-set value); Reject = the answer is not used. Every control posts to
      /listings/{id}/photo-answers (same-origin; base.html stamps the dataset). Rendering reads only
      the listing's stored attributes: no photo is read and nothing is sent ($0). #}
   <section class="panel photo-answers" id="photo-answers" data-full>
@@ -273,7 +273,7 @@
           <input type="hidden" name="target" value="{{ r.field }}">
           <input type="hidden" name="seen" value="{{ r.seen }}">
           <span class="fix-q">Is &ldquo;{{ r.value }}&rdquo; right?</span>
-          {% if r.approve %}<button class="fixbtn" type="submit" name="verdict" value="approve" title="Approve — set this field by hand to the photos' answer. It counts in the score; Undo puts the earlier value back.">Approve</button>{% endif %}
+          {% if r.approve %}<button class="fixbtn" type="submit" name="verdict" value="approve" title="Approve — set this field by hand to the photos' answer. It counts in the score; Undo removes the hand-set value.">Approve</button>{% endif %}
           {% if r.reject %}<button class="fixbtn ghost" type="submit" name="verdict" value="reject" title="Reject — this answer is wrong: it is not used, and a value it filled is taken back. It never sets the opposite value.">Reject</button>{% endif %}
         </form>
         {% endif %}
@@ -288,7 +288,7 @@
         <form method="post" action="/listings/{{ listing.id }}/photo-answers" class="pa-undo">
           <input type="hidden" name="target" value="{{ r.field }}">
           <input type="hidden" name="at" value="{{ r.undo_at }}">
-          <button class="link" type="submit" name="verdict" value="undo" title="Put back the value and the source this field had before the approval">Undo approval</button>
+          <button class="link" type="submit" name="verdict" value="undo" title="Remove the hand-set value: the field follows the description and the photos again">Undo approval</button>
         </form>
         {% endif %}
       </li>
@@ -297,7 +297,7 @@
     {% else %}
     <p class="fine">The photos we read answer none of these questions.</p>
     {% endif %}
-    <p class="fine pa-how">Approve sets the field by hand to the photos&rsquo; answer: it counts in the score, and Undo puts the earlier value back. Reject means the answer is not used; it never sets the opposite value.</p>
+    <p class="fine pa-how">Approve sets the field by hand to the photos&rsquo; answer: it counts in the score, and Undo removes the hand-set value (the field then follows the description and the photos again). Reject means the answer is not used; it never sets the opposite value.</p>
     {% else %}
     <p class="fine pa-empty">{{ pa_empty }}</p>
     {% endif %}

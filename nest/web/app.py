@@ -1015,8 +1015,10 @@ def _rent_history(observations) -> list:
 # G18 (§3.12): what the correction route says back on the listing page (?fx=...).
 _FACT_TOASTS = {
     "saved": "Saved — set by hand. No capture or description reading will change it; Undo puts it back.",
-    "undone": ("Undone — the earlier value and its source are back. If the photos answer this field, "
-               "their answer is applied again under the usual rules."),
+    "undone": "Undone — the earlier value and its source are back.",
+    # the earlier value was put back, then the description / photos as they are NOW moved it (G20)
+    "undone-moved": ("Undone — the hand-set value is gone. The field follows its sources again, and what they "
+                     "say now differs from the earlier value: see the field below."),
     "moved": "this value changed since; nothing was undone",
     "stale": "The reading changed since this page was loaded, so nothing was saved. Look again and retry.",
     "bad": "Nothing was saved — that choice does not fit this fact.",
@@ -1053,8 +1055,8 @@ def _review_toast(rv: str) -> tuple:
 # photo answer IS setting the field by hand (G18's Approve), so it reaches the score — and says so.
 PHOTO_ANSWER_VERDICTS = ("approve", "reject", "unreject", "undo")
 _PA_TOASTS = {
-    "approved": "Approved — set by hand from the photos' answer. It counts in the score now; Undo puts the "
-                "earlier value back.",
+    "approved": "Approved — set by hand from the photos' answer. It counts in the score now; Undo removes "
+                "the hand-set value.",
     "rejected": "Rejected — this answer is not used; any value it had filled was taken back.",
     # Undoing a rejection re-applies the answer under the same rules; what that gives is read from the
     # field's photo status afterwards — "used" only when the answer really fills the field (G20 review).
@@ -1290,7 +1292,7 @@ async def undo_listing_fact(listing_id: int, request: Request):
     if not out["ok"]:
         return _facts_back(listing_id, "moved")
     services.score_and_store(r, r.get_listing(listing_id), log=False)
-    return _facts_back(listing_id, "undone")
+    return _facts_back(listing_id, "undone-moved" if out.get("moved") else "undone")
 
 
 def _photo_answers_back(listing_id: int, key: str, target: str = "") -> RedirectResponse:

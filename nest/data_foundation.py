@@ -2774,7 +2774,9 @@ def undo_fact_correction(conn, listing_id, target, at, *, when=None) -> dict:
     prior value AND its prior provenance entry, reopen the conflicts the correction closed and
     log one ``correction`` entry; otherwise nothing changes and the result says
     "this value changed since; nothing was undone". Never commits.
-    Returns ``{ok, reason, listing_id, target, value}``."""
+    Returns ``{ok, reason, listing_id, target, value}`` — ``value`` the field's value at the end; on
+    success also ``restored`` (the prior value put back) and ``moved`` (the current description or the
+    photo answers, applied again afterwards, changed it)."""
     out = {"ok": False, "reason": UNDO_REFUSED, "listing_id": listing_id, "target": target, "value": None}
     if target not in _ne.TARGETS:
         return out
@@ -2837,20 +2839,28 @@ def undo_fact_correction(conn, listing_id, target, at, *, when=None) -> dict:
     _log(conn, CORRECTION_EVENT,
          f"Listing {listing_id}: undid the hand-set {_ne.TARGET_LABELS.get(target, target)} "
          f"({_ne.show_value(entry.get('value'), target)}); {_ne.show_value(prior.get('value'), target)} and its "
-         "earlier source are back (the description and the photos are then applied again)"
+         "earlier source are back"
          + (f", and {_ne.TARGET_LABELS.get(undo[1][0], undo[1][0])} is "
-            f"{_ne.show_value(undo[1][1].get('value'))} again" if restored_pair else "") + ".",
+            f"{_ne.show_value(undo[1][1].get('value'))} again" if restored_pair else "")
+         + "; the current description" + (" and photo answers are" if _pe.record(attrs_out) else " is")
+         + " then applied to it again.",
          payload={"target": target, "undo_of": at, "restored": prior.get("value"),
                   "restored_from": prior_entry.get("from"),
                   "reopened_conflicts": sum(len(pr.get("conflicts") or []) for _t, pr in undo),
                   "restored_pair": restored_pair, "at": when or utcnow_iso()},
          listing_id=listing_id)
-    # G20: the photo status and value are recomputed from what the photos say NOW (never a snapshot)
-    _reapply_photos(conn, listing_id, when, targets={t for t, _pr in undo})
+    # The restored entry is what the description said THEN: G18 re-decides the undone field(s) against
+    # what it says NOW (a recapture may have changed it), then — G20 — the photo record is re-applied
+    # from what the photos say now (never a snapshot).
+    if ne_:
+        apply_note_evidence(conn, listing_id, log=True, photos=False, only={t for t, _pr in undo})
+    _reapply_photos(conn, listing_id, when)
     row = conn.execute("SELECT * FROM listings WHERE id = ?", (listing_id,)).fetchone()
     now_attrs = _load_attrs(row["attributes"]) if row is not None else None
-    out.update(ok=True, reason=None, value=_field_value(row, now_attrs, target) if now_attrs is not None
-               else prior.get("value"))
+    final = _field_value(row, now_attrs, target) if now_attrs is not None else prior.get("value")
+    out.update(ok=True, reason=None, value=final, restored=prior.get("value"),
+               moved=not (same_value(final, prior.get("value"))
+                          or (is_unknown(target, final) and is_unknown(target, prior.get("value")))))
     return out
 
 
@@ -3192,16 +3202,30 @@ def apply_photo_evidence(conn, listing_id, rollup=None, *, engine=None, model=No
     # statuses and its own conflicts (e.g. the text against an amenity value) follow. Only those
     # fields: an unrelated verdict never re-reads the rest of the description. Then this record is
     # re-applied once (statuses follow), never looping.
-    old_sig = _conflict_sig(old_conf.values())
-    new_sig = _conflict_sig(confl)
-    touched = {t for t in _pe.FIELDS if t in changes or st.get(t) != old_status.get(t)
-               or old_sig.get(t) != new_sig.get(t)}
-    if settle and touched and _text_facts(new_attrs) & touched:
-        note = apply_note_evidence(conn, listing_id, log=log, photos=False, only=touched)
+    # "Touched" = the field's value moved, or a dispute with the description opened or closed. A bare
+    # status change (an answer newly held, or rejected while it was held) moves nothing, so it never
+    # re-reads the description — after the G18 rollback tool that would bring a retracted value back.
+    old_sig = _conflict_sig(c for c in old_conf.values() if c.get("kind") == "text")
+    new_sig = _conflict_sig(c for c in confl if c.get("kind") == "text")
+    touched = {t for t in _pe.FIELDS if t in changes or old_sig.get(t) != new_sig.get(t)}
+    if settle and touched:
+        # the amenity list first (a value the photos were shadowing comes back), then the description
+        derived_now = apply_derived_signals(conn, listing_id)
+        note = apply_note_evidence(conn, listing_id, log=log, photos=False, only=touched) \
+            if _text_facts(new_attrs) & touched else {"changes": {}, "wrote": False}
+        if not derived_now and not note.get("wrote"):
+            return report                     # nothing else moved: the record above is settled
+        if derived_now and log:
+            _log(conn, NOTE_EVENT,
+                 f"Listing {listing_id}: "
+                 + ", ".join(_ne.TARGET_LABELS.get(t, t.replace("_", " ")) for t in derived_now)
+                 + " filled from the amenity list / station rows after the photos let go of a field.",
+                 payload={"derived": list(derived_now), "after": "photo_evidence"}, listing_id=listing_id)
         again = apply_photo_evidence(conn, listing_id, None, when=now, log=log, settle=False)
         report["refilled"] = dict(note.get("changes") or {})
+        report["derived"] = list(derived_now)
         report["text"] = note
-        report["wrote"] = bool(report["wrote"] or note.get("wrote") or again["wrote"])
+        report["wrote"] = bool(report["wrote"] or derived_now or note.get("wrote") or again["wrote"])
         for k in ("changes",):
             for t, c in again[k].items():
                 report[k].setdefault(t, c)

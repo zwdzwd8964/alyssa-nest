@@ -7,7 +7,7 @@ was done with it (in honest, specific words), why, the photos it rests on (thumb
 page's own gallery), their cues, any photo pointing the other way, and the controls a person has:
 
 - **Approve** (D20) = setting the field by hand to the photos' answer, exactly like G18's Approve: it
-  becomes a ``from: 'human'`` value that counts in the score, and Undo puts the earlier value back;
+  becomes a ``from: 'human'`` value that counts in the score, and Undo removes the hand-set value;
 - **Reject** = this answer is not used (a value it filled is taken back; never the opposite value);
 - **Undo rejection** / **Undo approval** — compare-and-swaps on the entry's time.
 
