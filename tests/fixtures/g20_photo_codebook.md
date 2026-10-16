@@ -71,3 +71,7 @@ Rules:
 
 `answers` holds every applicable question, keyed by name. `note` is one short sentence on what decided
 the class.
+
+An **adjudicated** gold line (two labellers merged) may also carry `"skip": [questions]`: the answers
+the labellers could not settle. Neither the gold nor an engine is scored on a skipped question for that
+photo (`nest/vision/qa_eval.py`).

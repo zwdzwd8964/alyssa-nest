@@ -46,13 +46,16 @@ def load_jsonl(path):
 
 
 def load_gold(path):
-    """{media_id: {"photo_class", "room", "answers"}} from an adjudicated label file."""
+    """{media_id: {"photo_class", "room", "answers", "skip"}} from an adjudicated label file. ``skip``
+    lists the questions the labellers could not settle (a disputed soft judgment, a room type an empty
+    room does not reveal): neither the gold nor an engine is scored on them for that photo."""
     gold = {}
     for g in load_jsonl(path):
         room = g.get("room") or ""
         gold[int(g["media_id"])] = {"photo_class": g.get("photo_class") or "unclear",
                                     "room": "" if room == qa.NO_ROOM else room,
-                                    "answers": dict(g.get("answers") or {})}
+                                    "answers": dict(g.get("answers") or {}),
+                                    "skip": set(g.get("skip") or [])}
     return gold
 
 
@@ -96,7 +99,8 @@ def score_gold(gold, results, focus=()):
         class_ok += same_class
         if mid in focus:
             focus_ok += same_class
-        got = qa.answers_of(r)
+        skip = g.get("skip") or set()
+        got = {q: a for q, a in qa.answers_of(r).items() if q not in skip}
         for q, a in got.items():
             if q in qa.FILL_QUESTIONS and a == "present":
                 pres_total += 1
@@ -107,6 +111,8 @@ def score_gold(gold, results, focus=()):
             if a == "absent" and g["answers"].get(q) != "absent":
                 unsupported_absent.append({"media_id": mid, "question": q, "gold": g["answers"].get(q)})
         for q, a in g["answers"].items():
+            if q in skip:
+                continue
             ans_total += 1
             ans_ok += got.get(q) == a
             if q in qa.FILL_QUESTIONS and a == "present":
