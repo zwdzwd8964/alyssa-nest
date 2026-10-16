@@ -21,6 +21,7 @@ the local archive under ``--media-root`` (the folder the stored ``data/media/...
 else from the CDN url.
 """
 import argparse
+import contextvars
 import json
 import os
 import sqlite3
@@ -230,7 +231,10 @@ def _analyze_interruptibly(analyze_listing, repo, lid, engine, model, cancel):
     def work():
         box["out"] = analyze_listing(repo, lid, engine_name=engine, model=model, prefilter_k=None, cancel=cancel)
 
-    t = threading.Thread(target=work, daemon=True)
+    # db.pinned() is a ContextVar, and a new thread starts with an EMPTY context: without copying it the
+    # worker connects to the default database, finds no photos and reads nothing (caught by the v2 pilot
+    # at $0: every listing showed "0 read").
+    t = threading.Thread(target=contextvars.copy_context().run, args=(work,), daemon=True)
     t.start()
     while t.is_alive():
         try:

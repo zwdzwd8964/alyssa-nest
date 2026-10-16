@@ -1106,8 +1106,8 @@ def test_ctrl_c_finishes_the_photo_in_flight(monkeypatch):
     seen = {}
 
     class OneInterrupt:
-        def __init__(self, target, daemon=None):
-            self.target, self.alive, self.joins = target, True, 0
+        def __init__(self, target, args=(), daemon=None):
+            self.target, self.args, self.alive, self.joins = target, args, True, 0
 
         def start(self):
             pass
@@ -1119,7 +1119,7 @@ def test_ctrl_c_finishes_the_photo_in_flight(monkeypatch):
             self.joins += 1
             if self.joins == 1:
                 raise KeyboardInterrupt                                  # the operator presses Ctrl+C
-            self.target()
+            self.target(*self.args)
             self.alive = False
 
     def analyze(repo, lid, engine_name=None, model=None, prefilter_k=None, cancel=None):
@@ -1130,3 +1130,19 @@ def test_ctrl_c_finishes_the_photo_in_flight(monkeypatch):
     ev = real_threading.Event()
     out = mod._analyze_interruptibly(analyze, None, 1, "vision_qa_single_v1", "gpt-5-mini", ev)
     assert out == {"calls_made": 1} and ev.is_set() and seen["cancel_set"]
+
+
+def test_the_interruptible_worker_reads_the_pinned_database(tmp_path):
+    """v2 pilot regression ($0): the worker thread lost db.pinned() (a ContextVar) and read nothing."""
+    import threading
+    mod = _runner()
+    target = tmp_path / "pinned.db"
+    seen = {}
+
+    def analyze(repo, lid, engine_name=None, model=None, prefilter_k=None, cancel=None):
+        seen["path"] = db.active_path()
+        return {"calls_made": 0}
+
+    with db.pinned(target):
+        mod._analyze_interruptibly(analyze, None, 1, "vision_qa_single_v1", "gpt-5-mini", threading.Event())
+    assert seen["path"] == target
