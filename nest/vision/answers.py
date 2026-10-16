@@ -126,7 +126,7 @@ def _score(votes):
     return round(sum(v["value"] * v["weight"] for v in votes) / total_w, 3) if total_w else None
 
 
-def _light(photos, out, light_info):
+def _light(photos, out, light_info, conflict):
     """D10: the unit rooms decide; surroundings can only WEAKEN their verdict, never carry or flip it.
     A proposal needs the unit-only score AND the combined score past the threshold on the same side."""
     votes = light_votes(photos)
@@ -136,6 +136,13 @@ def _light(photos, out, light_info):
                        "votes": len(votes)})
     if unit_score is None:
         return                                   # surroundings alone never carry a unit judgment
+    signs = {v["value"] > 0 for v in unit_votes if v["value"] != 0}
+    if signs == {True, False} and not (abs(unit_score) >= LIGHT_THRESHOLD and abs(score) >= LIGHT_THRESHOLD
+                                       and (unit_score > 0) == (score > 0)):
+        # living areas disagree and no verdict clears the bar: show the split (D6), never hide it
+        conflict["good_light"] = {"reason": "living areas disagree on light",
+                                  "media_ids": [v["media_id"] for v in unit_votes if v["value"] != 0]}
+        return
     if unit_score >= LIGHT_THRESHOLD and score >= LIGHT_THRESHOLD:
         state = "fill" if LIGHT_AUTOFILL else "hold"
         reason = "living areas read bright" + ("" if LIGHT_AUTOFILL else
@@ -194,7 +201,7 @@ def aggregate(per_image):
                     "no dishwasher seen in a fully framed kitchen — held (D4)", proposals, conflicts)
     _laundry(photos, proposals)
     _elevator(photos, proposals)
-    _light(photos, proposals, light_info)
+    _light(photos, proposals, light_info, conflicts)
     _ground_floor(photos, proposals, conflicts)
     analyzed = sum(1 for r in per_image or [] if r and r.get("parse_status") == "analyzed")
     return {

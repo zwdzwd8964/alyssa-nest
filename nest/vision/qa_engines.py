@@ -62,14 +62,20 @@ def _claims(result):
 
 def _apply_verdicts(result, verdict, media_id, who):
     """Demote-only and fail-closed. A verdict that is not a well-formed answer leaves the photo
-    raw_only (retried). A class or room not explicitly confirmed -> 'unclear' (every answer drops: the
-    room decides which questions apply, so a wrong room could fill the wrong field). A claim not
+    raw_only (retried). A class, or a unit room, not explicitly confirmed -> 'unclear' (every answer drops:
+    the unit room decides which questions apply, so a wrong room could fill the wrong field); an
+    unconfirmed common-area kind only becomes 'other_common' (no question depends on it). A claim not
     explicitly confirmed — or both confirmed and rejected — -> not_in_view. Nothing is ever added or
     upgraded."""
     if not isinstance(verdict, dict) or not isinstance(verdict.get("class_ok"), bool)             or not isinstance(verdict.get("room_ok"), bool):
         return qa.normalize(None, media_id)
     raw = _raw(result)
-    if verdict["class_ok"] is not True or verdict["room_ok"] is not True:
+    if verdict["class_ok"] is True and verdict["room_ok"] is not True and raw["photo_class"] == "common_area":
+        # every common-area kind is asked the same questions, so an unconfirmed kind decides nothing:
+        # keep the class and its answers, drop only the kind
+        raw["room"] = "other_common"
+        raw["summary"] = (raw["summary"] + " | %s: kind not confirmed" % who).strip(" |")
+    elif verdict["class_ok"] is not True or verdict["room_ok"] is not True:
         what = "class" if verdict["class_ok"] is not True else "room"
         raw.update(photo_class="unclear", room=qa.NO_ROOM, answers=[])
         raw["summary"] = (raw["summary"] + " | %s: %s not confirmed" % (who, what)).strip(" |")
@@ -270,12 +276,16 @@ class ProposeRefuteQA(QuestionnaireEngine):
 class LedgerReuseQA(QuestionnaireEngine):
     name = "vision_qa_ledger_v1"
     version = "3"
-    description = ("G20 sub-method: settle from the existing Ledger evidence, by text alone, only what it states "
-                   "present; ask the photo everything else in one targeted call.")
+    description = ("G20 sub-method: classify from the existing Ledger evidence and settle by text alone only what it "
+                   "states present; ask the photo every other question in one targeted call.")
 
     # The text reader never sees the photo, so it cannot know what is out of frame, how bright a room is
     # or how many windows show: it may only report what the evidence states is there. Presence of a
-    # fill-relevant thing is the one answer text can settle; every other question goes to the photo.
+    # fill-relevant thing is the one ANSWER text can settle; every other question goes to the photo. The
+    # CLASS and ROOM, however, are taken from the text reading (the Ledger evidence's own classification,
+    # re-read) and are not re-checked against the photo — that is what this entrant tests: whether the old
+    # readings are good enough to classify by. When the text cannot settle the class, the photo is read
+    # whole (the single-pass call).
     _TEXT_SYSTEM = ("You fill a fixed photo questionnaire from a recorded evidence list about ONE listing photo. "
                     "You never see the photo. Classify it, and for each presence question answer \"present\" "
                     "only when the evidence states the thing is there; otherwise answer \"unresolved\" — never "
@@ -368,10 +378,11 @@ class LedgerReuseQA(QuestionnaireEngine):
                 return qa.normalize(None, media.get("id"))     # fail closed
             merged += [a for a in got["answers"] if isinstance(a, dict) and a.get("question") not in settled]
         summary = str(raw.get("summary") or "").strip()
-        if not open_q:
-            summary += self.TEXT_ONLY_MARK                  # disclosed: no pixel was read for this photo
         res = qa.normalize({"photo_class": c, "room": room or qa.NO_ROOM, "summary": summary,
                             "answers": merged}, media.get("id"))
+        if not open_q:                              # disclosed: no pixel was read for this photo — the mark
+            cap = 300 - len(self.TEXT_ONLY_MARK)     # is appended after the 300-char cap, never cut by it
+            res["caption"] = res["caption"][:cap].rstrip() + self.TEXT_ONLY_MARK
         for f in res["features"]:                   # a text reading is never an observation of pixels
             if f["name"] in settled:
                 f["basis"] = "inferred"

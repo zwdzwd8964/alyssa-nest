@@ -430,8 +430,11 @@ def test_a_verifier_never_adds_or_upgrades(first, verdict):
     if after["parse_status"] == "raw_only":
         return                                                           # failed: retried, nothing kept
     if after["room_type"] != before["room_type"]:
-        assert after["room_type"] == "unclear" and after["features"] == []
-        return
+        if after["room_type"] == "unclear":
+            assert after["features"] == []
+            return
+        assert after["room_type"] == "common_area:other_common"          # a kind may only drop to "unknown kind"
+        assert before["room_type"].startswith("common_area:")
     b, a = qa.answers_of(before), qa.answers_of(after)
     assert set(a) <= set(b)                                              # nothing added
     for q, v in a.items():
@@ -1000,3 +1003,61 @@ def test_the_estimate_prices_the_whole_gallery_for_the_listing_entrant(repo, tmp
     listing_row = rows[0]
     assert listing_row[2] >= 1                                           # at least the unread photo is to read
     assert listing_row[3] == pytest.approx((4 + listing_row[2] * mod.LISTING_CHECKS_PER_PHOTO) * per_call)
+
+
+# --- review round 3: the last residuals ------------------------------------------------------------------
+
+
+def test_the_text_only_mark_survives_a_long_summary(repo, tmp_path):
+    lid, ids = _listing_with_photos(repo, tmp_path, 1)
+    conn = db.connect()
+    vstore.write_vision(conn, ids[0], lid, "vision_ledger_v1", "gpt-5-mini", "h", {
+        "room_type": "other", "caption": "a render", "features": [], "red_flags": [], "parse_status": "analyzed"})
+    conn.close()
+    long_render = dict(photo("render"), summary="a computer-generated living room " * 12)   # ~400 chars
+    r = get_vision_engine("vision_qa_ledger_v1").analyze_media(FakeQA(text=json.dumps(long_render)), repo,
+                                                                _media(repo, lid)[0])
+    assert r["caption"].endswith("read from the Ledger evidence, not the photo") and len(r["caption"]) <= 300
+    conn = db.connect()
+    try:
+        cov = qa_eval.pilot_coverage(conn, {ids[0]: r}, [lid])
+    finally:
+        conn.close()
+    assert cov["text_only"] == 1
+
+
+def test_an_unconfirmed_common_area_kind_keeps_the_answers():
+    from nest.vision.qa_engines import _apply_verdicts
+    before = qa.normalize(SHARED_LAUNDRY, 7)
+    after = _apply_verdicts(before, {"class_ok": True, "room_ok": False, "verdicts": [
+        {"question": "shared_laundry", "confirmed": True, "cue": ""}]}, 7, "check")
+    assert after["room_type"] == "common_area:other_common"              # the kind decides no question
+    assert qa.answers_of(after)["shared_laundry"] == "present"
+    unit = _apply_verdicts(qa.normalize(KITCHEN_DW, 8), {"class_ok": True, "room_ok": False, "verdicts": []}, 8, "check")
+    assert unit["room_type"] == "unclear"                                # a unit room does decide them
+
+
+def test_living_areas_that_disagree_on_light_are_a_visible_conflict():
+    bright = res("unit_room", "living_room", {"natural_light": "bright"}, 1)
+    dim = res("unit_room", "bedroom", {"natural_light": "dim"}, 2)
+    out = _agg(bright, dim)
+    assert "good_light" not in out["proposals"]
+    assert out["conflicts"]["good_light"] == {"reason": "living areas disagree on light", "media_ids": [1, 2]}
+
+
+def test_atlas_stores_an_unread_photo_as_raw_only_without_a_caption_call(repo, tmp_path):
+    lid, _ = _listing_with_photos(repo, tmp_path, 2)
+
+    class Failed(FakeQA):
+        def complete_vision(self, *a, **k):
+            self.calls.append(("vision", 0))
+            return None
+
+        def complete_text(self, *a, **k):
+            self.calls.append(("caption", 0))
+            return "a caption nobody earned"
+
+    fake = Failed()
+    out = get_vision_engine("vision_atlas_v1").analyze_media_batch(fake, repo, _media(repo, lid))
+    assert all(r["parse_status"] == "raw_only" for r in out)
+    assert ("caption", 0) not in fake.calls                              # nothing billed for an unread photo

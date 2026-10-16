@@ -292,7 +292,12 @@ class AtlasVisionEngine(VisionEngine):
 
         results = []
         for i, m in enumerate(idx_media):
-            p = by_index.get(i) or {}
+            p = by_index.get(i)
+            if not isinstance(p, dict):
+                # the council never read this photo (a failed or partial reply): an honest raw_only, retried
+                # later — never an empty reading dressed up by a billed image-blind caption (G20 review)
+                results.append(normalize_result(None, m.get("id")))
+                continue
             room = _norm_room(p.get("room_type"))
             feats = [_feat(f.get("name"), f.get("value"), f.get("basis"), f.get("confidence"), f.get("cue"))
                      for f in (p.get("features") or []) if isinstance(f, dict) and f.get("name")]
