@@ -19,7 +19,9 @@ Honesty is in the contract, not in a prompt (I2):
   seeing a thing is not its absence). A studio's main room never proves an absence (D17): its photos
   answer the dishwasher and the bedroom window only ``present`` or ``not_in_view``;
 - a class the contract does not know is ``raw_only`` (retried), never a guessed class; a ``unit_room``
-  labelled with a shared-area kind contradicts itself and is ``unclear`` (the §1 laundry failure);
+  without a known unit room (a shared-area kind, ``none``, anything else) and a ``common_area`` labelled
+  with a unit room contradict themselves and are ``unclear`` (the §1 laundry failure: no unit room is a
+  laundry room, so a model that calls a shared laundry room a unit room cannot fill ``in_unit``);
 - renders, graphics and unclear photos carry no questions, so they can never vote. A virtually
   staged photo is a real room with added furniture and is read as that room (D13); a collage is read
   by its largest panel alone (D14).
@@ -234,7 +236,9 @@ TRIAGE_SYSTEM = _INTRO + CLASSES_TEXT + DISTINCTIONS_TEXT
 
 
 def ask_system(questions):
-    return _INTRO + questions_text(questions) + RULES_TEXT
+    """The question-only prompt: the distinctions that govern answers (a basket is not a washer, a
+    collage is read by its largest panel, staging does not change appliances) + only these questions."""
+    return _INTRO + DISTINCTIONS_TEXT + questions_text(questions) + RULES_TEXT
 
 
 # --- parsing: raw model output -> the canonical stored result --------------------------------
@@ -274,8 +278,9 @@ def normalize(raw, media_id=None):
     if photo_class not in CLASSES:
         return _raw_only(media_id)
     raw_room = str(raw.get("room") or "").strip().lower().replace(" ", "_")
-    contradiction = photo_class == "unit_room" and raw_room in COMMON_KINDS
-    if contradiction:                                  # "a unit room that is a laundry room": not trusted
+    contradiction = ((photo_class == "unit_room" and raw_room not in UNIT_ROOMS)
+                     or (photo_class == "common_area" and raw_room in UNIT_ROOMS))
+    if contradiction:                                  # "a unit room that is no unit room": not trusted
         photo_class, room = "unclear", ""
     else:
         room = _clean_room(photo_class, raw_room)
@@ -315,7 +320,7 @@ def normalize(raw, media_id=None):
 
     summary = str(raw.get("summary") or "").strip()[:300]
     if contradiction:
-        summary = (summary + " | unclear: labelled a unit room of kind %s" % raw_room).strip(" |")
+        summary = (summary + " | unclear: class and room contradict (%s)" % (raw_room or "no room")).strip(" |")
     return {"media_id": media_id, "room_type": room_type_of(photo_class, room), "caption": summary,
             "features": [answers[q] for q in QUESTION_ORDER if q in answers],
             "red_flags": [], "appeal": None, "parse_status": "analyzed"}

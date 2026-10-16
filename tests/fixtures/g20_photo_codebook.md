@@ -75,6 +75,11 @@ Rules:
 `answers` holds every applicable question, keyed by name. `note` is one short sentence on what decided
 the class.
 
-An **adjudicated** gold line (two labellers merged) may also carry `"skip": [questions]`: the answers
-the labellers could not settle. Neither the gold nor an engine is scored on a skipped question for that
-photo (`nest/vision/qa_eval.py`).
+An **adjudicated** gold line (two labellers merged) may also carry:
+
+- `"skip": [questions]` — the answers the labellers could not settle. Neither the gold nor an engine is
+  scored on a skipped question for that photo (`nest/vision/qa_eval.py`).
+- `"room_disputed": true` — the labellers did not agree on the room type (an empty room, a half-kitchen
+  half-main-room shot). Only the questions BOTH labellers answered are scored for that photo, so an engine
+  that picks the other plausible room is neither charged nor credited for the room-dependent questions.
+  Writing `"room"` or `"photo_class"` into `skip` means the same thing.

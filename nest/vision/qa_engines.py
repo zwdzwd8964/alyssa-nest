@@ -32,9 +32,10 @@ LEDGER_CUE = "from the Ledger evidence: "
 
 VERIFY_SCHEMA = {
     "type": "object", "additionalProperties": False,
-    "required": ["class_ok", "verdicts"],
+    "required": ["class_ok", "room_ok", "verdicts"],
     "properties": {
         "class_ok": {"type": "boolean"},
+        "room_ok": {"type": "boolean", "description": "the room (or common-area kind) is right; true when the class has none"},
         "verdicts": {"type": "array", "items": {
             "type": "object", "additionalProperties": False,
             "required": ["question", "confirmed", "cue"],
@@ -61,21 +62,28 @@ def _claims(result):
 
 def _apply_verdicts(result, verdict, media_id, who):
     """Demote-only and fail-closed. A verdict that is not a well-formed answer leaves the photo
-    raw_only (retried). A class not explicitly confirmed -> 'unclear' (every answer drops). A claim
-    not explicitly confirmed -> not_in_view. Nothing is ever added or upgraded."""
-    if not isinstance(verdict, dict) or not isinstance(verdict.get("class_ok"), bool):
+    raw_only (retried). A class or room not explicitly confirmed -> 'unclear' (every answer drops: the
+    room decides which questions apply, so a wrong room could fill the wrong field). A claim not
+    explicitly confirmed — or both confirmed and rejected — -> not_in_view. Nothing is ever added or
+    upgraded."""
+    if not isinstance(verdict, dict) or not isinstance(verdict.get("class_ok"), bool)             or not isinstance(verdict.get("room_ok"), bool):
         return qa.normalize(None, media_id)
     raw = _raw(result)
-    if verdict["class_ok"] is not True:
+    if verdict["class_ok"] is not True or verdict["room_ok"] is not True:
+        what = "class" if verdict["class_ok"] is not True else "room"
         raw.update(photo_class="unclear", room=qa.NO_ROOM, answers=[])
-        raw["summary"] = (raw["summary"] + " | %s: class not confirmed" % who).strip(" |")
+        raw["summary"] = (raw["summary"] + " | %s: %s not confirmed" % (who, what)).strip(" |")
         return qa.normalize(raw, media_id)
-    confirmed, cues = set(), {}
+    yes, no, cues = set(), set(), {}
     for v in verdict.get("verdicts") or []:
-        if isinstance(v, dict) and v.get("confirmed") is True:
-            confirmed.add(v.get("question"))
-        elif isinstance(v, dict):
+        if not isinstance(v, dict):
+            continue
+        if v.get("confirmed") is True:
+            yes.add(v.get("question"))
+        else:
+            no.add(v.get("question"))
             cues[v.get("question")] = v.get("cue") or ""
+    confirmed = yes - no                           # a verifier that says both has not confirmed
     for a in raw["answers"]:
         if a["question"] in qa.FILL_QUESTIONS and a["answer"] in ("present", "absent") \
                 and a["question"] not in confirmed:
@@ -112,7 +120,8 @@ class QuestionnaireEngine(VisionEngine):
         stance = ("Assume some of these readings are WRONG. Locate each thing yourself; under any doubt, "
                   "reject." if adversarial else "Check each reading against this photo alone.")
         user = ("Another reader said this photo is %s%s and gave these answers: %s. %s Rule on the class "
-                "(class_ok) and on each answer (confirmed true/false, with your own cue). You can only "
+                "(class_ok), on the room (room_ok) and on each answer (confirmed true/false, with your own "
+                "cue). You can only "
                 "confirm or reject; you cannot add anything."
                 % (c, (" / " + room) if room else "",
                    json.dumps([{"question": f["name"], "answer": f["value"]} for f in claims]),
@@ -130,7 +139,7 @@ _ASK_ALL = ("Classify this photo (photo_class, room), write a one-sentence liter
 @register
 class SinglePassQA(QuestionnaireEngine):
     name = "vision_qa_single_v1"
-    version = "2"
+    version = "3"
     description = "G20 sub-method: one call per photo — class and questionnaire together."
 
     def analyze_media(self, provider, repo, media, model=None):
@@ -143,7 +152,7 @@ class SinglePassQA(QuestionnaireEngine):
 @register
 class TriageFirstQA(QuestionnaireEngine):
     name = "vision_qa_triage_v1"
-    version = "2"
+    version = "3"
     description = ("G20 sub-method: a short class call, then a questionnaire asked only of that class, "
                    "each with its own shorter prompt.")
 
@@ -176,7 +185,7 @@ class TriageFirstQA(QuestionnaireEngine):
 @register
 class WholeListingQA(QuestionnaireEngine):
     name = "vision_qa_listing_v1"
-    version = "2"
+    version = "3"
     description = ("G20 sub-method: all photos of a listing in one labelled call (cross-photo context), then "
                    "a single-photo check of every answer that could fill a field.")
     per_listing = True
@@ -219,12 +228,16 @@ class WholeListingQA(QuestionnaireEngine):
         for e in entries:
             if isinstance(e, dict) and isinstance(e.get("photo_index"), int):
                 by_index.setdefault(e["photo_index"], []).append(e)
+        if sorted(by_index) != list(range(n)) or any(len(v) != 1 for v in by_index.values()):
+            # A shifted, partial or duplicated index set cannot be mapped back to photos with any
+            # confidence: every photo of this call stays unread and is retried, never mis-attributed.
+            by_index = {}
         out = {}
         for i, (m, p) in enumerate(usable):
             if m.get("id") not in wanted:
                 continue                             # context only: not this call's to store
             hits = by_index.get(i) or []
-            res = qa.normalize(hits[0] if len(hits) == 1 else None, m.get("id"))   # 0 or 2+ entries: unread
+            res = qa.normalize(hits[0] if hits else None, m.get("id"))
             if res["parse_status"] == "analyzed":
                 res = self._verify(provider, repo, m, p, res, adversarial=False)
             out[m.get("id")] = res
@@ -234,7 +247,7 @@ class WholeListingQA(QuestionnaireEngine):
 @register
 class ProposeRefuteQA(QuestionnaireEngine):
     name = "vision_qa_refute_v1"
-    version = "2"
+    version = "3"
     description = ("G20 sub-method: a generous first pass, then an adversarial re-look of the class and of "
                    "every fill-relevant answer that can only demote.")
 
@@ -256,17 +269,19 @@ class ProposeRefuteQA(QuestionnaireEngine):
 @register
 class LedgerReuseQA(QuestionnaireEngine):
     name = "vision_qa_ledger_v1"
-    version = "2"
-    description = ("G20 sub-method: answer from the existing Ledger evidence by text alone; a vision call only "
-                   "for the questions the evidence cannot settle.")
+    version = "3"
+    description = ("G20 sub-method: settle from the existing Ledger evidence, by text alone, only what it states "
+                   "present; ask the photo everything else in one targeted call.")
 
-    # The text reader never sees the photo, so it cannot know what is out of frame: it may only report
-    # what the evidence states. Presence can be settled by text; absence and "not in view" cannot.
+    # The text reader never sees the photo, so it cannot know what is out of frame, how bright a room is
+    # or how many windows show: it may only report what the evidence states is there. Presence of a
+    # fill-relevant thing is the one answer text can settle; every other question goes to the photo.
     _TEXT_SYSTEM = ("You fill a fixed photo questionnaire from a recorded evidence list about ONE listing photo. "
-                    "You never see the photo. Answer only what the evidence states outright. For anything the "
-                    "evidence does not state, answer \"unresolved\" — never absent or not_in_view, because you "
-                    "cannot know what is out of frame. English only.\n\n"
+                    "You never see the photo. Classify it, and for each presence question answer \"present\" "
+                    "only when the evidence states the thing is there; otherwise answer \"unresolved\" — never "
+                    "absent or not_in_view, because you cannot know what is out of frame. English only.\n\n"
                     + qa.CLASSES_TEXT + qa.DISTINCTIONS_TEXT + qa.questions_text())
+    TEXT_ONLY_MARK = " | read from the Ledger evidence, not the photo"
 
     def _ledger_row(self, repo, media_id):
         conn = repo._conn()
@@ -280,31 +295,33 @@ class LedgerReuseQA(QuestionnaireEngine):
 
     @staticmethod
     def _class_settled(raw):
+        """(class, room) when the text reading fixes a usable class and room, else None."""
         if not isinstance(raw, dict):
-            return False
-        c = str(raw.get("photo_class") or "")
-        room = str(raw.get("room") or "")
+            return None
+        c = str(raw.get("photo_class") or "").strip().lower()
+        room = str(raw.get("room") or "").strip().lower()
         if c not in qa.CLASSES or c == "unclear":
-            return False
+            return None
         if (c == "unit_room" and room not in qa.UNIT_ROOMS) or (c == "common_area" and room not in qa.COMMON_KINDS):
-            return False
-        return True
+            return None
+        return c, (room if c in ("unit_room", "common_area") else "")
 
     @staticmethod
-    def _settled_answers(raw, questions):
-        """The text answers that may stand: a fill question only when the evidence states it present; any
-        other question when it is a valid answer for it. Everything else is unresolved."""
+    def _settled_presence(raw, questions):
+        """{question: answer} the text may settle: a fill question answered "present", and only when the
+        text reader did not ALSO give it another answer (a self-contradiction settles nothing)."""
+        given = {}
+        answers = raw.get("answers") if isinstance(raw.get("answers"), list) else []
+        for a in answers:
+            if isinstance(a, dict):
+                given.setdefault(str(a.get("question") or ""), []).append(a)
         out = {}
-        for a in raw.get("answers") or []:
-            if not isinstance(a, dict):
+        for q, items in given.items():
+            if q not in questions or q not in qa.FILL_QUESTIONS:
                 continue
-            q, ans = str(a.get("question") or ""), str(a.get("answer") or "")
-            if q not in questions or ans not in qa.QUESTIONS[q][0] or ans in ("absent", "not_in_view"):
-                continue
-            if q in qa.FILL_QUESTIONS and ans != "present":
-                continue
-            out.setdefault(q, []).append(a)
-        return {q: v[0] for q, v in out.items() if len({str(i.get("answer")) for i in v}) == 1}
+            if {str(i.get("answer") or "") for i in items} == {"present"}:
+                out[q] = items[0]
+        return out
 
     def analyze_media(self, provider, repo, media, model=None):
         path = _image_ref(media)
@@ -323,20 +340,20 @@ class LedgerReuseQA(QuestionnaireEngine):
                 repo, self._purpose("text"), self._TEXT_SYSTEM,
                 "Evidence recorded for one photo: %s\nReturn ONLY a JSON object {\"photo_class\", \"room\", "
                 "\"summary\", \"answers\": [{\"question\", \"answer\", \"cue\", \"confidence\"}]}." % json.dumps(evidence),
-                listing_id=media.get("listing_id"), media_id=media.get("id"))
+                listing_id=media.get("listing_id"), media_id=media.get("id"), step="vision-qa-text")
             raw = qa.parse_json_text(text)
-        if not self._class_settled(raw):
+        settled_class = self._class_settled(raw)
+        if settled_class is None:
             if not path:
                 return qa.normalize(None, media.get("id"))
             return self._single(provider, repo, media, path, _ASK_ALL, step="vision")
 
-        c, room = str(raw["photo_class"]), str(raw["room"])
+        c, room = settled_class
         questions = qa.applicable(c, room)
-        settled = self._settled_answers(raw, questions)
-        merged = []
-        for q, a in settled.items():
-            merged.append({"question": q, "answer": a.get("answer"), "confidence": a.get("confidence"),
-                           "cue": LEDGER_CUE + str(a.get("cue") or "")})
+        settled = self._settled_presence(raw, questions)
+        merged = [{"question": q, "answer": "present", "confidence": a.get("confidence"),
+                   "cue": LEDGER_CUE + (str(a.get("cue") or "").strip() or "stated in the evidence")}
+                  for q, a in settled.items()]
         open_q = [q for q in questions if q not in settled]
         if open_q:
             if not path:
@@ -349,11 +366,14 @@ class LedgerReuseQA(QuestionnaireEngine):
                 qa.ANSWERS_SCHEMA, listing_id=media.get("listing_id"), media_id=media.get("id"))
             if not isinstance(got, dict) or not isinstance(got.get("answers"), list):
                 return qa.normalize(None, media.get("id"))     # fail closed
-            merged = [m for m in merged if m["question"] not in ask] + got["answers"]
-        res = qa.normalize({"photo_class": c, "room": room, "summary": raw.get("summary") or "",
+            merged += [a for a in got["answers"] if isinstance(a, dict) and a.get("question") not in settled]
+        summary = str(raw.get("summary") or "").strip()
+        if not open_q:
+            summary += self.TEXT_ONLY_MARK                  # disclosed: no pixel was read for this photo
+        res = qa.normalize({"photo_class": c, "room": room or qa.NO_ROOM, "summary": summary,
                             "answers": merged}, media.get("id"))
         for f in res["features"]:                   # a text reading is never an observation of pixels
-            if (f.get("cue") or "").startswith(LEDGER_CUE):
+            if f["name"] in settled:
                 f["basis"] = "inferred"
         return res
 

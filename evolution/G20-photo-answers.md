@@ -307,9 +307,9 @@ side as engines (the G10 precedent), and run on the same pilot listings. They sp
 | Triage first (`vision_qa_triage_v1`) | a short class call, then a class-specific questionnaire | shorter, sharper prompts per room | 2 (the first small) |
 | Whole listing (`vision_qa_listing_v1`) | all photos of a listing in one call, then a per-photo check of every fill | sees across photos: a laundry room versus the unit, one kitchen shot twice, coverage | ~1 per listing + checks |
 | Propose and refute (`vision_qa_refute_v1`) | a generous pass, then an independent re-look that can only demote `present` / `absent` | fewer false presences | 2 |
-| Ledger reuse (`vision_qa_ledger_v1`) | text-only reasoning over the existing Ledger evidence; a vision call only for unresolved questions | cheapest; tests whether the old readings already suffice | < 1 |
+| Ledger reuse (`vision_qa_ledger_v1`) | text settles from the existing Ledger evidence only what it states present; one targeted vision call asks the photo everything else | tests whether the old readings already settle anything; in practice it pays a text call plus a vision call for almost every photo (review round 2) | ≈ 1 + a text call |
 
-**How the entrants fail (after review round 1).** Every step fails closed: a second call that returns nothing, or a verifier that does not answer, leaves the photo `raw_only` so it is retried — never an unverified reading stored as final. A verifier can only demote: a claim it does not explicitly confirm becomes `not_in_view`, a class it does not confirm becomes `unclear`. The whole-listing call labels each image `PHOTO i` (the provider's additive `image_labels`) and always sends the listing's whole gallery as context, so a retried photo is still read alongside the others. The triage entrant's two calls carry only the classes, then only the questions of that class. The Ledger entrant settles from text only what the evidence states present; everything else is asked of the photo in one targeted call, and a text answer is stored `inferred`, never `observed`.
+**How the entrants fail (after review rounds 1–2).** Every step fails closed: a second call that returns nothing, or a verifier that does not answer, leaves the photo `raw_only` so it is retried — never an unverified reading stored as final. A verifier can only demote: a claim it does not explicitly confirm (or both confirms and rejects) becomes `not_in_view`; a class or a room it does not confirm makes the photo `unclear`, because the room decides which questions apply. The whole-listing call labels each image `PHOTO i` (the provider's additive `image_labels`), always sends the listing's whole gallery as context, so a retried photo is still read alongside the others, and refuses a reply whose indices are shifted, partial or duplicated (every photo stays unread rather than mis-attributed). The triage entrant's two calls carry only the classes, then only the questions of that class. The Ledger entrant settles from text only a fill-relevant presence the evidence states (and the text reader does not contradict); every other question — judgments, framing, absence — is asked of the photo in one targeted call. A text answer is stored `inferred`, never `observed`, and a photo answered from text alone is marked so in its summary.
 
 **Scoring (NORTH_STAR §4, gate first):** the §3.10 gold-set targets (triage of the seven laundry cases,
 `present` precision, no unsupported `absent`), agreement with the known values, fields filled, cost per
@@ -361,7 +361,10 @@ survivor. Only the survivor runs on the full dataset and feeds the writer.
 
 ---
 
-## 8. Build record (appended as the work lands; earlier sections are kept as approved, I6)
+## 8. Build record (appended as the work lands)
+
+§0–§7 are the living design: each of the Human's decisions amends them in place and its D-row says when
+and why; git history keeps every earlier wording (I6). This section records the build itself.
 
 - **Kickoff (2026-10-16).** Branch `feat/g20-photo-answers` in its own worktree. Contract, five entrants, aggregator, scorer and runner landed with tests (`46d9e6f`, `4f2206b`). Nothing writes a field.
 - **Gold set.** 40 photos from the 20 pilot listings, labelled blind by two independent agent labellers (full agreement on 22); disputed answers skipped, two genuinely ambiguous photos excluded, one virtually staged bedroom adjudicated under D13 → 38 photos, 118 scored answers (local, `data_test/g20/ADJUDICATION.md`). The Human's 10-photo spot-check is pending.
@@ -369,6 +372,22 @@ survivor. Only the survivor runs on the full dataset and feeds the writer.
 - **An operator slip, recorded.** The first pilot launch used `python -I`, which hides the user site-packages where `openai` lives: every photo was stored `raw_only` and no request left the machine ($0). The runner now refuses to start without an importable `openai`.
 - **Pilot v1** ran all five entrants on the pre-review code ($1.91 actual: single $0.25, triage $0.29, listing $0.35, refute $0.46, Ledger $0.56). Kept for reference only (D16).
 - **Review round 1** (an adversarial workflow: 6 review dimensions, 2 independent verifiers per finding, 98 agents): 46 findings, 33 confirmed, 11 split, 2 refuted. Fixed: fail-open verifiers and second calls (the high-severity ones), the unlabelled whole-listing indices, the retry that lost the listing context, self-contradicting duplicates, `unit_room` of a shared kind, unknown classes, the prompt missing codebook rules, triage prompts that were not shorter, the Ledger entrant settling `not_in_view` from text, surroundings able to carry light when the unit votes are neutral, light evidence citing dissenting photos, an undisclosed street disagreement, a Ledger crash without a key, the scorer hiding coverage and mixing fills with holds, cost and rows not filtered by model, laundry `in_building` beside a known `in_unit` counted as a contradiction, room-disputed gold photos still scored on room-dependent questions, a runner that accepted any engine or model name, and `prepare` breaking on a `#` in a path. D17 settled the studio main-room question.
+- **Review round 2** (139 agents: one fix-check per round-1 finding, five review dimensions, 2 verifiers
+  per new finding): 32 of 44 round-1 findings fixed, 12 partly; 34 new confirmed, 10 split. Fixed in round
+  3: the Ledger entrant now settles only stated presence (judgments, framing and absence go to the photo),
+  survives a sloppy text reply, never settles a self-contradiction and never stores text as `observed`; the
+  question-only prompts carry the codebook's distinctions again; verifiers rule on the room too and a
+  yes-and-no is not a yes; the whole-listing entrant refuses a shifted or partial index set; a `unit_room`
+  with no known unit room (including `none`) is `unclear`; light shows its dissenting photos; an upper floor
+  settles the ground-floor question on its own; citations are deduplicated; the scorer shows every
+  denominator, flags incomplete gold reads, filters by entrant version and splits cost by step; the runner
+  prices the whole-listing gallery and the Ledger text calls, refuses stale readings, a missing database or
+  gold file, and cleans up a failed copy. **Shared-code fixes found on the way:** the cache now prefers an
+  analyzed reading over a failed placeholder; a replaced placeholder leaves a `vision_retry_replaced` event;
+  the provider logs a send only when something is sent; `mine_library` stops when a pass stores nothing new
+  (it looped forever on a photo that always fails); Atlas now sends the photo indices its prompt promises; a
+  stray `complete_text` on the no-key provider (added in round 1) was removed — it let Atlas store unread
+  photos as analyzed.
 
 ## 7. Related
 

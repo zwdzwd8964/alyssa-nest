@@ -81,9 +81,6 @@ class NullVisionProvider:
     def complete_vision(self, *a, **k):
         return None
 
-    def complete_text(self, *a, **k):
-        return None
-
 
 class OpenAIVisionProvider:
     name = "openai"
@@ -112,6 +109,9 @@ class OpenAIVisionProvider:
                  for i, p in enumerate(image_paths or []) if p]
         paths = [p for p, _ in pairs]
         n_url = sum(1 for p in paths if _is_url(p))
+        key = get_secret(VISION_KEY, self._settings)
+        if not key or not paths:
+            return None                                 # nothing leaves the machine, so nothing is logged
         if repo is not None:
             repo.log_decision(DecisionLog(              # AT SEND TIME (before the request)
                 event_type="outbound_vision",
@@ -123,9 +123,6 @@ class OpenAIVisionProvider:
                          "listing_id": listing_id, "media_id": media_id, "images": len(paths),
                          "images_local": len(paths) - n_url, "images_url": n_url},
             ))
-        key = get_secret(VISION_KEY, self._settings)
-        if not key or not paths:
-            return None
         try:
             from openai import OpenAI
 
@@ -157,21 +154,23 @@ class OpenAIVisionProvider:
         except Exception:
             return None                                 # the attempt was logged; caller degrades
 
-    def complete_text(self, repo, purpose, system, user_text, listing_id=None, media_id=None):
+    def complete_text(self, repo, purpose, system, user_text, listing_id=None, media_id=None,
+                      step="vision-caption"):
         """A TEXT-ONLY completion (no image leaves the machine) — used for the image-blind
         caption graft (render prose from the surviving features so it cannot outrun the
-        evidence). Logged as an outbound_vision call with images=0. Returns text or None."""
+        evidence) and, under its own ``step`` (G20), for the Ledger entrant's text reading.
+        Logged as an outbound_vision call with images=0. Returns text or None."""
+        key = get_secret(VISION_KEY, self._settings)
+        if not key or not (user_text or "").strip():
+            return None                                 # nothing leaves the machine, so nothing is logged
         if repo is not None:
             repo.log_decision(DecisionLog(
                 event_type="outbound_vision",
-                summary=f"Text-only vision-caption render ({self.model}) for {purpose} (no image sent).",
+                summary=f"Text-only call ({self.model}, {step}) for {purpose} (no image sent).",
                 listing_id=listing_id,
-                payload={"provider": "openai", "model": self.model, "purpose": purpose,
+                payload={"provider": "openai", "model": self.model, "purpose": purpose, "step": step,
                          "listing_id": listing_id, "media_id": media_id, "images": 0},
             ))
-        key = get_secret(VISION_KEY, self._settings)
-        if not key or not (user_text or "").strip():
-            return None
         try:
             from openai import OpenAI
 
@@ -181,7 +180,7 @@ class OpenAIVisionProvider:
             messages.append({"role": "user", "content": user_text})
             client = OpenAI(api_key=key, timeout=120.0, max_retries=1)   # bounded (freeze fix)
             resp = client.chat.completions.create(model=self.model, messages=messages)
-            _record_openai_usage(repo, "vision-caption", self.model, resp, purpose, listing_id, 0, self._settings)
+            _record_openai_usage(repo, step, self.model, resp, purpose, listing_id, 0, self._settings)
             return (resp.choices[0].message.content or "").strip() or None
         except Exception:
             return None

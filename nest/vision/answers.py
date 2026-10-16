@@ -48,9 +48,19 @@ def _photos(per_image):
     return out
 
 
-def _proposal(value, state, reason, hits):
-    return {"value": value, "state": state, "reason": reason,
-            "media_ids": [h[0] for h in hits], "cues": [h[1] for h in hits if h[1]]}
+def _proposal(value, state, reason, hits, dissent=()):
+    """One field proposal. ``media_ids`` / ``cues`` are the supporting photos (each once); ``dissent``
+    lists photos that point the other way, so a reviewer sees them before approving."""
+    ids, cues = [], []
+    for mid, cue in hits:
+        if mid not in ids:
+            ids.append(mid)
+        if cue and cue not in cues:
+            cues.append(cue)
+    out = {"value": value, "state": state, "reason": reason, "media_ids": ids, "cues": cues}
+    if dissent:
+        out["dissent"] = [{"media_id": mid, "cue": cue} for mid, cue in dissent]
+    return out
 
 
 def _presence(photos, question, rooms):
@@ -130,11 +140,14 @@ def _light(photos, out, light_info):
         state = "fill" if LIGHT_AUTOFILL else "hold"
         reason = "living areas read bright" + ("" if LIGHT_AUTOFILL else
                                                " — held until the light rule is re-confirmed (§3.10)")
-        hits = [(v["media_id"], v["cue"]) for v in votes if v["value"] > 0]   # cite only the support
-        out["good_light"] = _proposal(True, state, reason, hits)
+        hits = [(v["media_id"], v["cue"]) for v in votes if v["value"] > 0]   # cite only the support...
+        against = [(v["media_id"], v["cue"]) for v in votes if v["value"] < 0]   # ...and show the dissent
+        out["good_light"] = _proposal(True, state, reason, hits, against)
     elif unit_score <= -LIGHT_THRESHOLD and score <= -LIGHT_THRESHOLD:
         hits = [(v["media_id"], v["cue"]) for v in votes if v["value"] < 0]
-        out["good_light"] = _proposal(False, "hold", "living areas read dim — the dim side is untested (D4)", hits)
+        against = [(v["media_id"], v["cue"]) for v in votes if v["value"] > 0]
+        out["good_light"] = _proposal(False, "hold", "living areas read dim — the dim side is untested (D4)", hits,
+                                      against)
 
 
 def _ground_floor(photos, out, conflicts):
@@ -154,16 +167,19 @@ def _ground_floor(photos, out, conflicts):
             calm.append((mid, scue))
     if ground and upper:
         conflicts["ground_floor_busy_street"] = {"reason": "photos disagree on the unit's floor",
-                                                 "media_ids": [h[0] for h in ground + upper]}
-    elif busy and calm:
+                                                 "media_ids": sorted({h[0] for h in ground + upper})}
+    elif upper:                                   # not a ground floor: the street cannot make it one
+        out["ground_floor_busy_street"] = _proposal(False, "hold", "not a ground-floor unit "
+                                                    "(a floor read from photos is weak)", upper)
+    elif ground and busy and calm:
         conflicts["ground_floor_busy_street"] = {"reason": "photos disagree on the street",
-                                                 "media_ids": [h[0] for h in busy + calm]}
+                                                 "media_ids": sorted({h[0] for h in busy + calm})}
     elif ground and busy:
         out["ground_floor_busy_street"] = _proposal(True, "hold", "a ground-floor unit on a busy street "
                                                     "(deal-breaker, D5)", ground + busy)
-    elif upper or (ground and calm):
-        out["ground_floor_busy_street"] = _proposal(False, "hold", "not a ground floor on a busy street "
-                                                    "(a floor read from photos is weak)", upper + calm)
+    elif ground and calm:
+        out["ground_floor_busy_street"] = _proposal(False, "hold", "a ground-floor unit, not on a busy street "
+                                                    "(a floor read from photos is weak)", ground + calm)
 
 
 def aggregate(per_image):

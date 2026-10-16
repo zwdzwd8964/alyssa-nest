@@ -82,7 +82,7 @@ class FakeQA:
             return {"photos": [dict(self.photo_payload, photo_index=i) for i in range(len(image_paths))]}
         return json.loads(json.dumps(self.photo_payload))
 
-    def complete_text(self, repo, purpose, system, user_text, listing_id=None, media_id=None):
+    def complete_text(self, repo, purpose, system, user_text, listing_id=None, media_id=None, step=None):
         self.calls.append(("text", 0))
         return self.text
 
@@ -166,9 +166,10 @@ def test_classes_rooms_and_raw_only():
     assert qa.normalize(photo("spaceship"))["parse_status"] == "raw_only"   # unknown class: retried, not guessed
     assert qa.normalize(photo("unclear"))["room_type"] == "unclear"
     assert qa.normalize(photo("common_area", "sauna"))["room_type"] == "common_area:other_common"
-    bad_room = qa.normalize(photo("unit_room", "garage", {"dishwasher": "present", "room_in_full": "unclear"}))
-    assert bad_room["room_type"] == "unit_room"
-    assert "dishwasher" not in qa.answers_of(bad_room)                 # a kitchen question needs a kitchen
+    for room in ("garage", "none", ""):                                  # a unit room that is no unit room
+        bad = qa.normalize(photo("unit_room", room, {"residential_washer_or_dryer": "present"}))
+        assert bad["room_type"] == "unclear" and "laundry" not in _agg(bad)["proposals"]
+    assert qa.normalize(photo("common_area", "kitchen", {"elevator": "present"}))["room_type"] == "unclear"
     for c in ("render", "graphic_or_map", "unclear", "floor_plan"):
         assert qa.applicable(c, "") == []                               # they can never vote
     assert qa.parse_room_type("unit_room:kitchen") == ("unit_room", "kitchen")
@@ -233,7 +234,7 @@ def test_laundry_in_unit_beats_shared_and_never_none():
     assert "laundry" not in _agg(no_wd)["proposals"]
     # a shared laundry room the reader filed as a unit room is the §1 failure: the class decides
     misfiled = res("unit_room", "other", {"residential_washer_or_dryer": "present"})
-    assert misfiled["room_type"] == "unit_room"
+    assert misfiled["room_type"] == "unclear" and "laundry" not in _agg(misfiled)["proposals"]
 
 
 def test_elevator_only_from_a_common_area_and_never_walkup():
@@ -351,13 +352,14 @@ def test_triage_first_fails_closed_when_the_question_call_fails(repo, tmp_path):
 def test_whole_listing_labels_every_image_and_checks_that_only_demote(repo, tmp_path):
     lid, ids = _listing_with_photos(repo, tmp_path, 3)
     eng = get_vision_engine("vision_qa_listing_v1")
-    reject = {"class_ok": True, "verdicts": [{"question": "dishwasher", "confirmed": False, "cue": "a cabinet"}]}
+    reject = {"class_ok": True, "room_ok": True,
+              "verdicts": [{"question": "dishwasher", "confirmed": False, "cue": "a cabinet"}]}
     fake = FakeQA(verdict=reject)
     out = eng.analyze_media_batch(fake, repo, _media(repo, lid))
     assert fake.calls[0] == ("listing", 3) and [s for s, _ in fake.calls[1:]] == ["check"] * 3
     assert fake.labels[0] == ["PHOTO 0", "PHOTO 1", "PHOTO 2"]           # the index the model sees
     assert all(qa.answers_of(r)["dishwasher"] == "not_in_view" for r in out)
-    wrong_room = FakeQA(verdict={"class_ok": False, "verdicts": []})
+    wrong_room = FakeQA(verdict={"class_ok": False, "room_ok": True, "verdicts": []})
     out = eng.analyze_media_batch(wrong_room, repo, _media(repo, lid))
     assert all(r["room_type"] == "unclear" and r["features"] == [] for r in out)
     failed = FakeQA(verdict=None)                                        # a failed check: retried later
@@ -367,7 +369,7 @@ def test_whole_listing_labels_every_image_and_checks_that_only_demote(repo, tmp_
 
 def test_whole_listing_retry_still_reads_the_whole_listing(repo, tmp_path):
     lid, ids = _listing_with_photos(repo, tmp_path, 3)
-    fake = FakeQA(verdict={"class_ok": True, "verdicts": [{"question": q, "confirmed": True, "cue": ""}
+    fake = FakeQA(verdict={"class_ok": True, "room_ok": True, "verdicts": [{"question": q, "confirmed": True, "cue": ""}
                                                           for q in qa.FILL_QUESTIONS]})
     one = [m for m in _media(repo, lid) if m["id"] == ids[2]]
     out = get_vision_engine("vision_qa_listing_v1").analyze_media_batch(fake, repo, one)
@@ -380,32 +382,43 @@ def test_refuter_can_only_demote_and_fails_closed(repo, tmp_path):
     lid, _ = _listing_with_photos(repo, tmp_path, 1)
     m = _media(repo, lid)[0]
     eng = get_vision_engine("vision_qa_refute_v1")
-    misfiled_laundry = photo("unit_room", "other", {"residential_washer_or_dryer": "present"})
-    fake = FakeQA(photo_payload=misfiled_laundry, verdict={"class_ok": False, "verdicts": []})
+    misfiled_laundry = photo("unit_room", "hall_or_closet", {"residential_washer_or_dryer": "present"})
+    fake = FakeQA(photo_payload=misfiled_laundry, verdict={"class_ok": False, "room_ok": True, "verdicts": []})
     r = eng.analyze_media(fake, repo, m)
     assert [s for s, _ in fake.calls] == ["propose", "refute"]
     assert r["room_type"] == "unclear" and "laundry" not in _agg(r)["proposals"]
-    adder = FakeQA(verdict={"class_ok": True, "verdicts": [
+    adder = FakeQA(verdict={"class_ok": True, "room_ok": True, "verdicts": [
         {"question": "elevator", "confirmed": True, "cue": "invented"}]})
     r = eng.analyze_media(adder, repo, m)
     assert "elevator" not in qa.answers_of(r)                             # confirming an unasked q adds nothing
     assert qa.answers_of(r)["dishwasher"] == "not_in_view"                # an unruled claim is demoted
     assert eng.analyze_media(FakeQA(verdict=None), repo, m)["parse_status"] == "raw_only"
     assert eng.analyze_media(FakeQA(verdict={"verdicts": []}), repo, m)["parse_status"] == "raw_only"
+    assert eng.analyze_media(FakeQA(verdict={"class_ok": True, "verdicts": []}), repo, m)["parse_status"] == "raw_only"
+    wrong_room = eng.analyze_media(FakeQA(verdict={"class_ok": True, "room_ok": False, "verdicts": []}), repo, m)
+    assert wrong_room["room_type"] == "unclear" and "room not confirmed" in wrong_room["caption"]
+    both = FakeQA(verdict={"class_ok": True, "room_ok": True, "verdicts": [
+        {"question": "dishwasher", "confirmed": True, "cue": ""}, {"question": "dishwasher", "confirmed": False, "cue": "no"}]})
+    assert qa.answers_of(eng.analyze_media(both, repo, m))["dishwasher"] == "not_in_view"   # yes AND no is not yes
 
 
 @pytest.mark.parametrize("verdict", [
-    {"class_ok": True, "verdicts": [{"question": q, "confirmed": True, "cue": ""} for q in qa.QUESTION_ORDER]},
-    {"class_ok": True, "verdicts": [{"question": q, "confirmed": False, "cue": ""} for q in qa.QUESTION_ORDER]},
-    {"class_ok": True, "verdicts": []},
-    {"class_ok": False, "verdicts": [{"question": "dishwasher", "confirmed": True, "cue": ""}]},
-    {"class_ok": True, "verdicts": [{"question": "elevator", "confirmed": True, "cue": ""}],
+    {"class_ok": True, "room_ok": True, "verdicts": [{"question": q, "confirmed": True, "cue": ""} for q in qa.QUESTION_ORDER]},
+    {"class_ok": True, "room_ok": True, "verdicts": [{"question": q, "confirmed": False, "cue": ""} for q in qa.QUESTION_ORDER]},
+    {"class_ok": True, "room_ok": True, "verdicts": []},
+    {"class_ok": False, "room_ok": True, "verdicts": [{"question": "dishwasher", "confirmed": True, "cue": ""}]},
+    {"class_ok": True, "room_ok": False, "verdicts": [{"question": "dishwasher", "confirmed": True, "cue": ""}]},
+    {"class_ok": True, "room_ok": True, "verdicts": [{"question": "elevator", "confirmed": True, "cue": ""}],
      "answers": [{"question": "elevator", "answer": "present"}], "photo_class": "common_area"},
-    {"class_ok": "yes", "verdicts": []},
+    {"class_ok": "yes", "room_ok": True, "verdicts": []},
+    {"class_ok": True, "verdicts": []},
     None,
 ])
 @pytest.mark.parametrize("first", [
     KITCHEN_DW,
+    # a first pass that leaves applicable fill questions UNANSWERED: a verifier confirming them must add nothing
+    photo("unit_room", "studio_main", {"dishwasher": "present"}),
+    photo("unit_room", "kitchen", {"room_in_full": "most_of_room"}),
     photo("unit_room", "bedroom", {"room_in_full": "most_of_room", "bedroom_window": "absent",
                                    "residential_washer_or_dryer": "not_in_view"}),
     SHARED_LAUNDRY,
@@ -435,13 +448,22 @@ def test_ledger_reuse_settles_only_what_the_text_states(repo, tmp_path):
                       "confidence": 0.9, "cue": "left of the sink"}], "red_flags": [], "parse_status": "analyzed"})
     conn.close()
     eng = get_vision_engine("vision_qa_ledger_v1")
+    shared = photo("common_area", "laundry_room", {"shared_laundry": "present", "elevator": "present"})
+    fake = FakeQA(text=json.dumps(shared))
+    r = eng.analyze_media(fake, repo, m)
+    assert [s for s, _ in fake.calls] == ["text"]                        # every question was a stated presence
+    assert qa.answers_of(r) == {"shared_laundry": "present", "elevator": "present"}
+    assert all(f["cue"].startswith("from the Ledger evidence") and f["basis"] == "inferred" for f in r["features"])
+    assert "read from the Ledger evidence, not the photo" in r["caption"]   # disclosed as text-only
+    # a judgment (room_in_full) is never settled by text, even when every presence is
     all_present = photo("unit_room", "kitchen", {"room_in_full": "most_of_room", "dishwasher": "present",
                                                  "residential_washer_or_dryer": "present"})
     fake = FakeQA(text=json.dumps(all_present))
+    fake.photo_payload = {"answers": [{"question": "room_in_full", "answer": "part_of_room", "cue": "px",
+                                       "confidence": "probable"}]}
     r = eng.analyze_media(fake, repo, m)
-    assert [s for s, _ in fake.calls] == ["text"]                        # no image left the machine
-    assert qa.answers_of(r)["dishwasher"] == "present"
-    assert all(f["cue"].startswith("from the Ledger evidence") and f["basis"] == "inferred" for f in r["features"])
+    assert [s for s, _ in fake.calls] == ["text", "vision"] and qa.answers_of(r)["room_in_full"] == "part_of_room"
+    assert "not the photo" not in r["caption"]
     # "not in view" from a reader that never saw the photo settles nothing: the photo is asked
     partly = photo("unit_room", "kitchen", {"room_in_full": "most_of_room", "dishwasher": "present",
                                             "residential_washer_or_dryer": "not_in_view"})
@@ -594,7 +616,7 @@ def test_score_gold_counts_false_presence_and_unsupported_absence():
             2: {"photo_class": "unit_room", "room": "kitchen",
                 "answers": {"room_in_full": "part_of_room", "dishwasher": "not_in_view",
                             "residential_washer_or_dryer": "not_in_view"}}}
-    results = {1: res("unit_room", "other", {"residential_washer_or_dryer": "present"}, 1),   # the §1 failure
+    results = {1: res("unit_room", "hall_or_closet", {"residential_washer_or_dryer": "present"}, 1),   # the §1 failure
                2: res("unit_room", "kitchen", {"room_in_full": "most_of_room", "dishwasher": "absent"}, 2)}
     s = qa_eval.score_gold(gold, results, focus={1})
     assert s["read"] == 2 and s["class_accuracy"] == 0.5 and s["focus_class_ok"] == "0 of 1"
@@ -680,12 +702,14 @@ def test_the_table_shows_coverage_and_keeps_fills_and_holds_apart():
     row = {"engine": "e", "coverage": {"photos": 10, "analyzed": 7, "raw_only": 3, "text_only": 0},
            "gold": {"read": 3, "photos": 4, "class_accuracy": 1.0, "class_ok": 3, "focus_class_ok": "1 of 1",
                     "present_precision": 0.5, "present_ok": 1, "present_answers": 2, "present_recall": 1.0,
-                    "present_found": 1, "gold_present": 1, "unsupported_absent": 0, "answer_accuracy": 0.9},
+                    "present_found": 1, "gold_present": 1, "unsupported_absent": 0, "answer_accuracy": 0.9,
+                    "answers_ok": 9, "answers_scored": 10},
            "listings": {"fields": {"dishwasher": {"fill": 1, "hold": 2, "conflicts": 0}}},
            "cost": {"calls": 9, "usd": 0.04}, "fills": 1, "fills_on_unknown": 1, "fills_agree": "0 of 0",
            "holds": 2, "holds_agree": "1 of 2", "conflicts": 0, "usd_per_listing": 0.002}
     md = qa_eval.render_markdown([row])
-    assert "| 7/10 | 3/4 |" in md and "0.5 (1/2)" in md and "| 1 (1) | 0 of 0 | 2 (1 of 2) |" in md
+    assert "| 7/10 | 3/4 (incomplete) |" in md and "0.5 (1/2)" in md and "0.9 (9/10)" in md
+    assert "| 1 (1) | 0 of 0 | 2 (1 of 2) |" in md
     assert "| e | 1 / 2 / 0 |" in md
 
 
@@ -716,12 +740,263 @@ def test_prepare_copies_through_a_path_with_a_hash(repo, tmp_path):
     mod = _runner()
     src = tmp_path / "src #1" / "nest.db"
     src.parent.mkdir()
-    sqlite3.connect(str(config.DB_PATH)).backup(sqlite3.connect(str(src)))
     repo.add_listing(Listing(address="X", rent=1))
-    con = sqlite3.connect(str(src))
-    sqlite3.connect(str(config.DB_PATH)).backup(con)
+    live, con = sqlite3.connect(str(config.DB_PATH)), sqlite3.connect(str(src))
+    live.backup(con)
+    live.close()
     con.close()
     out = tmp_path / "copy #2.db"
     mod.cmd_prepare(argparse.Namespace(source=str(src), db=str(out)))
-    assert sqlite3.connect(str(out)).execute("SELECT COUNT(*) FROM listings").fetchone()[0] == 1
+    check = sqlite3.connect(str(out))
+    try:
+        assert check.execute("SELECT COUNT(*) FROM listings").fetchone()[0] == 1
+    finally:
+        check.close()
     assert not (tmp_path / "src ").exists()                              # no stray truncated-path file
+    with pytest.raises(SystemExit):                                      # a source with no listings: nothing kept
+        empty = tmp_path / "empty.db"
+        sqlite3.connect(str(empty)).execute("CREATE TABLE listings (id INTEGER)").connection.close()
+        mod.cmd_prepare(argparse.Namespace(source=str(empty), db=str(tmp_path / "copy3.db")))
+    assert not (tmp_path / "copy3.db").exists()
+
+
+# --- review round 2: the residuals and the new findings ------------------------------------------------
+
+
+def test_whole_listing_maps_each_index_to_its_own_photo(repo, tmp_path):
+    lid, ids = _listing_with_photos(repo, tmp_path, 3)
+
+    class Shuffled(FakeQA):
+        def complete_vision(self, repo, purpose, image_paths, *a, **k):
+            super().complete_vision(repo, purpose, image_paths, *a, **k)
+            if purpose.endswith(":listing"):          # out of order, each index a different room
+                rooms = {0: "kitchen", 1: "bathroom", 2: "bedroom"}
+                return {"photos": [dict(photo("unit_room", rooms[i], {"room_in_full": "part_of_room"}), photo_index=i)
+                                   for i in (2, 0, 1)]}
+            return {"class_ok": True, "room_ok": True, "verdicts": []}
+
+    out = get_vision_engine("vision_qa_listing_v1").analyze_media_batch(Shuffled(), repo, _media(repo, lid))
+    assert [r["room_type"] for r in out] == ["unit_room:kitchen", "unit_room:bathroom", "unit_room:bedroom"]
+
+
+@pytest.mark.parametrize("indices", [(1, 2, 3), (0, 1), (0, 0, 1, 2), (0, 1, 7)])
+def test_whole_listing_refuses_a_shifted_partial_or_duplicated_index_set(repo, tmp_path, indices):
+    lid, ids = _listing_with_photos(repo, tmp_path, 3)
+
+    class Bad(FakeQA):
+        def complete_vision(self, repo, purpose, image_paths, *a, **k):
+            super().complete_vision(repo, purpose, image_paths, *a, **k)
+            if purpose.endswith(":listing"):
+                return {"photos": [dict(KITCHEN_DW, photo_index=i) for i in indices]}
+            return {"class_ok": True, "room_ok": True, "verdicts": []}
+
+    out = get_vision_engine("vision_qa_listing_v1").analyze_media_batch(Bad(), repo, _media(repo, lid))
+    assert all(r["parse_status"] == "raw_only" for r in out)            # never mis-attributed: retried
+
+
+def test_ledger_reuse_survives_a_sloppy_text_reply(repo, tmp_path):
+    lid, ids = _listing_with_photos(repo, tmp_path, 1)
+    conn = db.connect()
+    vstore.write_vision(conn, ids[0], lid, "vision_ledger_v1", "gpt-5-mini", "h", {
+        "room_type": "exterior", "caption": "a facade", "features": [], "red_flags": [], "parse_status": "analyzed"})
+    conn.close()
+    eng, m = get_vision_engine("vision_qa_ledger_v1"), _media(repo, lid)[0]
+    for text in ('{"photo_class": "exterior", "answers": "none"}',            # no room key, answers not a list
+                 '{"photo_class": "unit_room", "answers": []}',               # a unit room with no room: unsettled
+                 'not json at all'):
+        fake = FakeQA(text=text)
+        r = eng.analyze_media(fake, repo, m)                                  # no KeyError / TypeError
+        assert r["parse_status"] in ("analyzed", "raw_only")
+
+
+def test_ledger_reuse_does_not_settle_a_self_contradicting_text_reading(repo, tmp_path):
+    lid, ids = _listing_with_photos(repo, tmp_path, 1)
+    conn = db.connect()
+    vstore.write_vision(conn, ids[0], lid, "vision_ledger_v1", "gpt-5-mini", "h", {
+        "room_type": "kitchen", "caption": "k", "features": [], "red_flags": [], "parse_status": "analyzed"})
+    conn.close()
+    text = photo("unit_room", "kitchen", {"dishwasher": "present"})
+    text["answers"].append({"question": "dishwasher", "answer": "absent", "cue": "", "confidence": "guess"})
+    fake = FakeQA(text=json.dumps(text))
+    fake.photo_payload = {"answers": [{"question": "dishwasher", "answer": "not_in_view", "cue": "px",
+                                       "confidence": "probable"}]}
+    r = get_vision_engine("vision_qa_ledger_v1").analyze_media(fake, repo, _media(repo, lid)[0])
+    assert "dishwasher" in fake.users[-1]                                 # asked of the photo, not settled
+    assert qa.answers_of(r)["dishwasher"] == "not_in_view"
+    empty_cue = photo("common_area", "laundry_room", {"shared_laundry": "present", "elevator": "present"})
+    for a in empty_cue["answers"]:
+        a["cue"] = ""
+    r = get_vision_engine("vision_qa_ledger_v1").analyze_media(FakeQA(text=json.dumps(empty_cue)), repo,
+                                                                _media(repo, lid)[0])
+    assert all(f["basis"] == "inferred" for f in r["features"])         # text is never "observed"
+
+
+def test_ledger_reuse_fails_closed_when_its_photo_call_fails(repo, tmp_path):
+    lid, ids = _listing_with_photos(repo, tmp_path, 1)
+    conn = db.connect()
+    vstore.write_vision(conn, ids[0], lid, "vision_ledger_v1", "gpt-5-mini", "h", {
+        "room_type": "kitchen", "caption": "k", "features": [], "red_flags": [], "parse_status": "analyzed"})
+    conn.close()
+
+    class NoPhoto(FakeQA):
+        def complete_vision(self, *a, **k):
+            super().complete_vision(*a, **k)
+            return None
+
+    r = get_vision_engine("vision_qa_ledger_v1").analyze_media(
+        NoPhoto(text=json.dumps(photo("unit_room", "kitchen", {"dishwasher": "present"}))), repo, _media(repo, lid)[0])
+    assert r["parse_status"] == "raw_only"
+
+
+def test_light_surroundings_cannot_carry_or_flip_the_dim_side_either():
+    moderate = res("unit_room", "living_room", {"natural_light": "moderate"}, 1)
+    walls = [res("window_view", "", {"outlook": "wall_close"}, 10 + i) for i in range(8)]
+    assert "good_light" not in _agg(moderate, *walls)["proposals"]       # eight walls cannot carry "dim"
+    dim = res("unit_room", "bedroom", {"natural_light": "dim"}, 2)
+    skies = [res("window_view", "", {"outlook": "open_sky"}, 20 + i) for i in range(5)]
+    assert "good_light" not in _agg(dim, *skies)["proposals"]            # ...nor lift a dim unit
+    p = _agg(dim, res("unit_room", "living_room", {"natural_light": "bright"}, 3),            # (-3 + 1) / 4
+             res("unit_room", "living_room", {"natural_light": "dim"}, 4),
+             res("unit_room", "bedroom", {"natural_light": "dim"}, 6))["proposals"]["good_light"]
+    assert p["value"] is False and p["media_ids"] == [2, 4, 6] and p["dissent"][0]["media_id"] == 3
+
+
+def test_an_upper_floor_alone_settles_the_ground_floor_question():
+    high = res("window_view", "", {"unit_floor": "high", "street": "busy_avenue"}, 1)
+    rear = res("exterior", "", {"unit_floor": "unclear", "street": "courtyard_or_rear"}, 2)
+    p = _agg(high, rear)["proposals"]["ground_floor_busy_street"]
+    assert p["value"] is False and p["media_ids"] == [1]                 # a street dispute cannot undo it
+    one = res("exterior", "", {"unit_floor": "ground", "street": "busy_avenue"}, 5)
+    assert _agg(one)["proposals"]["ground_floor_busy_street"]["media_ids"] == [5]   # cited once
+
+
+def test_get_cached_prefers_an_analyzed_reading_over_a_failed_placeholder(repo, tmp_path):
+    lid, ids = _listing_with_photos(repo, tmp_path, 1)
+    conn = db.connect()
+    try:
+        vstore.write_vision(conn, ids[0], lid, "vision_qa_single_v1", "gpt-5-mini", "host-a", qa.normalize(KITCHEN_DW))
+        vstore.write_vision(conn, ids[0], lid, "vision_qa_single_v1", "gpt-5-mini", "host-b", qa.normalize(None))
+        got = vstore.get_cached(conn, ids[0], "vision_qa_single_v1", "gpt-5-mini", "host-b")
+    finally:
+        conn.close()
+    assert got["parse_status"] == "analyzed"                             # never re-billed for host-b
+
+
+def test_replacing_a_failed_placeholder_records_the_failure(repo, tmp_path):
+    lid, ids = _listing_with_photos(repo, tmp_path, 1)
+    conn = db.connect()
+    try:
+        vstore.write_vision(conn, ids[0], lid, "vision_qa_single_v1", "gpt-5-mini", "h", qa.normalize(None))
+        vstore.write_vision(conn, ids[0], lid, "vision_qa_single_v1", "gpt-5-mini", "h", qa.normalize(KITCHEN_DW))
+    finally:
+        conn.close()
+    events = [d for d in repo.list_decisions() if d.event_type == "vision_retry_replaced"]
+    assert len(events) == 1 and events[0].payload["media_id"] == ids[0]
+
+
+def test_the_mine_stops_when_only_failures_are_retried(repo, monkeypatch, tmp_path):
+    _listing_with_photos(repo, tmp_path, 1)
+    passes = {"n": 0}
+
+    def failing(_repo, lid, **kw):
+        passes["n"] += 1
+        assert passes["n"] < 10, "the mine kept retrying a photo that always fails"
+        return {"calls_made": 1, "fresh_analyzed": 0}
+
+    monkeypatch.setattr(vengines, "analyze_listing", failing)
+    vengines.mine_library(repo, "vision_ledger_v1", "gpt-5-mini", k=8)
+    assert passes["n"] == 1
+
+
+def test_nothing_is_logged_when_nothing_leaves_the_machine(repo):
+    from nest.vision import provider as vprovider
+    prov = vprovider.OpenAIVisionProvider({})                            # no key anywhere
+    assert prov.complete_vision(repo, "vision:t", ["x.webp"], "s", "u") is None
+    assert prov.complete_text(repo, "vision:t", "s", "u") is None
+    assert [d for d in repo.list_decisions() if d.event_type == "outbound_vision"] == []
+
+
+def test_atlas_sends_the_indices_its_prompt_promises(repo, tmp_path):
+    lid, _ = _listing_with_photos(repo, tmp_path, 2)
+    seen = {}
+
+    class Rec(FakeQA):
+        def complete_vision(self, repo, purpose, image_paths, system, user_text, schema=None, listing_id=None,
+                            media_id=None, image_labels=None):
+            if purpose.endswith(":council"):
+                seen["labels"] = image_labels
+            return None
+
+        def complete_text(self, *a, **k):
+            return None
+
+    get_vision_engine("vision_atlas_v1").analyze_media_batch(Rec(), repo, _media(repo, lid))
+    assert seen["labels"] == ["PHOTO 0", "PHOTO 1"]
+
+
+def test_the_scorer_counts_held_proposals_against_known_values(repo, tmp_path, monkeypatch):
+    lid, _ = _listing_with_photos(repo, tmp_path, 1)
+    conn = db.connect()
+    attrs = json.loads(conn.execute("SELECT attributes FROM listings WHERE id=?", (lid,)).fetchone()[0] or "{}")
+    attrs["has_bedroom_window"] = False
+    conn.execute("UPDATE listings SET attributes=? WHERE id=?", (json.dumps(attrs), lid))
+    conn.commit()
+    conn.close()
+    gone = photo("unit_room", "bedroom", {"room_in_full": "most_of_room", "bedroom_window": "absent"})
+    monkeypatch.setattr(vengines, "get_vision_provider", lambda s, model=None: FakeQA(photo_payload=gone))
+    analyze_listing(repo, lid, engine_name="vision_qa_single_v1", model="gpt-5-mini")
+    conn = db.connect()
+    try:
+        f = qa_eval.score_listings(conn, "vision_qa_single_v1", [lid])["fields"]["has_bedroom_window"]
+        rows = qa_eval.tournament_table(conn, ["vision_qa_single_v1"], {}, [lid], model="gpt-5",
+                                        versions={"vision_qa_single_v1": "3"})
+        old = qa_eval.tournament_table(conn, ["vision_qa_single_v1"], {}, [lid], versions={"vision_qa_single_v1": "1"})
+    finally:
+        conn.close()
+    assert f["hold"] == 1 and f["hold_agree"] == 1 and f["fill"] == 0
+    assert rows[0]["coverage"]["analyzed"] == 0                          # another model's rows are not scored
+    assert old[0]["coverage"]["analyzed"] == 0                           # nor an older entrant version's
+
+
+def test_gold_lines_that_skip_the_room_are_room_disputed(tmp_path):
+    f = tmp_path / "gold.jsonl"
+    f.write_text(json.dumps({"media_id": 1, "photo_class": "unit_room", "room": "bedroom",
+                             "answers": {"windows": "2"}, "skip": ["room", "outlook"]}) + "\n", encoding="utf-8")
+    g = qa_eval.load_gold(f)[1]
+    assert g["room_disputed"] is True and g["skip"] == {"outlook"}
+
+
+def test_the_runner_refuses_missing_inputs_and_stale_readings(repo, tmp_path, monkeypatch):
+    import argparse
+    from nest import config
+    mod = _runner()
+    with pytest.raises(SystemExit):
+        mod._require_db(tmp_path / "nope.db")
+    with pytest.raises(SystemExit):
+        mod.cmd_report(argparse.Namespace(db=str(config.DB_PATH), pilot="p", engines=None, model="gpt-5-mini",
+                                          gold=str(tmp_path / "missing.jsonl"), focus=None, out=None))
+    lid, ids = _listing_with_photos(repo, tmp_path, 1)
+    conn = db.connect()
+    vstore.write_vision(conn, ids[0], lid, "vision_qa_single_v1", "gpt-5-mini", "h", qa.normalize(KITCHEN_DW),
+                        engine_version="1")
+    try:
+        assert mod._stale_versions(conn, ["vision_qa_single_v1", "vision_qa_triage_v1"]) == {"vision_qa_single_v1": 1}
+    finally:
+        conn.close()
+
+
+def test_the_estimate_prices_the_whole_gallery_for_the_listing_entrant(repo, tmp_path):
+    from nest import config
+    mod = _runner()
+    lid, ids = _listing_with_photos(repo, tmp_path, 4)
+    conn = db.connect()
+    for mid in ids[:3]:                                                  # three of four already read
+        vstore.write_vision(conn, mid, lid, "vision_qa_listing_v1", "gpt-5-mini",
+                            vengines._image_hash({"id": mid, "local_path": None, "source_url": "http://x/p%d.webp" % (mid - ids[0])}),
+                            qa.normalize(KITCHEN_DW, mid), engine_version="3")
+    conn.close()
+    with db.pinned(config.DB_PATH):
+        rows, total, per_call, _ = mod._plan(["vision_qa_listing_v1", "vision_qa_single_v1"], [lid], "gpt-5-mini")
+    listing_row = rows[0]
+    assert listing_row[2] >= 1                                           # at least the unread photo is to read
+    assert listing_row[3] == pytest.approx((4 + listing_row[2] * mod.LISTING_CHECKS_PER_PHOTO) * per_call)

@@ -33,10 +33,14 @@ sys.path.insert(0, str(ROOT))
 DEFAULT_MODEL = "gpt-5-mini"
 FALLBACK_USD_PER_IMAGE_CALL = 0.0044            # the local ledger's average, 2026-10-16 (an estimate)
 # Image calls per photo, by design (§3.11). Estimates: the real bill is read back from api_usage.
-# The listing and refute entrants re-check every unit-room and common-area photo, and the Ledger entrant
-# asks the photo whatever the text evidence cannot settle, so each is close to two / one call per photo.
-CALLS_PER_PHOTO = {"vision_qa_single_v1": 1.0, "vision_qa_triage_v1": 2.0, "vision_qa_listing_v1": 1.9,
-                   "vision_qa_refute_v1": 1.9, "vision_qa_ledger_v1": 1.0}
+# Image calls per photo still to read. The refute entrant re-checks every unit-room and common-area
+# photo; the Ledger entrant asks the photo whatever the text cannot settle (in practice nearly every
+# photo) and adds one text call per photo. The whole-listing entrant is priced per listing instead: one
+# call carrying the listing's WHOLE gallery (a retry re-sends it all) plus a check per photo read.
+CALLS_PER_PHOTO = {"vision_qa_single_v1": 1.0, "vision_qa_triage_v1": 2.0, "vision_qa_refute_v1": 1.9,
+                   "vision_qa_ledger_v1": 1.0}
+LISTING_ENGINE, LISTING_CHECKS_PER_PHOTO = "vision_qa_listing_v1", 0.9
+TEXT_USD_PER_PHOTO = {"vision_qa_ledger_v1": 0.001}   # one text call over the evidence (an estimate)
 
 
 def _pilot(path):
@@ -57,17 +61,41 @@ def cmd_prepare(a):
     if Path(a.db).exists():
         raise SystemExit("refusing to overwrite %s - delete it yourself if you mean to start over" % a.db)
     Path(a.db).parent.mkdir(parents=True, exist_ok=True)
-    # as_uri() percent-encodes the path: a '#' or '?' in it can no longer cut the URI short.
-    src = sqlite3.connect(source.as_uri() + "?mode=ro", uri=True)
-    dst = sqlite3.connect(a.db)
-    src.backup(dst)
-    ok = dst.execute("PRAGMA integrity_check").fetchone()[0]
-    n = dst.execute("SELECT COUNT(*) FROM listings").fetchone()[0]
-    src.close()
-    dst.close()
+    ok, n = "not run", 0
+    try:
+        # as_uri() percent-encodes the path: a '#' or '?' in it can no longer cut the URI short.
+        src = sqlite3.connect(source.as_uri() + "?mode=ro", uri=True)
+        dst = sqlite3.connect(a.db)
+        try:
+            src.backup(dst)
+            ok = dst.execute("PRAGMA integrity_check").fetchone()[0]
+            n = dst.execute("SELECT COUNT(*) FROM listings").fetchone()[0]
+        finally:
+            src.close()
+            dst.close()
+    except sqlite3.Error as exc:
+        ok = "error: %s" % exc
     if ok != "ok" or n == 0:
-        raise SystemExit("the copy is not usable (integrity_check: %s, listings: %d)" % (ok, n))
+        Path(a.db).unlink(missing_ok=True)          # never leave a half-made copy that blocks the next try
+        raise SystemExit("the copy is not usable (integrity_check: %s, listings: %d) - nothing kept" % (ok, n))
     print("copied %s -> %s (integrity_check: ok, %d listings)" % (source, a.db, n))
+
+
+def _require_db(path):
+    if not Path(path).is_file():
+        raise SystemExit("no database at %s - run prepare first" % path)
+
+
+def _stale_versions(conn, engines):
+    """Readings in this database made by an OLDER version of an entrant: the cache would reuse them."""
+    from nest.vision.engines import get_vision_engine
+    stale = {}
+    for e in engines:
+        v = str(get_vision_engine(e).version)
+        n = conn.execute("SELECT COUNT(*) FROM media_vision WHERE engine=? AND engine_version<>?", (e, v)).fetchone()[0]
+        if n:
+            stale[e] = n
+    return stale
 
 
 def _usd_per_image_call(conn, model):
@@ -93,13 +121,21 @@ def _plan(engines, listings, model):
         per_call, priced = _usd_per_image_call(conn, model)
         rows, total = [], 0.0
         for e in engines:
-            photos = todo = 0
+            photos = todo = images = 0
             for lid in listings:
-                for m in _gallery_media(conn, lid):
-                    photos += 1
+                gallery = _gallery_media(conn, lid)
+                pending = 0
+                for m in gallery:
                     c = store.get_cached(conn, m["id"], e, model, _image_hash(m))
-                    todo += not (c and c.get("parse_status") == "analyzed")
-            usd = todo * CALLS_PER_PHOTO.get(e, 1.0) * per_call
+                    pending += not (c and c.get("parse_status") == "analyzed")
+                photos += len(gallery)
+                todo += pending
+                if e == LISTING_ENGINE and pending:
+                    images += len(gallery)            # the whole gallery goes with any photo still to read
+            if e == LISTING_ENGINE:
+                usd = (images + todo * LISTING_CHECKS_PER_PHOTO) * per_call
+            else:
+                usd = todo * CALLS_PER_PHOTO.get(e, 1.0) * per_call + todo * TEXT_USD_PER_PHOTO.get(e, 0.0)
             total += usd
             rows.append((e, photos, todo, usd))
     finally:
@@ -122,8 +158,17 @@ def _check(a):
 def cmd_estimate(a):
     from nest import db
     _check(a)
+    _require_db(a.db)
     engines = a.engines or _default_engines()
     with db.pinned(a.db):
+        conn = db.connect()
+        try:
+            stale = _stale_versions(conn, engines)
+        finally:
+            conn.close()
+        if stale:
+            raise SystemExit("this database holds readings by older versions of %s - the cache would reuse "
+                             "them; start from a fresh copy (prepare)" % stale)
         rows, total, per_call, priced = _plan(engines, _pilot(a.pilot), a.model)
     print("model %s | %.4f USD per image call (estimate; %s)" % (a.model, per_call, priced))
     for e, photos, todo, usd in rows:
@@ -178,16 +223,25 @@ def cmd_report(a):
     from nest import db
     from nest.vision import qa_eval
 
+    from nest.vision.engines import get_vision_engine
+
     _check(a)
+    _require_db(a.db)
     gold = qa_eval.load_gold(a.gold)
+    if not gold:
+        raise SystemExit("no gold labels at %s - nothing to score against" % a.gold)
     focus = set()
     if a.focus:
+        if not Path(a.focus).is_file():
+            raise SystemExit("no focus file at %s" % a.focus)
         focus = {int(r["media_id"]) for r in qa_eval.load_jsonl(a.focus) if r.get("bucket") == "laundry_disagreement"}
     engines = a.engines or _default_engines()
+    versions = {e: str(get_vision_engine(e).version) for e in engines}
     with db.pinned(a.db):
         conn = db.connect()
         try:
-            rows = qa_eval.tournament_table(conn, engines, gold, _pilot(a.pilot), focus=focus, model=a.model)
+            rows = qa_eval.tournament_table(conn, engines, gold, _pilot(a.pilot), focus=focus, model=a.model,
+                                            versions=versions)
         finally:
             conn.close()
     md = qa_eval.render_markdown(rows)

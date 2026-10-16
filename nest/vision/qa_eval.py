@@ -39,7 +39,7 @@ KNOWN_ATTR_FIELDS = ("dishwasher", "good_light", "has_bedroom_window", "ground_f
 KNOWN_COL_FIELDS = ("laundry", "walkup_or_elevator")
 # (known, photos) pairs that do not contradict each other.
 COMPATIBLE = {("laundry", "in_unit", "in_building")}
-LEDGER_CUE = "from the Ledger evidence: "
+TEXT_ONLY_MARK = "read from the Ledger evidence, not the photo"
 
 
 def load_jsonl(path):
@@ -62,11 +62,13 @@ def load_gold(path):
     gold = {}
     for g in load_jsonl(path):
         room = g.get("room") or ""
+        skip = set(g.get("skip") or [])
         gold[int(g["media_id"])] = {"photo_class": g.get("photo_class") or "unclear",
                                     "room": "" if room == qa.NO_ROOM else room,
                                     "answers": dict(g.get("answers") or {}),
-                                    "skip": set(g.get("skip") or []),
-                                    "room_disputed": bool(g.get("room_disputed"))}
+                                    "skip": skip - {"room", "photo_class"},
+                                    # skipping the room (or the class) is a disputed room: only shared answers count
+                                    "room_disputed": bool(g.get("room_disputed")) or bool(skip & {"room", "photo_class"})}
     return gold
 
 
@@ -75,12 +77,16 @@ def _in(column, ids):
     return " AND %s IN (%s)" % (column, ",".join("?" * len(ids))), ids
 
 
-def latest_results(conn, engine, media_ids=None, listing_ids=None, model=None):
-    """{media_id: normalized result} — the newest row per photo for this engine (and model)."""
+def latest_results(conn, engine, media_ids=None, listing_ids=None, model=None, engine_version=None):
+    """{media_id: normalized result} — the newest row per photo for this engine (and model, and engine
+    version: a reading from an older version of the entrant is not the entrant being scored)."""
     sql, args = "SELECT * FROM media_vision WHERE engine=?", [engine]
     if model:
         sql += " AND model=?"
         args.append(model)
+    if engine_version is not None:
+        sql += " AND engine_version=?"
+        args.append(str(engine_version))
     if media_ids is not None:
         s, a = _in("media_id", media_ids)
         sql, args = sql + s, args + a
@@ -145,7 +151,8 @@ def score_gold(gold, results, focus=()):
         "present_recall": _ratio(gold_pres_found, gold_pres), "gold_present": gold_pres,
         "present_found": gold_pres_found,
         "unsupported_absent": len(unsupported_absent),
-        "answer_accuracy": _ratio(ans_ok, ans_total), "answers_scored": ans_total,
+        "answer_accuracy": _ratio(ans_ok, ans_total), "answers_scored": ans_total, "answers_ok": ans_ok,
+        "class_accuracy_strict": _ratio(class_ok, n),   # an unread gold photo counts as a miss
         "false_present": false_present, "unsupported_absent_items": unsupported_absent,
     }
 
@@ -172,8 +179,8 @@ def pilot_coverage(conn, results, listing_ids):
     total = conn.execute("SELECT COUNT(*) FROM listing_media WHERE " + readable_gallery() + s, args).fetchone()[0]
     analyzed = sum(1 for r in results.values() if r.get("parse_status") == "analyzed")
     raw_only = sum(1 for r in results.values() if r.get("parse_status") == "raw_only")
-    text_only = sum(1 for r in results.values() if r.get("parse_status") == "analyzed" and r.get("features")
-                    and all((f.get("cue") or "").startswith(LEDGER_CUE) for f in r["features"]))
+    text_only = sum(1 for r in results.values() if r.get("parse_status") == "analyzed"
+                    and TEXT_ONLY_MARK in (r.get("caption") or ""))
     return {"photos": total, "analyzed": analyzed, "raw_only": raw_only, "text_only": text_only}
 
 
@@ -212,24 +219,34 @@ def score_listings(conn, engine, listing_ids, model=None, results=None):
 
 
 def engine_cost(conn, engine, model=None, listing_ids=None):
-    sql, args = ("SELECT COUNT(*) calls, COALESCE(SUM(images),0) images, COALESCE(SUM(estimated_cost),0) usd "
-                 "FROM api_usage WHERE purpose LIKE ?"), ["vision:%s%%" % engine]
+    """Calls and estimated dollars for one entrant, with a breakdown by step (the purpose suffix:
+    text, vision, check, refute, ...) so a text call is never hidden inside an image bill."""
+    where, args = "purpose LIKE ?", ["vision:%s%%" % engine]
     if model:
-        sql += " AND model=?"
+        where += " AND model=?"
         args.append(model)
     if listing_ids is not None:
         s, a = _in("listing_id", listing_ids)
-        sql, args = sql + s, args + a
-    row = conn.execute(sql, args).fetchone()
-    return {"calls": row["calls"], "images": row["images"], "usd": round(row["usd"] or 0.0, 4)}
+        where, args = where + s, args + a
+    row = conn.execute("SELECT COUNT(*) calls, COALESCE(SUM(images),0) images, COALESCE(SUM(estimated_cost),0) usd "
+                       "FROM api_usage WHERE " + where, args).fetchone()
+    by_step = {}
+    for r in conn.execute("SELECT purpose, COUNT(*) n, COALESCE(SUM(estimated_cost),0) usd FROM api_usage WHERE "
+                          + where + " GROUP BY purpose", args):
+        step = r["purpose"][len("vision:%s" % engine):].lstrip(":") or "single"
+        by_step[step] = {"calls": r["n"], "usd": round(r["usd"] or 0.0, 4)}
+    return {"calls": row["calls"], "images": row["images"], "usd": round(row["usd"] or 0.0, 4), "by_step": by_step}
 
 
-def tournament_table(conn, engines, gold, listing_ids, focus=(), model=None):
-    """Every entrant's scores, one dict per engine — the table the Human picks the survivor from."""
+def tournament_table(conn, engines, gold, listing_ids, focus=(), model=None, versions=None):
+    """Every entrant's scores, one dict per engine — the table the Human picks the survivor from.
+    ``versions`` ({engine: engine_version}) restricts every entrant to readings by its current version."""
     rows = []
     for e in engines:
-        pilot = latest_results(conn, e, listing_ids=listing_ids, model=model)
-        g = score_gold(gold, latest_results(conn, e, media_ids=gold.keys(), model=model), focus=focus)
+        v = (versions or {}).get(e)
+        pilot = latest_results(conn, e, listing_ids=listing_ids, model=model, engine_version=v)
+        g = score_gold(gold, latest_results(conn, e, media_ids=gold.keys(), model=model, engine_version=v),
+                       focus=focus)
         lv = score_listings(conn, e, listing_ids, model=model, results=pilot)
         cost = engine_cost(conn, e, model=model, listing_ids=listing_ids)
         f = lv["fields"].values()
@@ -257,11 +274,13 @@ def render_markdown(rows):
     for r in rows:
         g, cv = r["gold"], r["coverage"]
         read = "%d/%d" % (cv["analyzed"], cv["photos"]) + (" (%d text-only)" % cv["text_only"] if cv["text_only"] else "")
-        lines.append("| %s | %s | %d/%d | %s | %s | %s | %s | %d | %s | %d (%d) | %s | %d (%s) | %d | %d | %.3f | %.4f |" % (
-            r["engine"], read, g["read"], g["photos"], _rate(g["class_accuracy"], g["class_ok"], g["read"]),
+        gold_read = "%d/%d" % (g["read"], g["photos"]) + (" (incomplete)" if g["read"] < g["photos"] else "")
+        lines.append("| %s | %s | %s | %s | %s | %s | %s | %d | %s | %d (%d) | %s | %d (%s) | %d | %d | %.3f | %.4f |" % (
+            r["engine"], read, gold_read, _rate(g["class_accuracy"], g["class_ok"], g["read"]),
             g["focus_class_ok"], _rate(g["present_precision"], g["present_ok"], g["present_answers"]),
             _rate(g["present_recall"], g["present_found"], g["gold_present"]),
-            g["unsupported_absent"], g["answer_accuracy"], r["fills"], r["fills_on_unknown"], r["fills_agree"],
+            g["unsupported_absent"], _rate(g["answer_accuracy"], g["answers_ok"], g["answers_scored"]),
+            r["fills"], r["fills_on_unknown"], r["fills_agree"],
             r["holds"], r["holds_agree"], r["conflicts"], r["cost"]["calls"], r["cost"]["usd"], r["usd_per_listing"]))
     out = head + "\n".join(lines) + "\n\nPer field (fills / holds / conflicts):\n\n"
     fields = sorted({f for r in rows for f in r["listings"]["fields"]})

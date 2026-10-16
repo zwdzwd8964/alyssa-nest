@@ -7,10 +7,11 @@ preferred but NOT required part of the key, because it is HOST-DEPENDENT (see ge
 Each image is analyzed once per engine+model and a re-run reuses it (cost + determinism).
 Additive + append-only (I6): a re-analysis mints a new row; nothing is trimmed. One exception, by
 design (G20): a ``raw_only`` row is a placeholder for a FAILED read, not a reading, and a successful
-retry replaces it in place (the cache key is UNIQUE). The failed attempt itself is never lost — it stays
-in ``decision_log`` as the ``outbound_vision`` event logged at send time. The row keeps its id, so "the
-highest id is the newest reading" still holds for every other row of that photo. The listing profile in
-attributes is a REBUILDABLE rollup.
+retry replaces it in place (the cache key is UNIQUE). The failure is never lost: a
+``vision_retry_replaced`` event is appended to ``decision_log`` before the placeholder is replaced. The row
+keeps its id, so a reader that takes "the highest id" across several models or hashes of one photo can
+see an older reading first; readers that need one model's newest reading filter by model. The listing
+profile in attributes is a REBUILDABLE rollup.
 """
 from __future__ import annotations
 
@@ -48,18 +49,23 @@ def get_cached(conn, media_id, engine, model, content_hash):
     row — the image under a media_id does not change. A forced re-analysis is still available via
     ``use_cache=False``.
     """
-    row = conn.execute(
+    exact = conn.execute(
         "SELECT * FROM media_vision WHERE media_id=? AND engine=? AND model=? AND content_hash=? "
         "ORDER BY id DESC LIMIT 1",
         (media_id, engine, model, content_hash or ""),
     ).fetchone()
-    if row is None:                                  # host-independent fallback (never re-bill)
-        row = conn.execute(
-            "SELECT * FROM media_vision WHERE media_id=? AND engine=? AND model=? "
-            "AND parse_status='analyzed' ORDER BY id DESC LIMIT 1",
-            (media_id, engine, model),
-        ).fetchone()
-    return row_to_result(row) if row else None
+    if exact is not None and exact["parse_status"] == "analyzed":
+        return row_to_result(exact)
+    # host-independent fallback (never re-bill) — an ANALYZED reading under another host's hash wins
+    # over a failed placeholder under this host's hash (G20 review: the placeholder used to hide it)
+    row = conn.execute(
+        "SELECT * FROM media_vision WHERE media_id=? AND engine=? AND model=? "
+        "AND parse_status='analyzed' ORDER BY id DESC LIMIT 1",
+        (media_id, engine, model),
+    ).fetchone()
+    if row is not None:
+        return row_to_result(row)
+    return row_to_result(exact) if exact else None
 
 
 def row_to_result(row):
@@ -109,6 +115,17 @@ def write_vision(conn, media_id, listing_id, engine, model, content_hash, result
         "SELECT id FROM media_vision WHERE media_id=? AND engine=? AND model=? AND content_hash=? "
         "AND parse_status='raw_only'", (media_id, engine, model, content_hash or "")).fetchone()
     if placeholder is not None:
+        # The failure is recorded for good before its placeholder is replaced (I6): the send-time
+        # outbound_vision events look the same for failed and successful calls, so without this event
+        # nothing would show that this photo's first read failed.
+        conn.execute(
+            "INSERT INTO decision_log (event_type, summary, listing_id, payload, created_at) VALUES (?,?,?,?,?)",
+            ("vision_retry_replaced",
+             "A failed photo read (media %s, %s / %s) was retried successfully; the failure placeholder was "
+             "replaced by the reading." % (media_id, engine, model), listing_id,
+             json.dumps({"media_id": media_id, "engine": engine, "model": model,
+                         "media_vision_id": placeholder["id"], "replaced": "raw_only",
+                         "engine_version": engine_version}), now))
         conn.execute(
             "UPDATE media_vision SET listing_id=?, room_type=?, caption=?, features_json=?, appeal=?, "
             "appeal_cues=?, parse_status='analyzed', engine_version=?, analyzed_at=? WHERE id=?",

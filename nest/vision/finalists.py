@@ -284,7 +284,9 @@ class AtlasVisionEngine(VisionEngine):
                       '"confidence","cue"}]}], "conflicts":[str]}. Cover all photos by index.')
         batch = provider.complete_vision(repo, f"vision:{self.name}:council", paths,
                                          _ATLAS_SYS, atlas_user, None,
-                                         listing_id=idx_media[0].get("listing_id"))
+                                         listing_id=idx_media[0].get("listing_id"),
+                                         # the prompt says each image is preceded by its index: send it
+                                         image_labels=[f"PHOTO {i}" for i in range(len(paths))])
         photos = (batch.get("photos") if isinstance(batch, dict) else None) or []
         by_index = {p.get("photo_index"): p for p in photos if isinstance(p, dict)}
 

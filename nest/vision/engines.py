@@ -174,6 +174,10 @@ def mine_library(repo, engine_name, model, k=8, cancel=None, progress=None, opts
 
     ``new_pass(total)`` (optional) re-baselines the progress bar each pass, because the scope grows
     as captures land.
+
+    A pass that makes calls but stores no NEW analyzed reading also ends the run (G20 review): a photo
+    that fails every time (a dead CDN url, a rejected image) is retried each pass as a cache miss, so
+    "no calls" alone never arrived and the mine billed that photo forever.
     """
     done = 0
     while True:
@@ -190,16 +194,19 @@ def mine_library(repo, engine_name, model, k=8, cancel=None, progress=None, opts
         if new_pass is not None:
             new_pass(survivors)                      # progress is per-pass, not cumulative
 
-        calls = 0
+        calls = fresh = 0
         for lid in listing_ids:
             if cancel is not None and cancel.is_set():
                 return done
             res = analyze_listing(repo, lid, engine_name=engine_name, model=model, prefilter_k=k,
-                                  prefilter_opts=opts, cancel=cancel, progress=progress)
-            calls += (res or {}).get("calls_made", 0)
+                                  prefilter_opts=opts, cancel=cancel, progress=progress) or {}
+            calls += res.get("calls_made", 0)
+            fresh += res.get("fresh_analyzed", res.get("calls_made", 0))
             done += 1
 
         if calls == 0:                               # drained + nothing new landed -> finished
+            return done
+        if fresh == 0:                               # only failures were retried -> stop, do not loop
             return done
 
 
@@ -276,7 +283,7 @@ def analyze_listing(repo, listing_id, engine_name=None, model=None, use_cache=Tr
                 if progress is not None:
                     progress(1)
 
-        per_image = []
+        per_image, fresh_analyzed = [], 0
         for m in media:
             res = _hit(m["id"])
             if res is None:
@@ -286,6 +293,7 @@ def analyze_listing(repo, listing_id, engine_name=None, model=None, use_cache=Tr
                                              "features": [], "red_flags": [], "room_type": "", "caption": ""}
                 res = store.write_vision(conn, m["id"], listing_id, engine.name, model,
                                          hashes[m["id"]], res, engine_version=engine.version) or res
+                fresh_analyzed += res.get("parse_status") == "analyzed"
             per_image.append(res)
 
         profile = engine.rollup(per_image)
@@ -296,7 +304,8 @@ def analyze_listing(repo, listing_id, engine_name=None, model=None, use_cache=Tr
         if per_image:
             store.write_listing_profile(conn, listing_id, engine.name, profile)
         return {"per_image": per_image, "profile": profile, "calls_made": calls,
-                "cached": len(media) - len(todo), "engine": engine.name, "model": model}
+                "cached": len(media) - len(todo), "fresh_analyzed": fresh_analyzed,
+                "engine": engine.name, "model": model}
     finally:
         conn.close()
 
