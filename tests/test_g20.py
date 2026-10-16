@@ -142,7 +142,7 @@ def test_classes_rooms_and_raw_only():
     bad_room = qa.normalize(photo("unit_room", "garage", {"dishwasher": "present", "room_in_full": "unclear"}))
     assert bad_room["room_type"] == "unit_room"
     assert "dishwasher" not in qa.answers_of(bad_room)                 # a kitchen question needs a kitchen
-    for c in ("render_or_staged", "graphic_or_map", "unclear", "floor_plan"):
+    for c in ("render", "graphic_or_map", "unclear", "floor_plan"):
         assert qa.applicable(c, "") == []                               # they can never vote
     assert qa.parse_room_type("unit_room:kitchen") == ("unit_room", "kitchen")
     assert qa.parse_room_type("exterior") == ("exterior", "")
@@ -152,7 +152,7 @@ def test_weights_are_interior_first_d10():
     assert qa.weight("unit_room") == 1.0
     for c in ("common_area", "exterior", "window_view", "street"):
         assert qa.weight(c) == qa.SURROUNDINGS_WEIGHT == 0.2
-    for c in ("render_or_staged", "graphic_or_map", "unclear", "floor_plan"):
+    for c in ("render", "graphic_or_map", "unclear", "floor_plan"):
         assert qa.weight(c) == 0.0
 
 
@@ -245,7 +245,7 @@ def test_ground_floor_busy_street_is_always_held():
 
 
 def test_renders_and_raw_only_never_vote():
-    render = qa.normalize(photo("render_or_staged", "none", {"dishwasher": "present"}))
+    render = qa.normalize(photo("render", "none", {"dishwasher": "present"}))
     out = _agg(render, qa.normalize(None))
     assert out["proposals"] == {} and out["photos"]["raw_only"] == 1
 
@@ -279,8 +279,8 @@ def test_triage_first_asks_only_the_class_questions(repo, tmp_path):
     r = eng.analyze_media(fake, repo, m)
     assert [s for s, _ in fake.calls] == ["triage", "ask"]
     assert "elevator" not in qa.answers_of(r) and qa.answers_of(r)["dishwasher"] == "present"
-    render = FakeQA(photo_payload=photo("render_or_staged"))
-    assert eng.analyze_media(render, repo, m)["room_type"] == "render_or_staged"
+    render = FakeQA(photo_payload=photo("render"))
+    assert eng.analyze_media(render, repo, m)["room_type"] == "render"
     assert [s for s, _ in render.calls] == ["triage"]                    # nothing to ask a render
 
 

@@ -103,6 +103,9 @@ Agreement is not accuracy here: the reference is itself a model reading descript
 | D10 | Which photos count, and how much (after review) | **Interior first.** Unit-room photos carry full weight; building and surroundings photos are **kept as low-weight references, 0.2 for now**. How weights are set is a later discussion. |
 | D11 | How the photo-reading method is chosen (after review) | **A tournament:** 3–5 sub-methods built in parallel, competing on the same data; the best survives. |
 | D12 | Which sub-methods enter (O1, at kickoff) | **All five** of §3.11 (pilot ≈ $3.5, estimate). |
+| D13 | A virtually staged photo (a real room, furniture added by computer) | **The real room** — read as that room; only a 3D render or a drawing is `render` (weight 0). Staging changes furniture, and no question asks about furniture. |
+| D14 | A collage of several pictures | **Classified by its largest panel**, answered from that panel alone. |
+| D15 | The pilot's spend | **Run all five entrants on the full pilot at once** (≈ $3.45 estimated, gpt-5-mini). |
 
 ### INV-1 as amended by D2
 
@@ -157,7 +160,7 @@ Each photo gets exactly one class:
 | `window_view` | the view out of a window | 0.2 | floor / street questions |
 | `street` | the block, no building in focus | 0.2 | street question |
 | `floor_plan` | a plan drawing | kept for layer 2 | nothing in G20 |
-| `render_or_staged` | renders, virtual staging | 0 — never evidence | nothing |
+| `render` | a 3D render or drawing, not a photograph | 0 — never evidence | nothing |
 | `graphic_or_map` | logos, amenity icons, maps | 0 | nothing |
 | `unclear` | cannot tell | 0 | nothing |
 
@@ -202,7 +205,7 @@ any other `absent` to `not_in_view`. An answer outside its enum, or asked of the
 
 ### 3.5 From answers to field proposals (`nest/vision/answers.py`)
 
-Pure functions over the latest questionnaire row per photo. `render_or_staged`, `graphic_or_map`,
+Pure functions over the latest questionnaire row per photo. `render`, `graphic_or_map`,
 `unclear` and `raw_only` photos never vote. Where photos pool into a unit-level judgment (today
 `good_light`; later size and opinion), each vote counts at its class weight (D10), so building and
 surroundings photos inform at 0.2. A building-scoped field (`elevator`, shared laundry, the street) reads
@@ -263,7 +266,7 @@ only the writer does.
 
 **New:** the writer touches only the six fields and their provenance; a held proposal changes no score;
 approval changes exactly that field; a rejection retracts; `human_locked` wins; a text-vs-photo
-disagreement leaves the field unknown with a flag; `render_or_staged` and `common_area` photos never fill a
+disagreement leaves the field unknown with a flag; `render` and `common_area` photos never fill a
 unit field; `absent` without `most_of_room` is downgraded; zero provider calls on start-up, switch, sync and
 render.
 

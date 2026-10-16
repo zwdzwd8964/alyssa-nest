@@ -15,7 +15,9 @@ Honesty is in the contract, not in a prompt (I2):
 - ``absent`` is accepted only when the SAME photo says the room is mostly in frame
   (``room_in_full = most_of_room``); any other ``absent`` is downgraded to ``not_in_view`` (D4: not
   seeing a thing is not its absence);
-- render / staging, graphics and unclear photos carry no questions, so they can never vote.
+- renders, graphics and unclear photos carry no questions, so they can never vote. A virtually
+  staged photo is a real room with added furniture and is read as that room (the Human, 2026-10-16);
+  a collage is read by its largest panel alone.
 
 Stored as an ordinary ``media_vision`` row (no schema change): ``room_type`` = ``"<class>"`` or
 ``"<class>:<room>"``, ``caption`` = the one-line literal summary, ``features_json`` = the answers as
@@ -30,7 +32,7 @@ from .schema import confidence_value
 
 # --- layer 0: classes, rooms and weights ------------------------------------------------------
 CLASSES = ("unit_room", "common_area", "exterior", "window_view", "street", "floor_plan",
-           "render_or_staged", "graphic_or_map", "unclear")
+           "render", "graphic_or_map", "unclear")
 UNIT_ROOMS = ("kitchen", "bathroom", "bedroom", "living_room", "dining", "studio_main", "hall_or_closet")
 COMMON_KINDS = ("lobby", "hallway", "laundry_room", "elevator", "gym", "roof", "other_common")
 NO_ROOM = "none"
@@ -39,7 +41,7 @@ NO_ROOM = "none"
 # fully; building and surroundings photos are kept as low-weight references. A photo stays the
 # direct evidence for its own scope (a lobby photo answers the building's elevator question).
 CLASS_WEIGHT = {"unit_room": 1.0, "common_area": 0.2, "exterior": 0.2, "window_view": 0.2,
-                "street": 0.2, "floor_plan": 0.0, "render_or_staged": 0.0, "graphic_or_map": 0.0,
+                "street": 0.2, "floor_plan": 0.0, "render": 0.0, "graphic_or_map": 0.0,
                 "unclear": 0.0}
 SURROUNDINGS_WEIGHT = 0.2
 
@@ -145,7 +147,7 @@ CLASSES (pick exactly one per photo):
 - window_view: the view out through a window, the outside being the subject.
 - street: the block or neighbourhood with no building in focus.
 - floor_plan: a plan drawing of the unit.
-- render_or_staged: a 3D rendering or a virtually staged / furnished image that is not a real photo.
+- render: a 3D rendering or drawing of a space, not a photograph of it.
 - graphic_or_map: a logo, a text card, an amenity icon, a map, a collage of icons.
 - unclear: you cannot tell.
 DISTINCTIONS THAT MATTER:
@@ -154,6 +156,10 @@ DISTINCTIONS THAT MATTER:
 - A building exterior is exterior even if a small panel or caption mentions amenities.
 - An icon or overlay that says "laundry room" or "elevator" is graphic_or_map, not a room.
 - A laundry basket is not a washer or dryer.
+- A virtually staged photo (real room, furniture added by computer) is that real room: classify and
+  answer it as the room. Staging changes furniture, not windows, walls or appliances.
+- A collage of several pictures: classify by the LARGEST panel and answer only from that panel;
+  ignore the smaller panels.
 QUESTIONS (answer only the ones that apply to the class and room):
 - unit_room, any room: room_in_full = most_of_room | part_of_room | unclear (is most of THIS room in frame?)
 - kitchen, studio_main: dishwasher = present | absent | not_in_view

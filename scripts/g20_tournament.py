@@ -95,10 +95,10 @@ def cmd_estimate(a):
     engines = a.engines or _default_engines()
     with db.pinned(a.db):
         rows, total, per_call = _plan(engines, _pilot(a.pilot), a.model)
-    print("model %s · %.4f USD per image call (estimate)" % (a.model, per_call))
+    print("model %s | %.4f USD per image call (estimate)" % (a.model, per_call))
     for e, photos, todo, usd in rows:
-        print("  %-24s photos %4d · to read %4d · ≈ $%.2f" % (e, photos, todo, usd))
-    print("  total ≈ $%.2f (an estimate; the real bill is in api_usage after the run)" % total)
+        print("  %-24s photos %4d | to read %4d | ~$%.2f" % (e, photos, todo, usd))
+    print("  total ~$%.2f (an estimate; the real bill is in api_usage after the run)" % total)
     return total
 
 
@@ -116,10 +116,10 @@ def cmd_run(a):
     _refuse_live(a.db)
     total = cmd_estimate(a)
     if not a.confirm:
-        print("\nnothing sent — add --confirm to spend ≈ $%.2f" % total)
+        print("\nnothing sent - add --confirm to spend ~$%.2f" % total)
         return
     if not available_vision({}):
-        raise SystemExit("no NEST_OPENAI_API_KEY in the environment — nothing sent")
+        raise SystemExit("no NEST_OPENAI_API_KEY in the environment - nothing sent")
     db_path = Path(a.db).resolve()               # resolve BEFORE the chdir below
     engines = a.engines or _default_engines()
     listings = _pilot(a.pilot)
@@ -132,7 +132,7 @@ def cmd_run(a):
                 for i, lid in enumerate(listings, 1):
                     out = analyze_listing(repo, lid, engine_name=e, model=a.model, prefilter_k=None)
                     calls += (out or {}).get("calls_made", 0)
-                    print("  %-24s %2d/%d listing %d · %d read · %d cached" % (
+                    print("  %-24s %2d/%d listing %d | %d read | %d cached" % (
                         e, i, len(listings), lid, len((out or {}).get("per_image") or []), (out or {}).get("cached", 0)))
                 print("%s done (%d top-level calls)" % (e, calls))
         except KeyboardInterrupt:

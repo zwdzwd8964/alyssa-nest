@@ -15,7 +15,7 @@ the photo shows**, never what NYC apartments usually have. When in doubt, choose
 | `window_view` | the outside seen through a window is the subject | `none` |
 | `street` | the block or neighbourhood, no building in focus | `none` |
 | `floor_plan` | a plan drawing of the unit | `none` |
-| `render_or_staged` | a 3D render or a virtually staged image, not a real photo | `none` |
+| `render` | a 3D rendering or drawing of a space, not a photograph of it | `none` |
 | `graphic_or_map` | a logo, text card, amenity icon, map or icon collage | `none` |
 | `unclear` | you cannot tell | `none` |
 
@@ -27,6 +27,11 @@ Distinctions that decide real cases:
 - A building exterior is `exterior` even when a panel or caption on the image mentions amenities.
 - An icon or overlay saying "laundry room" or "elevator" is `graphic_or_map`.
 - A laundry basket is not a washer or dryer.
+- A virtually staged photo (a real room with furniture added by computer) is that real room: label it
+  as the room. Staging changes furniture, not windows, walls or appliances. Only a 3D render or a
+  drawing is `render`. (Decided by the Human, 2026-10-16.)
+- A collage of several pictures: label it by its LARGEST panel and answer only from that panel.
+  (Decided by the Human, 2026-10-16.)
 - A kitchen corner inside a studio's main room → `studio_main` when the bed or the living space is the
   main subject, `kitchen` when the kitchen is.
 
