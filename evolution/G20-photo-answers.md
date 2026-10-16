@@ -1,0 +1,361 @@
+# G20 — Photos answer Alyssa's questions: triage, a questionnaire, reviewable field fills
+
+**Design doc (DRAFT for the Human's approval, 2026-10-16; nothing built).** §0–§2 hold the boundary, the
+measured origin and the Human's decisions; §3 is the design; §4 the plan; §5 what is left open, with
+defaults; §6 the later generations this one prepares.
+Parent: `main` at `dc7229c` (G19 + Harvest, deployed 2026-10-15). Lineage `…→G18→G19→G20`.
+Mode: **complement on the spine, with a substitute tournament inside it** — layers 0 and 1 land in order
+(NORTH_STAR §5 v1.3); the method that reads the photos is chosen by a parallel tournament of 3–5
+sub-methods, the Human picking the survivor (**Pick**, D11, §3.11). Governed by NORTH_STAR v1.4; no
+amendment. **Amends the G14 vision red line INV-1 by the Human's decision D2.** The Chinese review copy
+lives outside the repo, as the claude.ai doc "G20 视觉方法论" (I8).
+
+---
+
+## 0. Boundary and the honesty spine (read first)
+
+- **The scorer's formula, weights and constants do not change.** A fit moves only because a photo answer
+  fills a preference field that read "unknown" — the path G18 opened for description text.
+- **Only six existing fields can be touched:** `has_bedroom_window`, `dishwasher`, `laundry`,
+  `walkup_or_elevator`, `good_light`, `ground_floor_busy_street`. No new dimension, no appeal, no size and
+  no opinion reaches the score (D2; the "interior quality" question stays open, D9).
+- **Interior first (D10).** Photos inside the unit carry full weight. Building and surroundings photos are
+  kept, never discarded, as low-weight references (0.2 for now).
+- **Presence fills; absence never fills by itself (D4).** "We did not see a dishwasher" is not "no
+  dishwasher".
+- **A photo reading never blocks a listing on its own (D5).** A value that would trigger a deal-breaker
+  waits for approval.
+- **A disagreement is shown, never settled by a model (D6).**
+- **Every value cites its photos (I2/I5).** Provenance names the photos, the question, the answer, the
+  engine, the prompt version and the model; the detail page shows them beside the value.
+- **A human value always wins (I7)**, through the shared `human_locked` predicate G18 introduced.
+- **Nothing is destroyed (I6).** Each new engine writes its own `media_vision` rows; the Ledger readings
+  stay. `decision_log` records every fill, hold, approval, rejection and retraction.
+- **Outbound calls are logged, bounded and confirmed (I3).** Vision calls go through the existing provider
+  and the `api_usage` ledger; a run starts only from a confirmed maker action — never on start-up, deploy,
+  dataset switch, sync or render.
+- **English only in the repo (I8).**
+
+---
+
+## 1. Origin — what is wrong (measured 2026-10-16, local database, read-only, $0)
+
+The production engine `vision_ledger_v1` (the Human's G12 pick) is an evidence recorder by design: its
+first pass is told "no room-quality judgments", and its caption is written from the surviving features
+with the image withheld (`nest/vision/finalists.py`). It does what it was chosen for — it does not invent —
+and it produces nothing a scorer or a renter can use:
+
+- **A vocabulary that cannot be aggregated.** 622 analyzed photos (the latest reading per photo, 112
+  listings) carry 10,355 features under 3,148 distinct names; 2,439 names occur once. Red flags: 1,214
+  under 1,088 names.
+- **A third of the photos are `other`** (201 of 622): storefronts, a lounge with a pool table, entry
+  vestibules and shared laundry rooms sit beside real rooms.
+- **`appeal` is a keyword counter** (`_appeal_from_confirmed`: 55, +4 × confidence per positive word,
+  −6 per red flag), not a judgment. It never reached the score (INV-1 held): exteriors average 43.3,
+  kitchens 56.5.
+- **The fields photos could answer are nearly empty.** Of 677 listings, the bedroom window is known for 6,
+  the dishwasher for 15, laundry for 52, the elevator for 53, light for 67, a ground floor on a busy street
+  for 0.
+
+**The $0 check** (`scripts/vision_field_check.py`: keyword rules over the existing readings, compared with
+stored values that come mostly from G18):
+
+| Field | Photos make a call (of 112) | Fills an unknown | Agrees with the known value |
+|---|---|---|---|
+| Bedroom window | 43, all "yes" | 41 | 2 of 2 |
+| Dishwasher | 7, all "yes" | 3 | 4 of 4 |
+| Elevator | 3, all "yes" | 1 | 2 of 2 |
+| Laundry | 10, all "in unit" | 1 | 2 of 9 |
+| Light, all main rooms | 59 (28 bright, 31 dim) | 30 | 17 of 29 |
+| Light, living room + bedroom only | 56 (38 bright, 18 dim) | 22 | 28 of 34 |
+
+What shapes the design:
+
+1. **Presence answers work.** Every "it is in view" call that overlaps a known value agrees.
+2. **Laundry fails on triage, not on seeing.** Six of seven disagreements are building-level images
+   labelled `other` and so counted as inside the unit: four shared laundry rooms (rows of machines, coin
+   dryers, posted laundry instructions), one building exterior whose features mention on-site laundry,
+   and one amenity icon reading "laundry room". The seventh is a laundry basket. → layer 0 (§3.3).
+3. **Light fails on which rooms vote.** Windowless kitchens pull listings to "dim"; letting only living
+   rooms and bedrooms vote lifts agreement to 28 of 34 — a rule chosen after seeing the data, to be
+   re-confirmed (§3.10). The reference is broker copy: 66 of 67 known light values are "bright", so the
+   "dim" side is untested. → `good_light=False` is held (§3.5).
+4. **Absence is common and uninformative.** 73 listings show a kitchen with no dishwasher in view; 8 show
+   a bedroom with no window in view. → D4.
+
+Agreement is not accuracy here: the reference is itself a model reading descriptions.
+
+---
+
+## 2. The Human's decisions (questionnaires, 2026-10-16)
+
+| # | Question | Human's choice |
+|---|---|---|
+| D1 | What vision is for | **Answer Alyssa's questions** through a fixed per-room questionnaire, not describe photos. |
+| D2 | May photo readings reach the score (the G14 INV-1 red line) | **Yes, only into existing preference fields**, and every reading is reviewable (G19 approve / reject). |
+| D3 | Facts and opinion | **Shown apart:** facts and measured ranges first, a labelled opinion below, every sentence citing a photo. Opinion is a later generation (§6). |
+| D4 | When a missing object means "no" | **Only presence auto-fills.** A "no" needs the questionnaire to confirm the whole room is in frame **and** a reviewer's approval. |
+| D5 | Readings that would trigger a deal-breaker | **Held until approved**; then they enter scoring. |
+| D6 | Photos and description disagree | **Manual > approved > unapproved.** When both are unapproved and disagree, the field scores **unknown** and shows a conflict until someone approves one side. |
+| D7 | Language | **Repo files stay English (I8)**; conversation and the review doc are Chinese. |
+| D8 | Order of work | **This design doc first**, then code; the $0 check lands in `scripts/`. |
+| D9 | A scored "interior quality" dimension | **Not decided** — asked before layer 3. Until then nothing subjective is scored. |
+| D10 | Which photos count, and how much (after review) | **Interior first.** Unit-room photos carry full weight; building and surroundings photos are **kept as low-weight references, 0.2 for now**. How weights are set is a later discussion. |
+| D11 | How the photo-reading method is chosen (after review) | **A tournament:** 3–5 sub-methods built in parallel, competing on the same data; the best survives. |
+
+### INV-1 as amended by D2
+
+> **INV-1 (namespace, amended G20):** vision-derived values live under `attributes.vision_profile.*` and
+> `media_vision`, and nothing vision touches `ScoreResult.metrics` or `Score` directly. **The single
+> exception** is `apply_photo_evidence` (§3.6), which may write the six fields of §0 under the source
+> ladder, the human lock and the D4–D6 rules, with provenance `from: "photos"`. The scorer and the
+> recommender still import nothing from `nest.vision`.
+
+INV-2 keeps its force: the existing guard tests pass as written (§3.8).
+
+---
+
+## 3. Design
+
+### 3.1 Scope
+
+G20 = **layer 0 (triage) + layer 1 (questionnaire) + the tournament that picks the method reading
+them + the write path + the review panel.** Layer 2
+(measurement) and layer 3 (labelled opinion) are later generations (§6). G20 collects the light proxies
+layer 2 will need, but builds neither layer.
+
+### 3.2 Data flow and entry points
+
+```
+maker button (/develop, locked; count + cost estimate + confirm)
+  └ photo-answer job (single-flight background thread, like nest/vision/jobs.py; cancel between photos)
+      per photo    the surviving sub-method (§3.11) → triage class + that class's answers
+                   → media_vision row (its own engine name, append-only, cached by image hash)
+      per listing  answers.aggregate → per-field proposal {value, state, photos, reason}
+                   apply_photo_evidence → fill / hold / conflict / nothing (CAS, human lock, ladder)
+                   → decision_log events → rescore that listing
+```
+
+| Entry point | Photo calls |
+|---|---|
+| Maker button, active dataset | yes, after confirm |
+| Live detail capture | **no in G20** — the listing is marked "photos not read" (automatic reading is O5) |
+| Start-up, deploy, dataset switch, hub sync, backfill | **never** — a test makes the provider raise on every one |
+| Detail page, Top Picks, cards, `/welcome` | never ($0 on render, as G14) |
+
+### 3.3 Layer 0 — triage: which photos count
+
+Each photo gets exactly one class:
+
+| Class | Covers | Weight (D10) | May answer |
+|---|---|---|---|
+| `unit_room` + room (`kitchen`, `bathroom`, `bedroom`, `living_room`, `dining`, `studio_main`, `hall_or_closet`) | inside this apartment | 1.0 | unit questions |
+| `common_area` + kind (`lobby`, `hallway`, `laundry_room`, `elevator`, `gym`, `roof`, `other_common`) | inside the building, shared | 0.2 | building questions |
+| `exterior` | the building from outside | 0.2 | floor / street questions |
+| `window_view` | the view out of a window | 0.2 | floor / street questions |
+| `street` | the block, no building in focus | 0.2 | street question |
+| `floor_plan` | a plan drawing | kept for layer 2 | nothing in G20 |
+| `render_or_staged` | renders, virtual staging | 0 — never evidence | nothing |
+| `graphic_or_map` | logos, amenity icons, maps | 0 | nothing |
+| `unclear` | cannot tell | 0 | nothing |
+
+**Weights (D10, provisional).** A weight says how much a photo counts toward a judgment about *the
+apartment*. Unit rooms count fully; building and surroundings photos are kept, never discarded, and count
+at 0.2, so a striking facade or a leafy street can inform a unit-level judgment but never carry it. A photo
+stays the direct evidence for its *own* scope: a lobby photo showing an elevator answers the building's
+elevator question, and the weight does not dilute that. The 0.2 is a placeholder; how weights are set (per
+class, per question, or learned from Alyssa's verdicts) is a later discussion.
+
+Distinctions the prompt spells out, all from the $0 check: several machines side by side, coin boxes,
+commercial machines or posted laundry instructions → `common_area / laundry_room` (listings 68, 255, 258,
+557); a building exterior is `exterior` whatever its features mention (listing 259); an amenity overlay
+icon is `graphic_or_map`, not a room (listing 431); a basket is not a laundry facility (listing 216). The
+Ledger's `room_type` is untouched (I6); the G14/G15 surfaces keep reading the Ledger until a later switch.
+
+### 3.4 Layer 1 — the questionnaire (the shared contract)
+
+Per photo, a method returns the class and the questions for that class. Every answer is a closed enum plus
+a `cue` (what in the photo shows it) and a confidence word (the G10 ladder, mapped to a number in code).
+There are no free-text features. Every tournament sub-method (§3.11) returns exactly this contract, so the
+aggregator, the writer, the review panel and the gold-set scorer are method-agnostic (the G10 pattern);
+the sub-methods differ only in how they get there.
+
+| Class | Question | Answers |
+|---|---|---|
+| any `unit_room` | `room_in_full` | `most_of_room` / `part_of_room` / `unclear` |
+| `kitchen` | `dishwasher` | `present` / `absent` / `not_in_view` |
+| `bedroom` | `bedroom_window` | `present` / `absent` / `not_in_view` |
+| any `unit_room` | `residential_washer_or_dryer` | `present` / `absent` / `not_in_view` |
+| `living_room`, `bedroom`, `studio_main` | `windows` | `0` / `1` / `2` / `3_plus` / `unclear` |
+| `living_room`, `bedroom`, `studio_main` | `outlook` | `wall_close` / `building_across` / `trees` / `open_sky` / `unclear` |
+| `living_room`, `bedroom`, `studio_main` | `daytime_lights_on` | `yes` / `no` / `unclear` |
+| `living_room`, `bedroom`, `studio_main` | `natural_light` | `bright` / `moderate` / `dim` / `unclear` |
+| `common_area` | `shared_laundry` | `present` / `not_in_view` |
+| `common_area` | `elevator` | `present` / `not_in_view` |
+| `exterior`, `window_view` | `unit_floor` | `ground` / `low` / `high` / `unclear` |
+| `exterior`, `window_view`, `street` | `street` | `busy_avenue` / `quiet_street` / `courtyard_or_rear` / `unclear` |
+
+`absent` is accepted only when the same photo answers `room_in_full = most_of_room`; the parser downgrades
+any other `absent` to `not_in_view`. An answer outside its enum, or asked of the wrong class, is dropped.
+
+### 3.5 From answers to field proposals (`nest/vision/answers.py`)
+
+Pure functions over the latest questionnaire row per photo. `render_or_staged`, `graphic_or_map`,
+`unclear` and `raw_only` photos never vote. Where photos pool into a unit-level judgment (today
+`good_light`; later size and opinion), each vote counts at its class weight (D10), so building and
+surroundings photos inform at 0.2. A building-scoped field (`elevator`, shared laundry, the street) reads
+its own photos directly.
+
+| Field | Auto-fill (presence) | Held for approval | Never from photos |
+|---|---|---|---|
+| `has_bedroom_window` | `True`: a bedroom photo answers `present` | `False`: a bedroom photo answers `absent` (D4, and a deal-breaker, D5) | — |
+| `dishwasher` | `True`: a kitchen photo answers `present` | `False`: a kitchen photo answers `absent` (D4) | — |
+| `laundry` | `in_unit`: a unit-room `residential_washer_or_dryer` `present`; `in_building`: a common-area `shared_laundry` `present`; `in_unit` wins when both | — | `none` |
+| `walkup_or_elevator` | `elevator`: a common-area `elevator` `present` | — | `walkup` |
+| `good_light` | `True`: living-room / bedroom / studio photos vote `bright`, once §3.10 re-confirms the rule | `False` (D4: the "dim" side is untested) | kitchen and bathroom votes |
+| `ground_floor_busy_street` | — | both values (D5; a floor read from photos is weak) | — |
+
+When photos of one listing disagree on a field (one `present`, one `absent`), there is no proposal and the
+panel shows the internal disagreement.
+
+### 3.6 Writing to the fields (`nest/enrichment/photo_evidence.py::apply_photo_evidence`)
+
+The G18 machinery is reused, not copied:
+
+- **Provenance** in `attributes.derived[target]` (the G15.3 slot):
+  ```json
+  {"from": "photos", "question": "dishwasher", "answer": "present", "media_ids": [812],
+   "media_vision_ids": [4410], "engine": "<the survivor's engine name>", "prompt_version": 1,
+   "model": "gpt-5-mini", "value": true, "at": "…", "supersedes": null}
+  ```
+- **The currency rule (compare-and-swap)** and **`human_locked`**, exactly as G18 §3.6.
+- **Source ladder:** human > **approved reading** (any source; O3) > structured page field / amenity slug /
+  transit row > MTA estimate > listing text **=** photos > nothing.
+- **Text and photos (D6).** They agree → keep the existing value and add `corroborated_by: "photos"`. They
+  disagree and neither is approved → the field goes to unknown; the conflict goes to
+  `attributes.photo_evidence.conflicts` and `decision_log`; a zero-weight warn flag
+  `photo_conflict_<target>` (the twin of G18's `text_conflict_`) lists it as a downside; an unknown
+  deal-breaker reads "photos and description disagree — see What the photos answer".
+- **Held proposals** go to `attributes.photo_evidence.pending[target]` plus a `decision_log` event; the
+  field is not written. Approval writes it with `approved: {"by": "human", "at", "event_id"}`; rejection
+  records the verdict and writes nothing.
+- **Retraction.** A re-read that no longer supports a value, or a rejection of an applied value, restores
+  the `supersedes` entry when there is one, else unknown (the G18 rule).
+- A run that changes nothing writes nothing.
+
+### 3.7 Review on the detail page (extends G19)
+
+The Full view gains **"What the photos answer"**: one line per field with its value, its state (filled /
+held / disputed / not seen), the photos as thumbnails and each cue. Approve and reject reuse
+`nest/vision/verdicts.py` with a new unit `answer` (today `UNITS = ("photo", "note")`): approving a held
+item applies it; rejecting an applied one retracts it (§3.6). The breakdown line says "from photos: <cue>"
+the way G18 says "from the listing text". Facts only — the opinion panel belongs to layer 3.
+
+### 3.8 The red-line tests
+
+**Unchanged and still green:** `tests/test_g10.py` (vision rows alone never change a score; no scorer
+module mentions vision or appeal), the `tests/test_g14.py` INV-2 tests (metrics byte-identical with a
+vision profile present; the Top Picks order frozen; `recommend.py` imports no vision; `present.py` imports
+no scoring) and `tests/test_g19_verdicts.py`. They hold because installing vision rows writes no field;
+only the writer does.
+
+**New:** the writer touches only the six fields and their provenance; a held proposal changes no score;
+approval changes exactly that field; a rejection retracts; `human_locked` wins; a text-vs-photo
+disagreement leaves the field unknown with a flag; `render_or_staged` and `common_area` photos never fill a
+unit field; `absent` without `most_of_room` is downgraded; zero provider calls on start-up, switch, sync and
+render.
+
+### 3.9 Cost (estimate)
+
+The local ledger averages **$0.0044 per image call** (gpt-5-mini, 1,119 `vision-analyze` calls; the
+pricing table is an estimate). The 20-listing pilot holds about 130 photos: ≈ **$0.6 for a one-call
+method**, up to ≈ $1.2 for a two-call method, so the **tournament costs ≈ $2–5 for 3–5 sub-methods**. Only
+the survivor reads **all** readable gallery photos (O2): locally 794 photos in 119 listings ≈ **$3.5** for a
+one-call survivor, about double for a two-call one. The hub holds different datasets, so the estimate is
+redone there before any run. Every call is ledgered; a run shows the estimate and asks for confirmation.
+
+### 3.10 Verification
+
+- **A gold set (local, never committed):** about 40 photos chosen to stress the known failures — the
+  seven laundry disagreements of §1, windowless kitchens, bedrooms with and without windows, exteriors, a
+  render — labelled by an independent agent, adjudicated, **10 spot-checked by the Human**.
+- **Targets (proposed):** triage puts the four shared laundry rooms in `common_area`, the exterior in
+  `exterior` and the icon in `graphic_or_map`; `present` answers reach ≥ 95% precision on the gold set; no
+  `absent` survives without `most_of_room`.
+- **The light rule** is re-checked on pilot listings outside the 2026-10-16 analysis before
+  `good_light=True` auto-fills.
+- **The agreement check** (`scripts/vision_field_check.py`) gains a mode that reads any questionnaire
+  engine, so the §1 table can be re-run for every tournament entrant.
+- **An adversarial review** of the build before it is offered for landing.
+
+### 3.11 The tournament (D11)
+
+Three to five sub-methods are built in parallel against the shared contract (§3.4), registered side by
+side as engines (the G10 precedent), and run on the same pilot listings. They span distinct directions
+(NORTH_STAR §5); the final list is fixed at kickoff from candidates such as:
+
+| Sub-method | How it reads | Why it might win | Calls per photo (est.) |
+|---|---|---|---|
+| Single pass | one call per photo: class and questions together | simplest, cheapest | 1 |
+| Triage first | a short class call, then a class-specific questionnaire | shorter, sharper prompts per room | 2 (the first small) |
+| Whole listing | all photos of a listing in one call, then a per-photo check of every fill | sees across photos: a laundry room versus the unit, one kitchen shot twice, coverage | ~1 per listing + checks |
+| Propose and refute | a generous pass, then an independent re-look that can only demote `present` / `absent` | fewer false presences | 2 |
+| Ledger reuse | text-only reasoning over the existing Ledger evidence; a vision call only for unresolved questions | cheapest; tests whether the old readings already suffice | < 1 |
+
+**Scoring (NORTH_STAR §4, gate first):** the §3.10 gold-set targets (triage of the seven laundry cases,
+`present` precision, no unsupported `absent`), agreement with the known values, fields filled, cost per
+listing, and an honesty review of each method's output. A method that breaks a §0 rule is unfit whatever
+its numbers. **The Human picks the survivor (Pick)** from the scored table; the runners-up enter the fossil
+record (§6 of NORTH_STAR) with their scores and reasons, and their best ideas may be grafted onto the
+survivor. Only the survivor runs on the full dataset and feeds the writer.
+
+---
+
+## 4. Development plan
+
+1. Branch `feat/g20-photo-answers` from `main` `dc7229c` (O6).
+2. The gold set and its loader; the agreement check extended to read any questionnaire engine ($0).
+3. The shared contract (§3.4): schema, parser downgrades, a fake-provider harness and the gold-set
+   scorer. Then the 3–5 sub-methods, built in parallel against it (§3.11).
+4. Pilot: every sub-method on the same 20 listings, including the seven laundry-disagreement listings —
+   **the Human confirms the spend** — then the scored tournament table; **the Human picks the survivor**.
+5. `answers.aggregate`, `apply_photo_evidence` and the red-line tests.
+6. The review panel and the verdict unit `answer`.
+7. A maker run on the active dataset (confirmed), the adversarial review, a record appended to this doc.
+8. Landing on `main` and deploying: **the Human's call (I7).**
+
+---
+
+## 5. Left open (defaults chosen; say if you want otherwise)
+
+| # | Question | Default |
+|---|---|---|
+| O1 | Which 3–5 sub-methods enter the tournament | Fixed at kickoff from the §3.11 candidates, keeping the directions distinct; the Ledger readings stay as the baseline row. |
+| O2 | All photos, or the K=8 prefilter | All readable photos: absence and triage need coverage (+144 photos locally ≈ +$0.6). |
+| O3 | Where an approved reading sits on the ladder | Just below a human-set value, above every automatic source. |
+| O4 | Model | The current vision model (gpt-5-mini), re-priced before the run. |
+| O5 | Read photos automatically after each detail capture | Not in G20; revisit once the pilot shows cost and precision. |
+| O6 | Branch and parent | `feat/g20-photo-answers` from `main` `dc7229c`. |
+| O7 | How photo weights are set (D10) | 0.2 for building and surroundings photos until the weighting discussion. |
+
+---
+
+## 6. Later generations this prepares
+
+- **G21 — measurement (layer 2).** Size as a range with its method: floor plans first (whether StreetEasy
+  carries them is unchecked), then reference objects (interior doors about 30–32 in × 80 in, 24 in counter
+  depth, 36 in counter height, tiles, strip flooring), then furniture-fit tests ("a queen bed with a
+  walkway on two sides"). Calibrated on the 207 listings with a known `sqft` before any number is shown.
+  Light from the G20 proxies (windows, outlook, daytime lights on).
+- **G22 — labelled opinion (layer 3).** A critique in a knowledgeable friend's voice, every sentence citing
+  a photo and the layer 0–2 facts; display-only unless D9 decides otherwise.
+
+---
+
+## 7. Related
+
+- `evolution/G10-vision-engine.md`, `G12-vision-scale-and-cost-monitor.md`, `G14-vision-to-product.md`
+  (INV-1, INV-2), `G18-note-evidence.md` (§3.6, the write path), `G19-detail-simple-full.md` (verdicts).
+- `scripts/vision_field_check.py` — the $0 check behind §1.
+- `nest/vision/finalists.py`, `engines.py`, `present.py`, `verdicts.py`;
+  `nest/enrichment/note_evidence.py`; `nest/data_foundation.py::human_locked`.
