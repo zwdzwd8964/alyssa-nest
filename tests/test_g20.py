@@ -424,7 +424,7 @@ def test_score_gold_counts_false_presence_and_unsupported_absence():
     assert s["present_recall"] == 0.0 and s["unsupported_absent"] == 1
     gold[2]["skip"] = {"dishwasher", "room_in_full"}                    # a disputed answer is not scored
     s = qa_eval.score_gold(gold, results)
-    assert s["unsupported_absent"] == 0 and s["answer_accuracy"] == pytest.approx(1 / 3, abs=0.001)
+    assert s["unsupported_absent"] == 0 and s["answer_accuracy"] == 0.0     # 3 scored answers, none matched
 
 
 def test_score_listings_and_cost(repo, tmp_path, monkeypatch):
