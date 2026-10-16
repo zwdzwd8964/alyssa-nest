@@ -400,6 +400,24 @@ and why; git history keeps every earlier wording (I6). This section records the 
   cost recall); verifier notes, like the text-only mark, survive the caption cap; the entrants moved to
   version 4 so the stale-reading guard tells this code from the last; Ctrl+C now stops after the photo in
   flight (its paid reading is stored); and the cost column shows sent attempts beside billed calls.
+- **Pilot v2** (fresh copy, entrants at version 4): **$1.95 billed** (v1 $1.91 + a $0.007 smoke run;
+  G20 total ≈ $3.87). The first v2 launch read nothing at $0 — the round-4 worker thread lost the pinned
+  scratch database (a ContextVar); fixed in 59f4719. Six whole-listing photos failed their check and were
+  retried (six `vision_retry_replaced` events). Scores (local `data_test/g20/report_v2.json`): every entrant
+  38/38 on class and 9/9 on the laundry cases; present precision 1.0 for triage, refute and Ledger, 12/13 for
+  single and listing; unsupported absent 0 (listing) to 7; answer accuracy .641–.786; cost per listing
+  $0.013 (single), $0.014 (triage), $0.018 (listing), $0.024 (refute), $0.028 (Ledger — 1 of 112 photos
+  answered from text alone, so reusing the Ledger saves nothing).
+- **Blind honesty audit** (120 agents; all 112 pilot photos, the five readings anonymized and shuffled per
+  photo; a second independent judge on every claimed fault): 92 faults claimed, 71 upheld. Upheld, per
+  entrant — false presence: refute 0, Ledger 0, single 1, listing 1, triage 3 (two exterior-door glass
+  panels read as bedroom windows); wrong absence: listing 1, refute 2, single 3, triage 5, Ledger 5; class /
+  room errors: single 0/1, triage 0/0, listing 2/0, refute 3/1, Ledger 1/5; summaries that state something
+  the photo does not show: triage 2, single 3, refute 4, listing 11 (mostly "another view of the same room",
+  a cross-photo claim one photo cannot show), Ledger 17. Caveat: the audit prompt stated D17 too broadly ("a
+  studio_main photo never proves absence"), so a few upheld washer-absence faults rest on it; washer
+  absence never proposes a field. Detail: `data_test/g20/v2_audit_result.json` (anonymized; key in
+  `v2_audit_key.json`).
 
 ## 7. Related
 
