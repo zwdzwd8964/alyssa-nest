@@ -84,9 +84,16 @@ def row_to_result(row):
 
 def write_vision(conn, media_id, listing_id, engine, model, content_hash, result, engine_version=""):
     """Persist one per-image VisionResult (idempotent on the cache key). Returns the
-    stored VisionResult (fresh or pre-existing)."""
+    stored VisionResult (fresh or pre-existing).
+
+    A ``raw_only`` row (a failed read) is a placeholder, not a result: the analyzer treats it as a cache
+    miss and retries, so a retry that SUCCEEDS replaces the placeholder in place (the cache key is UNIQUE,
+    so a second row cannot be added). Before G20 the stale placeholder was returned instead and the photo
+    stayed unreadable forever. Nothing is lost (I6): the failed attempt stays in ``decision_log`` as its
+    ``outbound_vision`` event, logged at send time. An analyzed row is never overwritten."""
     existing = get_cached(conn, media_id, engine, model, content_hash)
-    if existing is not None:
+    if existing is not None and (existing.get("parse_status") == "analyzed"
+                                 or result.get("parse_status") != "analyzed"):
         return existing
     now = utcnow_iso()
     # red_flags are stored inside features_json tagged with _red, so one column round-trips both
@@ -94,6 +101,18 @@ def write_vision(conn, media_id, listing_id, engine, model, content_hash, result
     for rf in result.get("red_flags") or []:
         r = dict(rf); r["_red"] = True; merged.append(r)
     appeal = result.get("appeal") or {}
+    placeholder = conn.execute(
+        "SELECT id FROM media_vision WHERE media_id=? AND engine=? AND model=? AND content_hash=? "
+        "AND parse_status='raw_only'", (media_id, engine, model, content_hash or "")).fetchone()
+    if placeholder is not None:
+        conn.execute(
+            "UPDATE media_vision SET listing_id=?, room_type=?, caption=?, features_json=?, appeal=?, "
+            "appeal_cues=?, parse_status='analyzed', engine_version=?, analyzed_at=? WHERE id=?",
+            (listing_id, result.get("room_type") or "", result.get("caption") or "",
+             json.dumps(merged, ensure_ascii=False), appeal.get("score"),
+             json.dumps(appeal.get("cues") or [], ensure_ascii=False), engine_version, now, placeholder["id"]))
+        conn.commit()
+        return get_cached(conn, media_id, engine, model, content_hash)
     conn.execute(
         "INSERT INTO media_vision (media_id, listing_id, engine, model, content_hash, room_type, "
         "caption, features_json, appeal, appeal_cues, parse_status, engine_version, analyzed_at, "

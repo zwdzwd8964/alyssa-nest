@@ -360,6 +360,26 @@ def test_analyze_listing_rolls_up_proposals_and_caches(repo, tmp_path, monkeypat
     assert "dishwasher" not in attrs                                     # nothing writes a field (yet)
 
 
+def test_a_failed_read_does_not_poison_the_retry(repo, tmp_path, monkeypatch):
+    """Pre-G20 bug: write_vision returned the stale raw_only row, so a successful retry was never
+    stored and the photo stayed unreadable forever."""
+    lid, _ = _listing_with_photos(repo, tmp_path, 1)
+
+    class Broken(FakeQA):
+        def complete_vision(self, *a, **k):
+            self.calls.append(("x", 1))
+            return None
+
+    monkeypatch.setattr(vengines, "get_vision_provider", lambda s, model=None: Broken())
+    first = analyze_listing(repo, lid, engine_name="vision_qa_single_v1", model="gpt-5-mini")
+    assert first["per_image"][0]["parse_status"] == "raw_only"
+    monkeypatch.setattr(vengines, "get_vision_provider", lambda s, model=None: FakeQA())
+    retry = analyze_listing(repo, lid, engine_name="vision_qa_single_v1", model="gpt-5-mini")
+    assert retry["calls_made"] == 1 and retry["per_image"][0]["parse_status"] == "analyzed"
+    third = analyze_listing(repo, lid, engine_name="vision_qa_single_v1", model="gpt-5-mini")
+    assert third["calls_made"] == 0                                      # now a real cache hit
+
+
 def test_g10_engines_keep_their_rollup(repo, tmp_path, monkeypatch):
     lid, _ = _listing_with_photos(repo, tmp_path, 1)
 

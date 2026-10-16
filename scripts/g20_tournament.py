@@ -4,8 +4,9 @@ USAGE
 -----
     python -I scripts/g20_tournament.py prepare  --source data/nest.db --db data_test/g20/pilot.db
     python -I scripts/g20_tournament.py estimate --db data_test/g20/pilot.db --pilot data_test/g20/pilot_listings.json
-    python -I scripts/g20_tournament.py run      --db data_test/g20/pilot.db --pilot data_test/g20/pilot_listings.json \\
+    python scripts/g20_tournament.py    run      --db data_test/g20/pilot.db --pilot data_test/g20/pilot_listings.json \\
                                                  --media-root . --confirm        # SPENDS; needs NEST_OPENAI_API_KEY
+                                                 # (no -I: it would hide a user-site openai package)
     python -I scripts/g20_tournament.py report   --db data_test/g20/pilot.db --pilot data_test/g20/pilot_listings.json \\
                                                  --gold data_test/g20/gold_labels.jsonl --focus data_test/g20/gold_context.jsonl
 
@@ -120,6 +121,11 @@ def cmd_run(a):
         return
     if not available_vision({}):
         raise SystemExit("no NEST_OPENAI_API_KEY in the environment - nothing sent")
+    import importlib.util
+    if importlib.util.find_spec("openai") is None:
+        # The provider swallows its own errors (graceful degrade), so a missing package would store every
+        # photo as raw_only. `python -I` drops the user site-packages, where openai may live: run without -I.
+        raise SystemExit("the openai package is not importable here (run without -I?) - nothing sent")
     db_path = Path(a.db).resolve()               # resolve BEFORE the chdir below
     engines = a.engines or _default_engines()
     listings = _pilot(a.pilot)
