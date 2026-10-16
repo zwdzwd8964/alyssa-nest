@@ -1,0 +1,130 @@
+{% extends "base.html" %}
+{% block title %}Photo answers{% endblock %}
+{% block content %}
+<style>
+ .pajob{display:flex;align-items:center;gap:12px;margin:10px 0 0;padding:10px 12px;border:1px solid var(--line,#ECE4D8);border-radius:10px;background:#fbf7ef;font-size:13px}
+ .pajob[hidden]{display:none}
+ .pabusy{color:#9a3025;font-weight:600;margin:8px 0 0}
+ .paok{color:var(--accent);font-weight:600;margin:8px 0 0}
+ .pabar{display:block;height:4px;background:#ece4d8;border-radius:2px;margin-top:4px;width:180px}
+ .pabar i{display:block;height:4px;background:#7a6a4f;border-radius:2px}
+ .panote{display:block;color:#5c5346;font-weight:400;margin-top:2px}
+ .paerr{color:#9a3025}
+</style>
+{# G20 (§3.2, §3.9): the maker's side of the photo answers. GET makes no provider call ($0). "Apply"
+   re-applies stored readings at $0; "Read" is the paid run, started only after the count and the
+   ESTIMATED cost are confirmed, and it sends only the unread photos snapshotted when it was confirmed
+   (never more than this page showed). A finished job says what it did, and names failed listings. #}
+<div class="page-head">
+  <h1>Photo answers <small>&mdash; what the photos say about six of the fields the score reads</small></h1>
+  <p class="sub">The photo reader (<span class="mono">{{ est.engine }}</span> v{{ est.version }}, the Human&rsquo;s pick)
+    answers a fixed questionnaire per photo: dishwasher, bedroom window, laundry, elevator, light, ground floor on a
+    busy street. Only a seen presence fills a field by itself; an absence, a deal-breaker, light, and an elevator on
+    a high or unknown floor wait for a person&rsquo;s approval on the listing page. Dataset: <b>{{ dataset_label }}</b>.</p>
+</div>
+
+{% if stale %}<p class="pabusy">&#9888; The dataset changed (or was being changed) while this request was being sent, so no job was started. Reload the page and try again.</p>{% endif %}
+{% if busy %}<p class="pabusy">&#9888; A vision job is already running &mdash; this request was skipped (one at a time). Watch its progress below, or Stop it first.</p>{% endif %}
+{% if unconfirmed %}<p class="pabusy">&#9888; Nothing was started: tick the confirmation box to accept the estimated cost.</p>{% endif %}
+{% if nokey %}<p class="pabusy">&#9888; Nothing was started: no vision key is configured here, so no photo can be read.</p>{% endif %}
+{% if nothing %}<p class="pabusy">&#9888; Nothing was started: there is nothing to do for that button right now.</p>{% endif %}
+{% if changed %}<p class="pabusy">&#9888; Nothing was started: more photos are unread now than the estimate you confirmed. Look at the new estimate and confirm again.</p>{% endif %}
+{% if started %}<p class="paok">Started &mdash; it runs in the background; progress below.</p>{% endif %}
+{% if not vision_available %}<div class="banner">No vision key is configured here, so photos cannot be read. Applying readings already stored still works ($0).</div>{% endif %}
+
+<section class="panel">
+  <h3>The answers in this dataset <small>&mdash; {{ summary.listings }} listing{{ '' if summary.listings == 1 else 's' }} with a photo record</small></h3>
+  <div class="compare-wrap">
+  <table class="evaltable">
+    <tr><th>What was done with an answer</th><th>Fields</th></tr>
+    {% for s, n, words in statuses %}
+    <tr><td>{{ words }}</td><td class="mono">{{ n }}</td></tr>
+    {% endfor %}
+  </table>
+  </div>
+  <p class="fine">Each answer is reviewed on its listing page, in Full view, under &ldquo;What the photos answer&rdquo;.</p>
+  {% if summary.older_version %}<p class="pabusy pa-older">&#9888; {{ summary.older_version }} listing{{ ' holds' if summary.older_version == 1 else 's hold' }} a photo record made by an older version of the reader. The fields it filled keep their values and still count; Apply leaves them as they are while no photo of that listing has a reading by the current version, and Read does not re-read those photos. A version change needs a re-read migration first.</p>{% endif %}
+</section>
+
+<section class="panel">
+  <h3>Readings <small>&mdash; {{ est.photos }} readable gallery photo{{ '' if est.photos == 1 else 's' }} in {{ est.listings }} listing{{ '' if est.listings == 1 else 's' }}</small></h3>
+  <form method="get" action="/develop/photo-answers" class="inline-form">
+    <label>Model <select name="model" onchange="this.form.submit()">{% for mm in models %}<option value="{{ mm }}"{% if mm == model %} selected{% endif %}>{{ mm }}</option>{% endfor %}</select></label>
+    <noscript><button class="btn ghost" type="submit">Show</button></noscript>
+  </form>
+  <div class="compare-wrap">
+  <table class="evaltable">
+    <tr><th>Photos ({{ est.model }})</th><th>Photos</th><th>Listings</th><th>What happens</th></tr>
+    <tr><td>Read by the current version</td><td class="mono">{{ est.read }}</td><td class="mono">{{ est.read_listings }}</td><td class="hint">Apply uses them ($0)</td></tr>
+    <tr><td>Not read yet</td><td class="mono">{{ est.unread }}</td><td class="mono">{{ est.unread_listings }}</td><td class="hint">Read sends them (paid, estimate below)</td></tr>
+    <tr><td>Read only by an older version</td><td class="mono">{{ est.stale }}</td><td class="mono">{{ est.stale_listings }}</td><td class="hint">Read does not re-read them (the reading cache reuses them) and Apply does not pool them &mdash; but a field they already filled keeps its value and still counts. A version change needs a re-read migration first.</td></tr>
+  </table>
+  </div>
+  <p class="fine">{{ with_readings }} listing{{ '' if with_readings == 1 else 's' }} hold{{ 's' if with_readings == 1 else '' }} at least one reading by the current version (any model).</p>
+
+  {% set jobrunning = job and job.status == 'running' %}
+  <div id="pajobwrap" class="pajob" {% if not job %}hidden{% endif %}>
+    <span id="pajob"></span>
+    <form method="post" action="/develop/photo-answers/stop" style="display:inline">
+      <button class="btn ghost" type="submit">Stop</button>
+    </form>
+  </div>
+
+  <form method="post" action="/develop/photo-answers/apply" class="inline-form" style="margin-top:10px">
+    <button class="btn ghost" type="submit" {{ 'disabled' if jobrunning or not with_readings else '' }}>Apply stored readings ($0)</button>
+    <span class="hint">re-applies what was already read to the six fields; no photo is read, nothing is sent</span>
+  </form>
+
+  {% set pmsg = 'Read ' ~ est.unread ~ ' photo(s) in ' ~ est.unread_listings ~ ' listing(s) with ' ~ est.model ~ ': estimated $' ~ ('%.2f'|format(est.usd)) ~ ' (an ESTIMATE, not the bill). Runs in the background; every call is logged. Continue?' %}
+  <form method="post" action="/develop/photo-answers/read" class="inline-form" style="margin-top:10px"
+        onsubmit='return confirm({{ pmsg|tojson }})'>
+    <input type="hidden" name="model" value="{{ est.model }}">
+    <input type="hidden" name="unread" value="{{ est.unread }}">
+    <label class="chk"><input type="checkbox" name="confirm" value="1" required> I accept the estimated cost</label>
+    <button class="btn" type="submit" {{ 'disabled' if (not vision_available) or jobrunning or not est.unread else '' }}>Read photos (paid)</button>
+    <span class="hint">{{ est.unread }} photo{{ '' if est.unread == 1 else 's' }} &middot; &asymp; ${{ '%.2f'|format(est.usd) }} <b>estimated</b>
+      ({{ est.calls_per_photo }} image calls per photo &times; ${{ '%.4f'|format(est.per_call) }}: {{ est.priced }}) &middot; see <a href="/develop/costs">Costs</a></span>
+  </form>
+</section>
+
+<script>
+(function () {
+  var wrap = document.getElementById('pajobwrap'), out = document.getElementById('pajob'),
+      stopForm = document.querySelector('#pajobwrap form');
+  function esc(s) { var d = document.createElement('div'); d.textContent = (s == null ? '' : String(s)); return d.innerHTML; }
+  function render(j) {
+    if (!j || j.status === 'idle') { if (wrap) wrap.hidden = true; return 'idle'; }
+    if (wrap) wrap.hidden = false;
+    var label = esc(j.label || j.kind || 'vision job');
+    var pct = j.total ? Math.min(100, Math.round(j.done / j.total * 100)) : 0;
+    if (j.status === 'running') {
+      out.innerHTML = '&#9203; <b>' + label + '</b> on ' + esc(j.dataset || '') + ' &mdash; <b>' + j.done + ' / ' + (j.total || '?') + '</b> &middot; ' + j.elapsed + 's<span class="pabar"><i style="width:' + pct + '%"></i></span>';
+      if (stopForm) stopForm.style.display = '';
+    } else {
+      out.innerHTML = '<b>' + label + ' &mdash; ' + esc(j.status) + '</b>' + (j.error ? (' &mdash; <span class="paerr">' + esc(j.error) + '</span>') : '') + ' &mdash; ' + j.done + ' of ' + (j.total || '?') + ' done.' + (j.note ? ('<span class="panote">' + esc(j.note) + '</span>') : '');
+      if (stopForm) stopForm.style.display = 'none';
+    }
+    return j.status;
+  }
+  function fresh() {                     // reload without the one-off notices (started, busy ...)
+    try {
+      var u = new URL(location.href);
+      ['started', 'busy', 'stale', 'unconfirmed', 'nokey', 'nothing', 'changed'].forEach(function (k) { u.searchParams.delete(k); });
+      location.replace(u.toString());
+    } catch (e) { location.reload(); }
+  }
+  var wasRunning = false;
+  function poll() {
+    fetch('/develop/photo-answers/status', { headers: { 'Accept': 'application/json' } })
+      .then(function (r) { return r.json(); })
+      .then(function (j) {
+        var st = render(j);
+        if (st === 'running') { wasRunning = true; setTimeout(poll, 2500); }
+        else if (wasRunning) { wasRunning = false; setTimeout(fresh, 1200); }
+      })
+      .catch(function () { setTimeout(poll, 4000); });
+  }
+  {% if job and job.status == 'running' %}wasRunning = true; poll();{% elif job %}render({{ job|tojson }});{% endif %}
+})();
+</script>
+{% endblock %}

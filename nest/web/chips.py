@@ -54,6 +54,7 @@ GAP_STATES = frozenset({"unknown", "unclear", "likely"})
 # rules or the AI) that nobody has reviewed says so; one set by hand says "confirmed". The quote
 # moves into a hover tooltip; the Full view keeps the quote and the source line as before.
 TAG_FROM_TEXT = "from the description"
+TAG_FROM_PHOTOS = "from the photos"            # G20: a value the photos answered, not yet reviewed
 TAG_CONFIRMED = "confirmed"
 _GENERIC_TEXT_TAG = "from the listing text"     # evidence.evidence's default tag: the Simple tag says it
 # The move-in costs ("The real numbers") whose value can come from the description.
@@ -63,7 +64,8 @@ FEE_FIELDS = ("security_deposit", "application_fee")
 def quiet_tag(ev) -> tuple:
     """(tag, tooltip) for a value's CURRENT evidence (``evidence.evidence``): text → "from the
     description" with its quote (and any hedge: "inferred from 'pet friendly'", the DHCR caveat)
-    in the tooltip; set by hand to a value → "confirmed" ("set by hand on <date>" in the tooltip).
+    in the tooltip; set by hand to a value → "confirmed" ("set by hand on <date>" in the tooltip);
+    answered by the photos (G20) → "from the photos" with the visual cue in the tooltip.
     Anything else (a page field, an amenity slug, a map estimate, a hand-set unknown) has no
     tag: (None, None). Display only."""
     if not ev:
@@ -77,6 +79,8 @@ def quiet_tag(ev) -> tuple:
         return TAG_FROM_TEXT, " — ".join(parts) or None
     if ev.get("kind") == _evidence.HUMAN and (ev.get("entry") or {}).get("value") is not None:
         return TAG_CONFIRMED, ev.get("label")
+    if ev.get("kind") == _evidence.PHOTO:
+        return TAG_FROM_PHOTOS, ev.get("label")
     return None, None
 
 
@@ -102,7 +106,8 @@ def fee_tags(listing, score) -> dict:
 # G19 (Q21): wording meant for whoever captures listings ("use the capture bookmarklet", "Fill in
 # this field to be sure", a pointer to a Full-only panel) is left out of the Simple view's flags.
 _CAPTURE_WORDS = re.compile(r"\b(capture|bookmarklet|fill in this field)\b", re.I)
-_FULL_ONLY_HINTS = ("See 'What we read in the description' on the listing page.",)
+_FULL_ONLY_HINTS = ("See 'What we read in the description' on the listing page.",
+                    "See 'What the photos answer' on the listing page.")
 _SENTENCE = re.compile(r"(?<=[.!?])\s+")
 
 
@@ -121,10 +126,15 @@ def simple_flag(flag) -> dict:
 def _sourced(chip: dict, listing, field: str) -> dict:
     """G18: attach the value's current source (quote + tag), or the 'disputed' state when the
     description contradicts the stored value. Display only — the stored value is unchanged.
-    G19: plus the Simple view's quiet tag (none on a disputed chip: its label says so)."""
+    G19: plus the Simple view's quiet tag (none on a disputed chip: its label says so).
+    G20: a photo dispute shows here too; ``dispute_from`` ('photos' / 'description') says which
+    panel settles it, so the chip links to "What the photos answer" (``#pa-<dispute_field>``) or to
+    "What we read in the description" (``#facts``)."""
     ev = _evidence.evidence(listing, field)
     chip.setdefault("quote", None)
     chip.setdefault("source", None)
+    chip["field"] = field
+    chip["dispute_from"] = None
     if ev:
         chip["source"] = chip["source"] or ev["tag"]
         if ev.get("short") and not chip["quote"]:
@@ -133,7 +143,8 @@ def _sourced(chip: dict, listing, field: str) -> dict:
     c = _evidence.open_conflict(listing, field)
     if c is not None:
         chip.update(state="disputed", label=f"{chip['label']} · disputed",
-                    source=_ne.conflict_message(c), tag=None, tag_title=None)
+                    source=_evidence.conflict_message(c), tag=None, tag_title=None,
+                    dispute_from="photos" if _evidence.is_photo_conflict(c) else "description")
     return chip
 
 

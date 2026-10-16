@@ -163,22 +163,40 @@ def list_listing_vision(conn, listing_id, engine, model=None):
 def write_listing_profile(conn, listing_id, engine, profile):
     """Write the aggregated visual profile into listings.attributes under
     ``vision_profile.<engine>`` (a rebuildable rollup; namespaced so finalists coexist).
-    Never wired to scoring this gen — it just sits there, inspectable."""
-    row = conn.execute("SELECT attributes FROM listings WHERE id=?", (listing_id,)).fetchone()
-    if row is None:
-        return
+    Never wired to scoring this gen — it just sits there, inspectable.
+
+    Atomic (G20 review): the read-modify-write of the attributes cell runs inside ``BEGIN
+    IMMEDIATE`` (when the connection has no transaction open), so a verdict another connection
+    commits meanwhile — a person's approval, set by hand (I7) — is re-read here, never written over
+    with a stale copy. A cell that does not parse as a JSON object is SKIPPED, never rewritten (the
+    profile is rebuildable; the cell may hold what nothing else can rebuild). Returns True when the
+    profile was written."""
+    own = not conn.in_transaction
+    if own:
+        conn.execute("BEGIN IMMEDIATE")
     try:
-        attrs = json.loads(row["attributes"] or "{}")
-    except (TypeError, ValueError):
-        attrs = {}
-    vp = attrs.get("vision_profile")
-    if not isinstance(vp, dict):
-        vp = {}
-    vp[engine] = profile
-    attrs["vision_profile"] = vp
-    conn.execute("UPDATE listings SET attributes=? WHERE id=?",
-                 (json.dumps(attrs, ensure_ascii=False), listing_id))
-    conn.commit()
+        row = conn.execute("SELECT attributes FROM listings WHERE id=?", (listing_id,)).fetchone()
+        try:
+            attrs = json.loads(row["attributes"] or "{}") if row is not None else None
+        except (TypeError, ValueError):
+            attrs = None
+        if not isinstance(attrs, dict):             # no listing, or an unreadable cell: leave it alone
+            if own:
+                conn.rollback()
+            return False
+        vp = attrs.get("vision_profile")
+        if not isinstance(vp, dict):
+            vp = {}
+        vp[engine] = profile
+        attrs["vision_profile"] = vp
+        conn.execute("UPDATE listings SET attributes=? WHERE id=?",
+                     (json.dumps(attrs, ensure_ascii=False), listing_id))
+        conn.commit()
+        return True
+    except Exception:
+        if own:
+            conn.rollback()
+        raise
 
 
 def coverage(conn):

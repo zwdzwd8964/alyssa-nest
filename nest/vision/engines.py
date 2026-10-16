@@ -211,7 +211,7 @@ def mine_library(repo, engine_name, model, k=8, cancel=None, progress=None, opts
 
 
 def analyze_listing(repo, listing_id, engine_name=None, model=None, use_cache=True, limit=None,
-                    cancel=None, progress=None, prefilter_k=None, prefilter_opts=None):
+                    cancel=None, progress=None, prefilter_k=None, prefilter_opts=None, media_ids=None):
     """Analyze a listing's gallery photos with one engine (cache-first) and roll the
     per-image results into a listing visual profile. Returns
     ``{per_image, profile, calls_made, cached}``. Degrades to a no-op result set when
@@ -220,7 +220,11 @@ def analyze_listing(repo, listing_id, engine_name=None, model=None, use_cache=Tr
     ``cancel`` (a threading.Event) stops the run BETWEEN photos; ``progress`` (a
     ``bump(n)`` callable) advances the Lab progress bar — so a long run stays background,
     cancellable, and observable (G10 freeze fix). Cancelled-before photos are left
-    un-analyzed (never cached as a stub), so a later run finishes them."""
+    un-analyzed (never cached as a stub), so a later run finishes them.
+
+    ``media_ids`` (G20: the snapshot a confirmed paid read was confirmed for) is an allowlist of
+    the gallery photos that may be SENT: a photo outside it is never read here (it waits for a later
+    run), while a cached reading of it still counts at $0. None (the default) = every photo."""
     settings = repo.get_settings()
     engine = get_vision_engine(engine_name or DEFAULT_ENGINE)
     model = model or settings.get("vision_model") or DEFAULT_MODEL
@@ -258,9 +262,13 @@ def analyze_listing(repo, listing_id, engine_name=None, model=None, use_cache=Tr
             return c if (c and c.get("parse_status") == "analyzed") else None
 
         todo = [m for m in media if not _hit(m["id"])]
+        n_cached = len(media) - len(todo)
+        if media_ids is not None:                # G20: never send a photo the run was not confirmed for
+            allow = set(media_ids)
+            todo = [m for m in todo if m["id"] in allow]
         calls = 0
-        if progress is not None and (len(media) - len(todo)):
-            progress(len(media) - len(todo))     # count already-cached photos toward the bar
+        if progress is not None and n_cached:
+            progress(n_cached)                   # count already-cached photos toward the bar
 
         fresh, attempted = {}, set()
         if todo and engine.per_listing:
@@ -304,7 +312,7 @@ def analyze_listing(repo, listing_id, engine_name=None, model=None, use_cache=Tr
         if per_image:
             store.write_listing_profile(conn, listing_id, engine.name, profile)
         return {"per_image": per_image, "profile": profile, "calls_made": calls,
-                "cached": len(media) - len(todo), "fresh_analyzed": fresh_analyzed,
+                "cached": n_cached, "fresh_analyzed": fresh_analyzed,
                 "engine": engine.name, "model": model}
     finally:
         conn.close()

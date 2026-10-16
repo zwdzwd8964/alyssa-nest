@@ -109,6 +109,8 @@ Agreement is not accuracy here: the reference is itself a model reading descript
 | D16 | Review round 1 confirmed defects in the entrants while the pilot ran on the old code | **Fix everything confirmed, then re-run all five on a fresh copy** (≈ $3.5 more); the first run is kept as v1, for reference only (§8). |
 | D18 | The tournament's survivor (Pick) | **`vision_qa_refute_v1` — propose and refute.** The only entrant with zero false "present" answers on both the gold set and the blind audit; a "present" fills a field without review, so a false one is the costliest error. The four others are fossils (§8). |
 | D17 | May a studio's main-room photo answer the dishwasher and the bedroom window? | **Presence only.** A seen dishwasher or window counts; a studio main-room photo never proves an absence (the kitchenette or the window wall may be behind the camera) — its `absent` is downgraded to `not_in_view`. |
+| D19 | An elevator seen in the photos clears the high walk-up deal-breaker and earns the elevator preference — fill it at once? | **Held for approval when the floor is unknown or 5 or higher** — or at the deal-breaker's own limit when Preferences sets it lower; filled at once on a known lower floor, where it can only earn the preference. A freight lift or another building's lobby must not silently hide a 5th-floor walk-up. |
+| D20 | What approving a photo answer does | **The same as G18's Approve: a hand-set value.** The answer goes into its field as `{from: "human", via: "photos", …}`, outranks every writer and is undone by the same Undo. There is no separate "approved" rung (this settles O3). |
 
 ### INV-1 as amended by D2
 
@@ -226,38 +228,75 @@ its own photos directly.
 When photos of one listing disagree on a field (one `present`, one `absent`), there is no proposal and the
 panel shows the internal disagreement.
 
-### 3.6 Writing to the fields (`nest/enrichment/photo_evidence.py::apply_photo_evidence`)
+### 3.6 Writing to the fields (`nest/data_foundation.py::apply_photo_evidence`)
 
-The G18 machinery is reused, not copied:
+The writer sits beside G18's in `nest/data_foundation.py`, because it reuses that machinery (provenance,
+the currency rule, the human lock, `_write_field`, `_save`, `_log`); the record and its pure readers live in
+`nest/enrichment/photo_evidence.py`, which imports nothing from `nest.vision`. The vision side
+(`nest/vision/photo_answers.py`) loads the survivor's newest reading of each gallery photo **at the current
+engine version**, pools them with `answers.aggregate` and hands the result in, inside one `BEGIN IMMEDIATE`
+transaction; it never calls a provider. The paid reading (`analyze_listing`) stays a separate step that
+writes no field.
 
 - **Provenance** in `attributes.derived[target]` (the G15.3 slot):
   ```json
-  {"from": "photos", "question": "dishwasher", "answer": "present", "media_ids": [812],
-   "media_vision_ids": [4410], "engine": "<the survivor's engine name>", "prompt_version": 1,
-   "model": "gpt-5-mini", "value": true, "at": "…", "supersedes": null}
+  {"from": "photos", "value": true, "reason": "a kitchen photo shows a dishwasher",
+   "media_ids": [812], "media_vision_ids": [4410], "cues": ["dishwasher panel left of the sink"],
+   "engine": "vision_qa_refute_v1", "engine_version": "4", "model": "gpt-5-mini",
+   "read_at": "…", "at": "…", "supersedes": null}
   ```
-- **The currency rule (compare-and-swap)** and **`human_locked`**, exactly as G18 §3.6.
-- **Source ladder:** human > **approved reading** (any source; O3) > structured page field / amenity slug /
-  transit row > MTA estimate > listing text **=** photos > nothing.
-- **Text and photos (D6).** They agree → keep the existing value and add `corroborated_by: "photos"`. They
-  disagree and neither is approved → the field goes to unknown; the conflict goes to
-  `attributes.photo_evidence.conflicts` and `decision_log`; a zero-weight warn flag
-  `photo_conflict_<target>` (the twin of G18's `text_conflict_`) lists it as a downside; an unknown
-  deal-breaker reads "photos and description disagree — see What the photos answer".
-- **Held proposals** go to `attributes.photo_evidence.pending[target]` plus a `decision_log` event; the
-  field is not written. Approval writes it with `approved: {"by": "human", "at", "event_id"}`; rejection
-  records the verdict and writes nothing.
+- **The record** `attributes.photo_evidence`: the read (engine, model, version, time, coverage), the
+  proposals it applied (so it can be **re-applied at $0** after a verdict or after G18 re-reads the
+  description), the photos' internal disagreements, a status per field (`filled`, `held`,
+  `corroborated`, `agrees`, `compatible`, `disputed`, `kept`, `locked`, `rejected`), the open conflicts,
+  superseded photo entries and the Human's rejections.
+- **The currency rule (compare-and-swap)** and **`human_locked`**, exactly as G18 §3.6. A hand-set value is
+  never touched; a disagreeing answer becomes a suggestion (I7).
+- **Source ladder:** human (an approved photo answer is one, D20) > structured page field / amenity slug /
+  transit row > MTA estimate > listing text **=** photos > nothing. The photos join G18's weak rung, so a
+  page field or an amenity slug replaces a photo value (the photo entry kept flat under `supersedes`).
+- **Text and photos (D6).** They agree → the existing value stays and the status reads `corroborated`
+  (kept in the photo record, never inside the text's provenance entry, which G18 rewrites). They disagree
+  and neither is approved → the field goes to **unknown**; the dispute goes to
+  `attributes.photo_evidence.conflicts` and `decision_log`; a zero-weight warn flag `photo_conflict_<target>`
+  (the twin of G18's `text_conflict_`) lists it as a downside; an unknown deal-breaker reads "The photos and
+  the description disagree about … — see What the photos answer". **G18 is taught the same rule:** it never
+  refills a field a photo dispute left unknown while its reading still disagrees, it leaves a photo-held
+  value to the photo pass instead of keeping it as a stronger source, and every G18 write re-applies the
+  stored photo record. The reverse holds too: when the photos let go of a field the description states
+  (a dispute that closed, a value retracted or rejected, an answer now held), the photo pass has G18
+  re-read the description at $0 and re-applies itself once, so the field goes back to the description's
+  reading instead of staying unknown — the two writers settle in ONE call. When the description comes
+  round (or stops saying it), the dispute closes on its own, and the closure is logged. Laundry in-unit vs in-building is never a dispute; a washer seen
+  in the unit upgrades a building-level value from the amenity list or the text (the D5 twin).
+- **A stronger source that disagrees** (a page field, an amenity slug, a value recorded at intake) keeps its
+  value; the disagreement is a `kept` conflict with the same zero-weight flag.
+- **Held answers** (D4 absence, D5 deal-breaker triggers, light while `LIGHT_AUTOFILL` is off, D19) wait in
+  the record with status `held` and a `decision_log` event; the field is not written and no score moves.
+- **Verdicts.** Approve (D20) = `confirm_photo_answer`, a hand-set value whose `prior` carries the photo
+  status and disputes it closed, so Undo (`undo_fact_correction`) reopens them. Reject =
+  `reject_photo_answer`: the answer is recorded under `rejected` and never used (a value it filled is
+  retracted; a disputed field goes back to the description's reading); "Undo rejection" uses it again.
+  A rejection means "not this answer", never the opposite value. G18's own Approve on a field the photos
+  dispute closes the photo dispute the same way.
 - **Retraction.** A re-read that no longer supports a value, or a rejection of an applied value, restores
-  the `supersedes` entry when there is one, else unknown (the G18 rule).
+  the `supersedes` entry when there is one, else unknown (the G18 rule) — except a superseded description
+  or photo reading, which is never put back as it was (the text may have changed since, or the answer may
+  have been rejected): the field is re-derived from what the description and the photos say now.
+- **Re-applied at $0 whenever its inputs move:** after every G18 write, after a hand correction and its
+  Undo (statuses are recomputed, never restored from a snapshot), when Preferences changes the walk-up
+  limit (D19), and after the G18 rollback tool.
 - A run that changes nothing writes nothing.
 
 ### 3.7 Review on the detail page (extends G19)
 
-The Full view gains **"What the photos answer"**: one line per field with its value, its state (filled /
-held / disputed / not seen), the photos as thumbnails and each cue. Approve and reject reuse
-`nest/vision/verdicts.py` with a new unit `answer` (today `UNITS = ("photo", "note")`): approving a held
-item applies it; rejecting an applied one retracts it (§3.6). The breakdown line says "from photos: <cue>"
-the way G18 says "from the listing text". Facts only — the opinion panel belongs to layer 3.
+The Full view gains **"What the photos answer"**: one line per field with its value, its status, the
+photos as thumbnails and each cue. Approve, Reject and their Undo post to their own route
+(`POST /listings/{id}/photo-answers`, public and same-origin checked like the facts panel) and rescore the
+listing; G19's `/review` route and `nest/vision/verdicts.py` stay record-only, as their tests pin. The
+breakdown line says "from photos: <cue>" the way G18 says "from the listing text"; the Simple view's quiet
+tag says "from the photos"; Top Picks says "seen in the photos". Facts only — the opinion panel belongs to
+layer 3.
 
 ### 3.8 The red-line tests
 
@@ -345,7 +384,7 @@ survivor. Only the survivor runs on the full dataset and feeds the writer.
 |---|---|---|
 | O1 | Which 3–5 sub-methods enter the tournament | **Decided (D12): all five.** |
 | O2 | All photos, or the K=8 prefilter | All readable photos: absence and triage need coverage (+144 photos locally ≈ +$0.6). |
-| O3 | Where an approved reading sits on the ladder | Just below a human-set value, above every automatic source. |
+| O3 | Where an approved reading sits on the ladder | **Decided (D20): it is a hand-set value.** |
 | O4 | Model | The current vision model (gpt-5-mini), re-priced before the run. |
 | O5 | Read photos automatically after each detail capture | Not in G20; revisit once the pilot shows cost and precision. |
 | O6 | Branch and parent | `feat/g20-photo-answers` from `main` `dc7229c`. |
@@ -425,6 +464,36 @@ and why; git history keeps every earlier wording (I6). This section records the 
 - **The Human's pick (D18): `vision_qa_refute_v1`.** The full tournament code (all five entrants and their
   tests) is preserved on branch **`g20-tournament-fossils`** (e0f1eae); the feature branch keeps the shared
   contract, the scorer, the runner and the survivor only.
+- **The write path (§3.6, D19, D20).** `apply_photo_evidence` and the verdicts in `nest/data_foundation.py`,
+  the record in `nest/enrichment/photo_evidence.py`, the $0 apply step in `nest/vision/photo_answers.py`;
+  G18 taught D6 (two hooks and a re-apply after every write); the photos joined the weak rung; the
+  `photo_conflict_` flag, the deal-breaker wording and the "from photos" labels added. A read-only map of
+  G18's write path (four agents) found the integration risks first: G18 refilling a disputed field, G18
+  keeping a photo value as if it were stronger, a corroboration marker G18 would erase, and the import
+  guard around `verdicts.py`.
+- **The review panel and the maker page (§3.7).** `POST /listings/{id}/photo-answers` (Approve = D20, Reject,
+  Undo rejection, Undo approval; public, same-origin checked, dataset-stamped, rescores the listing), the
+  Full-view section "What the photos answer", and `/develop/photo-answers` (counts, the ESTIMATED cost of
+  the unread photos, a $0 "Apply stored answers" and a confirmed paid "Read photos" job).
+- **Review round 5** (95 agents: 7 review dimensions, 2 independent verifiers per finding): 44 findings,
+  36 confirmed, 6 split, 2 refuted. The confirmed ones fell into a few root causes, all fixed: the photo pass
+  left a field UNKNOWN when it let go of a value the description states (a closed dispute, a retracted or
+  rejected corroborated value, an answer now held — a "Windowless bedroom" deal-breaker could slip); a
+  retraction restored a description reading the text no longer contained; D19 was not re-checked when the
+  floor was corrected or Preferences lowered the walk-up limit, and a limit of 0 was read differently from the
+  scorer; Undo restored a snapshot of the photo status instead of recomputing it; decision_log lost G18's
+  step when both writers moved one field, the one-time pass did not count the photo pass's changes (so no
+  rescore was queued) and a dispute's closure was not logged; the G18 rollback tool could restore a rejected
+  photo value; the description panel still said "used" for a disputed reading; jobs reported "done" while
+  listings failed; a confirmed paid read could send photos added mid-run; the two buttons pooled readings
+  by different rules; the paid job's profile write could overwrite a concurrent approval; a photo-dispute
+  chip pointed at the description panel; "Undo rejection" claimed the answer was used; a malformed record
+  returned a 500. Known limit, stated on the maker page: a survivor version bump needs a re-read migration
+  (the reading cache ignores the version), so none is planned without one.
+- **Found on the way (G18, not fixed here):** the rules read "bedroom has a window", "bedroom with
+  window(s)" and "each bedroom has windows" as **no** window (`bedroom_window.neg` accepts "has / with" before
+  an optional article), which triggers the deal-breaker. In the local copy of the active dataset one listing
+  is blocked this way ("Bedroom with windows and deep closet"). Reported to the Human.
 
 ### Fossil record (NORTH_STAR §6)
 

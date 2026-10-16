@@ -76,6 +76,9 @@ ROUTE_POLICY = {
     ("POST", "/listings/{listing_id}/facts/undo"): PUBLIC,   # G18: its Undo (same-origin checked)
     ("POST", "/listings/{listing_id}/map-session"): PUBLIC,  # G19: the map's I3 beacon (same-origin checked)
     ("POST", "/listings/{listing_id}/review"): PUBLIC,       # G19: approve / reject a reading (same-origin checked)
+    # G20 (D20): approve / reject / undo what the photos answer — approving sets the field by hand,
+    # like /facts, so it is hers and open the same way (same-origin checked, dataset-stamped)
+    ("POST", "/listings/{listing_id}/photo-answers"): PUBLIC,
     ("GET", "/intake"): PUBLIC,
     ("POST", "/intake"): PUBLIC,
     ("POST", "/intake/paste"): PUBLIC,
@@ -131,6 +134,11 @@ ROUTE_POLICY = {
     ("POST", "/develop/notes/read"): ADMIN,      # paid LLM calls (confirmed count + estimate)
     ("POST", "/develop/notes/stop"): ADMIN,
     ("GET", "/develop/notes/status"): ADMIN,
+    ("GET", "/develop/photo-answers"): ADMIN,            # G20: the photos' answers of the active dataset
+    ("POST", "/develop/photo-answers/apply"): ADMIN,     # $0: applies stored readings to the six fields
+    ("POST", "/develop/photo-answers/read"): ADMIN,      # paid vision calls (confirmed count + estimate)
+    ("POST", "/develop/photo-answers/stop"): ADMIN,
+    ("GET", "/develop/photo-answers/status"): ADMIN,
     ("GET", "/develop/costs"): ADMIN,
     ("POST", "/develop/costs/reprice"): ADMIN,
     # Harvest: starts a local process that drives the maker's Chrome — a maker tool, page included.

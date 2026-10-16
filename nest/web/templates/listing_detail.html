@@ -140,6 +140,8 @@
   {% endif %}
 
   {% if chips %}
+  {# G20: a photo dispute is settled under "What the photos answer" (its row, else the panel) #}
+  {% set pa_rows = (photo_answers.rows|map(attribute='field')|list) if photo_answers else [] %}
   <section class="panel knowrow">
     <h3>What we know about this unit</h3>
     <ul class="know-list">
@@ -157,7 +159,8 @@
           {% if c.tag %}<span class="kn-tag" data-simple{% if c.tag_title %} title="{{ c.tag_title }}"{% endif %}>{{ c.tag }}</span>{% endif %}
           {# S6: "capture" is the maker's task (Full); a disputed chip's pointer stays in both views #}
           {% if c.state in ['unknown','unclear','likely'] %}<a class="kn-capture" href="#complete" data-full>Capture to confirm &rarr;</a>{% endif %}
-          {% if c.state == 'disputed' %}<a class="kn-capture" href="#facts"{% if c.source %} title="{{ c.source }}"{% endif %}>See what we read &rarr;</a>{% endif %}
+          {% if c.state == 'disputed' and c.dispute_from == 'photos' %}<a class="kn-capture" href="#{{ ('pa-' ~ c.field) if c.field in pa_rows else 'photo-answers' }}"{% if c.source %} title="{{ c.source }}"{% endif %}>See what the photos answer &rarr;</a>
+          {% elif c.state == 'disputed' %}<a class="kn-capture" href="#facts"{% if c.source %} title="{{ c.source }}"{% endif %}>See what we read &rarr;</a>{% endif %}
         </div>
       </li>
       {% endfor %}
@@ -222,6 +225,83 @@
     {% endif %}
   </section>
   {% endif %}
+
+  {# G20 (§3.7, D20): what the photos answer about six of the fields the score reads — facts only,
+     each answer with the photos it rests on (photo_answers_view.panel). Approve = setting the field by
+     hand to the photos' answer, exactly like Approve under "What we read" (it counts in the score;
+     Undo puts the earlier value back); Reject = the answer is not used. Every control posts to
+     /listings/{id}/photo-answers (same-origin; base.html stamps the dataset). Rendering reads only
+     the listing's stored attributes: no photo is read and nothing is sent ($0). #}
+  <section class="panel photo-answers" id="photo-answers" data-full>
+    <h3>What the photos answer <small>&mdash; facts read from this listing&rsquo;s photos, each with the photos it rests on</small></h3>
+    {% if pa_toast %}<div class="toast pa-toast pa-{{ pa_toast_key }}">{{ pa_toast }}</div>{% endif %}
+    {% if photo_answers %}
+    {% set h = photo_answers.header %}
+    <p class="pa-head">Read by {{ h.engine }}{% if h.version %} v{{ h.version }}{% endif %}{% if h.model %} ({{ h.model }}){% endif %}{% if h.date %} on {{ h.date }}{% endif %} &middot; {% if h.gallery %}{{ h.analyzed }} of {{ h.gallery }} gallery photo{{ 's' if h.gallery != 1 }} read{% if h.unread %} &mdash; {{ h.unread }} not read{% endif %}{% else %}{{ h.analyzed }} photo{{ 's' if h.analyzed != 1 }} read{% endif %}.</p>
+    {% if photo_answers.held %}<p class="pa-wait">{{ photo_answers.held }} answer{{ 's wait' if photo_answers.held != 1 else ' waits' }} for your approval &mdash; not used until you approve.</p>{% endif %}
+    {% if photo_answers.rows %}
+    <ul class="fact-list pa-list">
+      {% for r in photo_answers.rows %}
+      <li class="fact pa-row pa-{{ r.status }}" id="pa-{{ r.field }}">
+        <div class="fact-head">
+          <span class="fact-name">{{ r.name }}</span>
+          <span class="fact-val">{{ r.value }}</span>
+          <span class="fbadge{{ ' inf' if r.attention else ' dim' }}">{{ r.badge }}</span>
+        </div>
+        <p class="fact-status pa-words">{{ r.words[:1]|upper }}{{ r.words[1:] }}.</p>
+        {% if r.approved_value %}<p class="fact-status">The value approved was {{ r.approved_value }}; the photos now say {{ r.value }}.</p>{% endif %}
+        {% if r.reason %}<p class="fact-status pa-reason">Why: {{ r.reason }}</p>{% endif %}
+        {% if r.photos %}
+        <div class="pa-photos" aria-label="The photos this answer rests on">
+          {% for ph in r.photos %}
+          {% if ph.href %}<a class="pa-ph" href="{{ ph.href }}" target="_blank" rel="noopener" title="Photo {{ ph.n }} of the gallery (opens the image)">{% else %}<span class="pa-ph" title="Photo {{ ph.n }} of the gallery">{% endif %}<img class="pa-thumb" src="{{ ph.src }}" data-fallback="{{ ph.fallback }}" loading="lazy" alt="photo {{ ph.n }}"><small>photo {{ ph.n }}</small>{% if ph.href %}</a>{% else %}</span>{% endif %}
+          {% endfor %}
+        </div>
+        {% endif %}
+        {% if r.missing %}<p class="fact-status">{{ r.missing }} cited photo{{ 's are' if r.missing != 1 else ' is' }} no longer in this listing&rsquo;s gallery.</p>{% endif %}
+        {% if r.cues %}<p class="fact-quote pa-cues">What shows it: {% for c in r.cues %}&ldquo;{{ c }}&rdquo;{{ '; ' if not loop.last }}{% endfor %}</p>{% endif %}
+        {% if r.dissent %}
+        <div class="pa-dissent"><span class="fact-status">Pointing the other way:</span>
+          {% for d in r.dissent %}<span class="pa-against">{% if d.photo %}<img class="pa-thumb sm" src="{{ d.photo.src }}" data-fallback="{{ d.photo.fallback }}" loading="lazy" alt="photo {{ d.photo.n }}"> photo {{ d.photo.n }}{% else %}a photo no longer in the gallery{% endif %}{% if d.cue %} &mdash; &ldquo;{{ d.cue }}&rdquo;{% endif %}</span>{% endfor %}
+        </div>
+        {% endif %}
+        {% if r.against %}<p class="fact-status pa-replace">{{ r.against }}</p>{% endif %}
+        {% if r.conflict %}<p class="fact-status pa-conflict">{{ r.conflict }}</p>{% endif %}
+        {% if r.rejected_note %}<p class="fact-status">{{ r.rejected_note }}</p>{% endif %}
+        {% if r.approve or r.reject %}
+        <form method="post" action="/listings/{{ listing.id }}/photo-answers" class="pa-form">
+          <input type="hidden" name="target" value="{{ r.field }}">
+          <input type="hidden" name="seen" value="{{ r.seen }}">
+          <span class="fix-q">Is &ldquo;{{ r.value }}&rdquo; right?</span>
+          {% if r.approve %}<button class="fixbtn" type="submit" name="verdict" value="approve" title="Approve — set this field by hand to the photos' answer. It counts in the score; Undo puts the earlier value back.">Approve</button>{% endif %}
+          {% if r.reject %}<button class="fixbtn ghost" type="submit" name="verdict" value="reject" title="Reject — this answer is wrong: it is not used, and a value it filled is taken back. It never sets the opposite value.">Reject</button>{% endif %}
+        </form>
+        {% endif %}
+        {% if r.unreject_at %}
+        <form method="post" action="/listings/{{ listing.id }}/photo-answers" class="pa-undo">
+          <input type="hidden" name="target" value="{{ r.field }}">
+          <input type="hidden" name="at" value="{{ r.unreject_at }}">
+          <button class="link" type="submit" name="verdict" value="unreject" title="Consider the photos' answer again, under the same rules as before (it may fill the field, wait for your approval, or stay unused)">Undo rejection</button>
+        </form>
+        {% endif %}
+        {% if r.undo_at %}
+        <form method="post" action="/listings/{{ listing.id }}/photo-answers" class="pa-undo">
+          <input type="hidden" name="target" value="{{ r.field }}">
+          <input type="hidden" name="at" value="{{ r.undo_at }}">
+          <button class="link" type="submit" name="verdict" value="undo" title="Put back the value and the source this field had before the approval">Undo approval</button>
+        </form>
+        {% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <p class="fine">The photos we read answer none of these questions.</p>
+    {% endif %}
+    <p class="fine pa-how">Approve sets the field by hand to the photos&rsquo; answer: it counts in the score, and Undo puts the earlier value back. Reject means the answer is not used; it never sets the opposite value.</p>
+    {% else %}
+    <p class="fine pa-empty">{{ pa_empty }}</p>
+    {% endif %}
+  </section>
 
   {% if fb == 'ok' %}
   {# G15.3 (I2): the old toast promised "updated the preference model and re-ranked everything" on

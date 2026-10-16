@@ -1048,9 +1048,37 @@ def _review_toast(rv: str) -> tuple:
     return "", "", None
 
 
+# G20 (§3.7, D20): what the photo-answer route says back on the listing page (?pa=...). Approving a
+# photo answer IS setting the field by hand (G18's Approve), so it reaches the score — and says so.
+PHOTO_ANSWER_VERDICTS = ("approve", "reject", "unreject", "undo")
+_PA_TOASTS = {
+    "approved": "Approved — set by hand from the photos' answer. It counts in the score now; Undo puts the "
+                "earlier value back.",
+    "rejected": "Rejected — this answer is not used; any value it had filled was taken back.",
+    # Undoing a rejection re-applies the answer under the same rules; what that gives is read from the
+    # field's photo status afterwards — "used" only when the answer really fills the field (G20 review).
+    "unrejected": "Rejection undone — the photos' answer is considered again; its row shows where it stands.",
+    "unrejected-used": "Rejection undone — the photos' answer is used again.",
+    "unrejected-held": "Rejection undone — the photos' answer is back to waiting for your approval; it is "
+                       "not used until you approve it.",
+    "unrejected-disputed": "Rejection undone — the photos' answer is considered again; it disagrees with the "
+                           "description, so the field is left unknown until you settle it.",
+    "unrejected-kept": "Rejection undone — the photos' answer is considered again; another source is kept, so "
+                       "it is not used.",
+    "undone": "Undone — the earlier value and its source are back.",
+    "moved": "this value changed since; nothing was undone",
+    "stale": "The photos' answer changed since this page was loaded, so nothing was saved. Look again and retry.",
+    "bad": "Nothing was saved — that action does not apply to this answer now. Reload the page to see where it stands.",
+}
+_PA_PAST = {"approve": "approved", "reject": "rejected", "unreject": "unrejected", "undo": "undone"}
+# The photo status an undone rejection lands on -> its toast (anything else: the neutral one).
+_PA_UNREJECTED = {"filled": "unrejected-used", "corroborated": "unrejected-used", "held": "unrejected-held",
+                  "disputed": "unrejected-disputed", "kept": "unrejected-kept"}
+
+
 @app.get("/listings/{listing_id}", response_class=HTMLResponse)
 def listing_detail(request: Request, listing_id: int, fb: str = "", fx: str = "", view: str = "",
-                   rv: str = ""):
+                   rv: str = "", pa: str = ""):
     r = repo()
     listing = r.get_listing(listing_id)
     if listing is None:
@@ -1080,6 +1108,14 @@ def listing_detail(request: Request, listing_id: int, fb: str = "", fx: str = ""
     finally:
         conn.close()
     review_where, review_key, review_toast = _review_toast(rv)
+    from . import photo_answers_view as _pav
+    pa_empty = _pav.EMPTY
+    try:                                                # G20 (§3.7): "What the photos answer" ($0, attributes only)
+        photo_answers = _pav.panel(listing, photos)
+    except Exception:                                   # a malformed record: the page still renders (S3)
+        import logging
+        logging.getLogger("nest").exception("G20: the photo record of listing %s could not be shown", listing_id)
+        photo_answers, pa_empty = None, _pav.UNREADABLE
     chips = _chips.chip_states(listing)                 # G15: the four tri-state chips (display-only)
     prefs = {p.key: p for p in r.list_preferences()}
     return templates.TemplateResponse(request, "listing_detail.html", _ctx(
@@ -1091,6 +1127,8 @@ def listing_detail(request: Request, listing_id: int, fb: str = "", fx: str = ""
         facts=facts, unknown_hints=_facts.unknown_hints(listing, score, prefs, facts),  # G18
         fact_toast=_FACT_TOASTS.get(fx), fact_toast_key=fx if fx in _FACT_TOASTS else "",
         review_toast=review_toast, review_key=review_key, review_where=review_where,   # G19 (§3.3)
+        photo_answers=photo_answers, pa_empty=pa_empty,                               # G20 (§3.7)
+        pa_toast=_PA_TOASTS.get(pa), pa_toast_key=pa if pa in _PA_TOASTS else "",
         groups=_breakdown_by_tier(score),
         # G16: how the listing changed over its captures (newest-wins history + kept conflicts)
         rent_history=_rent_history(r.list_observations([listing_id]).get(listing_id, [])),
@@ -1251,6 +1289,72 @@ async def undo_listing_fact(listing_id: int, request: Request):
         return _facts_back(listing_id, "moved")
     services.score_and_store(r, r.get_listing(listing_id), log=False)
     return _facts_back(listing_id, "undone")
+
+
+def _photo_answers_back(listing_id: int, key: str, target: str = "") -> RedirectResponse:
+    """Back to the field's row (on success) or the panel (on a refusal) — both in Full."""
+    anchor = f"pa-{target}" if target else "photo-answers"
+    return RedirectResponse(f"/listings/{listing_id}?pa={key}#{anchor}", status_code=303)
+
+
+@app.post("/listings/{listing_id}/photo-answers")
+async def photo_answer_verdict(listing_id: int, request: Request):
+    """G20 (§3.7, D20): a person's verdict on what the photos answer about one field — ``approve``
+    (= setting the field by hand to the photos' answer, exactly G18's Approve: a ``from: 'human'``
+    value that counts in the score), ``reject`` (the answer is not used; a value it filled is taken
+    back), ``unreject`` (``at`` = the rejection's time) or ``undo`` (G18's Undo of the hand-set value,
+    ``at`` = its time; a compare-and-swap). ``seen`` = the answer's ``reading_token`` the page showed:
+    an answer that changed since is refused. One BEGIN IMMEDIATE transaction; on success only this
+    listing is rescored. PUBLIC like /facts (the Human's G15.3 access model), so this handler refuses
+    a form posted by another site itself; the G17 middleware checks the page's dataset stamp. It
+    never follows a posted ``next``."""
+    if not auth.same_origin(request):
+        return JSONResponse({"ok": False, "error": "cross-site request refused"}, status_code=403)
+    form = await request.form()
+    r = repo()
+    if r.get_listing(listing_id) is None:
+        return RedirectResponse(f"/listings/{listing_id}", status_code=303)
+    from .. import data_foundation as _df
+    from ..enrichment import photo_evidence as _pe
+
+    target = (form.get("target") or "").strip()
+    verdict = (form.get("verdict") or "").strip()
+    if target not in _pe.FIELDS or verdict not in PHOTO_ANSWER_VERDICTS:
+        return _photo_answers_back(listing_id, "bad")
+    seen = form.get("seen")
+    at = (form.get("at") or "").strip()
+    conn = r._conn()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        if verdict == "approve":
+            out = _df.confirm_photo_answer(conn, listing_id, target, seen=seen)
+        elif verdict == "reject":
+            out = _df.reject_photo_answer(conn, listing_id, target, seen=seen)
+        elif verdict == "unreject":
+            out = _df.unreject_photo_answer(conn, listing_id, target, at)
+        else:
+            out = _df.undo_fact_correction(conn, listing_id, target, at)
+        if out.get("ok") is False:            # a compare-and-swap that found the value moved
+            conn.rollback()
+            return _photo_answers_back(listing_id, "moved")
+        conn.commit()
+    except _df.CorrectionError as exc:
+        conn.rollback()
+        return _photo_answers_back(listing_id, "stale" if "changed since" in str(exc) else "bad")
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+    listing = r.get_listing(listing_id)
+    services.score_and_store(r, listing, log=False)
+    key = _PA_PAST[verdict]
+    if verdict == "unreject":                 # say what the re-applied answer does now, never more
+        st = out.get("status") if isinstance(out, dict) else None
+        if st is None and listing is not None:
+            st = _pe.status(listing.attributes or {}).get(target)
+        key = _PA_UNREJECTED.get(st, key)
+    return _photo_answers_back(listing_id, key, target)
 
 
 @app.post("/listings/{listing_id}/reconsider")
@@ -1682,6 +1786,8 @@ def preferences(request: Request):
 async def update_preferences(request: Request):
     form = await request.form()
     r = repo()
+    old_limit = r.get_settings().get("walkup_floor_limit")
+    limit_changed = False
     # Update weights + active flags for each preference.
     for pref in r.list_preferences():
         weight_raw = form.get(f"weight_{pref.id}")
@@ -1697,9 +1803,15 @@ async def update_preferences(request: Request):
     for key in ("budget_min", "budget_max", "income_annual", "sqft_min", "sqft_max", "walkup_floor_limit"):
         if form.get(key) not in (None, ""):
             try:
-                r.set_setting(key, float(form.get(key)))
+                value = float(form.get(key))
             except ValueError:
-                pass
+                continue
+            if key == "walkup_floor_limit":
+                try:
+                    limit_changed = float(old_limit) != value
+                except (TypeError, ValueError):
+                    limit_changed = True
+            r.set_setting(key, value)
     for key in ("commute_anchor", "living_setup", "unit_type", "target_area"):
         if form.get(key) is not None:
             r.set_setting(key, str(form.get(key)).strip())
@@ -1710,6 +1822,21 @@ async def update_preferences(request: Request):
     r.log_decision(DecisionLog(
         event_type="preference_edit", summary="Preferences / settings updated by hand.", payload={},
     ))
+    if limit_changed:
+        # G20 (D19): an elevator the photos saw waits for approval at or above this limit, so a new
+        # limit re-applies every stored photo record ($0, no photo is read) before the rescore.
+        from .. import data_foundation as _df
+
+        conn = r._conn()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            _df.reapply_photo_records(conn, log=True)
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
     services.rescore_all(r, reason="preferences edited")
     return RedirectResponse("/preferences", status_code=303)
 
@@ -2436,6 +2563,141 @@ def notes_status():
     from ..enrichment import note_jobs
 
     return JSONResponse(note_jobs.status() or {"status": "idle"})
+
+
+# ---------------------------------------------------------------------------
+# G20 — what the photos answer (the maker's side). The paid reading (the survivor, D18) and the $0
+# apply run as single-flight background jobs on the vision job runner (nest/vision/jobs.py). These
+# pages make NO provider call on GET; a paid run starts only after the count and the ESTIMATED
+# cost are confirmed (I3).
+# ---------------------------------------------------------------------------
+def _photo_model(value) -> str:
+    """The model a photo-answer run uses: a supported one named by the form, else the survivor's."""
+    from ..vision import photo_answers as _pa
+    from ..vision import provider as _vp
+
+    value = (value or "").strip()
+    return value if value in _vp.SUPPORTED_MODELS else _pa.READ_MODEL
+
+
+_PA_PAGE_FLAGS = ("busy", "stale", "unconfirmed", "nokey", "nothing", "changed", "started")
+
+
+@app.get("/develop/photo-answers", response_class=HTMLResponse)
+def photo_answers_page(request: Request, model: str = ""):
+    """The photo answers of the active dataset: how many listings hold a photo record and what was
+    done with each answer, how many listings have readings / unread gallery photos for the survivor
+    at its current version, the ESTIMATED cost of reading the rest, the running job, the $0 'Apply'
+    and the confirmed 'Read' buttons. GET makes no provider call ($0)."""
+    from ..enrichment import photo_evidence as _pe
+    from ..vision import jobs as _vjobs
+    from ..vision import photo_answers as _pa
+    from ..vision import provider as _vp
+    from . import photo_answers_view as _pav
+
+    r = repo()
+    settings = r.get_settings()
+    model = _photo_model(model)
+    conn = r._conn()
+    try:
+        summary = _pa.summary(conn, _pa.SURVIVOR)
+        est = _pa.estimate(conn, _pa.SURVIVOR, model)
+        with_readings = len(_pa.listings_with_readings(conn, _pa.SURVIVOR))
+    finally:
+        conn.close()
+    flags = {k: request.query_params.get(k) for k in _PA_PAGE_FLAGS}
+    return templates.TemplateResponse(request, "photo_answers.html", _ctx(
+        request, summary=summary, est=est, with_readings=with_readings,
+        statuses=[(s, summary.get(s, 0), _pav.SUMMARY_WORDS.get(s, s)) for s in _pe.STATUSES],
+        job=_vjobs.status(), dataset_label=databases.current_label(), model=model,
+        models=list(_vp.SUPPORTED_MODELS), vision_available=_vp.available_vision(settings), **flags))
+
+
+@app.post("/develop/photo-answers/apply")
+async def photo_answers_apply(request: Request):
+    """Apply the survivor's STORED readings to the six fields ($0: no photo is read, no provider is
+    called) for every listing that has them, as a single-flight background job (cancellable between
+    listings). Each changed listing is rescored."""
+    from ..vision import jobs, photo_answers as _pa
+
+    r0 = repo()
+    conn = r0._conn()
+    try:
+        ids = _pa.listings_with_readings(conn, _pa.SURVIVOR)
+    finally:
+        conn.close()
+    if not ids:
+        return RedirectResponse("/develop/photo-answers?nothing=1", status_code=303)
+
+    def run(cancel, bump):
+        out = _pa.apply_all(repo(), listing_ids=ids, cancel=cancel, progress=bump)
+        jobs.note(*_pa.run_note(out))         # the counts, and any failed listings (never a silent 'done')
+
+    ok, snap = await run_in_threadpool(jobs.start, "photo-apply", f"apply photo answers · {len(ids)} listing(s) · $0",
+                                       len(ids), run)
+    if not ok:
+        return RedirectResponse("/develop/photo-answers?" + ("stale=1" if snap == "dataset-changed" else "busy=1"),
+                                status_code=303)
+    return RedirectResponse("/develop/photo-answers?started=1", status_code=303)
+
+
+@app.post("/develop/photo-answers/read")
+async def photo_answers_read(request: Request):
+    """PAID: read every unread gallery photo of the active dataset with the survivor (cache-first,
+    every call logged at send time and ledgered), then apply what the photos answer — a single-flight
+    background job that stops between listings on Stop. Requires the ``confirm`` box (the estimate
+    was shown), a configured vision key, and no more unread photos than the page showed (``unread``).
+    The run is bounded by the unread photos snapshotted HERE (``unread_plan``): it never sends a photo
+    outside that snapshot — one that lands mid-run waits for the next confirmed run."""
+    from ..vision import jobs, photo_answers as _pa
+    from ..vision import provider as _vp
+
+    form = await request.form()
+    if not form.get("confirm"):
+        return RedirectResponse("/develop/photo-answers?unconfirmed=1", status_code=303)
+    r0 = repo()
+    model = _photo_model(form.get("model"))
+    if not _vp.available_vision(r0.get_settings()):
+        return RedirectResponse("/develop/photo-answers?nokey=1", status_code=303)
+    conn = r0._conn()
+    try:
+        plan = _pa.unread_plan(conn, _pa.SURVIVOR, model)   # the photos this confirm covers, and no others
+    finally:
+        conn.close()
+    n_photos = sum(len(v) for v in plan.values())
+    if not plan:
+        return RedirectResponse("/develop/photo-answers?nothing=1", status_code=303)
+    if n_photos > (_int(form.get("unread")) or 0):
+        return RedirectResponse("/develop/photo-answers?changed=1&model=" + model, status_code=303)
+
+    def run(cancel, bump):
+        out = _pa.read_and_apply(repo(), plan, model, cancel=cancel, progress=bump)
+        jobs.note(*_pa.run_note(out, read=True))
+
+    ok, snap = await run_in_threadpool(
+        jobs.start, "photo-read", f"read photo answers · {n_photos} photo(s) in {len(plan)} listing(s) · {model}",
+        len(plan), run)
+    if not ok:
+        return RedirectResponse("/develop/photo-answers?" + ("stale=1" if snap == "dataset-changed" else "busy=1"),
+                                status_code=303)
+    return RedirectResponse("/develop/photo-answers?started=1&model=" + model, status_code=303)
+
+
+@app.post("/develop/photo-answers/stop")
+async def photo_answers_stop(request: Request):
+    """Ask the running vision job to stop (between listings; what was read is kept and applied)."""
+    from ..vision import jobs
+
+    jobs.stop()
+    return RedirectResponse("/develop/photo-answers", status_code=303)
+
+
+@app.get("/develop/photo-answers/status")
+def photo_answers_status():
+    """Live progress of the vision job runner for the page's poller (JSON). No provider call."""
+    from ..vision import jobs
+
+    return JSONResponse(jobs.status() or {"status": "idle"})
 
 
 @app.get("/develop/costs", response_class=HTMLResponse)

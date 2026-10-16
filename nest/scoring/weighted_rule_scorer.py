@@ -27,6 +27,7 @@ from __future__ import annotations
 from ..domain import nyc_rules
 from ..enrichment import evidence as _evidence
 from ..enrichment import note_evidence
+from ..enrichment import photo_evidence
 from ..models import get_field
 from .base import DimensionScore, ScoreResult, ScoringEngine
 from .registry import register
@@ -96,12 +97,28 @@ def _text_conflict_flags(listing):
             for c in note_evidence.open_conflicts(getattr(listing, "attributes", None))]
 
 
+def _photo_conflict_flags(listing):
+    """G20 (§3.6): the twin of the above for the photos — ``photo_conflict_<target>`` when the
+    photos disagree with the description (the field is left unknown, D6) or with a kept value.
+    Zero weight; presentation only."""
+    return photo_evidence.photo_conflict_flags(getattr(listing, "attributes", None))
+
+
+def _dealbreaker_fields(pref):
+    cond = (pref.params or {}).get("cond", {})
+    return RULE_FIELDS.get(cond.get("rule"), ()) if cond.get("kind") == "rule" else (cond.get("field"),)
+
+
 def _ambiguous_fields(pref, listing):
     """G18: the plain names of a deal-breaker's fields that an open text conflict left unknown."""
-    cond = (pref.params or {}).get("cond", {})
-    fields = RULE_FIELDS.get(cond.get("rule"), ()) if cond.get("kind") == "rule" else (cond.get("field"),)
     disputed = {c["target"] for c in note_evidence.open_conflicts(getattr(listing, "attributes", None))}
-    return [note_evidence.TARGET_LABELS.get(f, f) for f in fields if f in disputed]
+    return [note_evidence.TARGET_LABELS.get(f, f) for f in _dealbreaker_fields(pref) if f in disputed]
+
+
+def _photo_disputed_fields(pref, listing):
+    """G20 (D6): the plain names of a deal-breaker's fields the photos and the description dispute."""
+    disputed = photo_evidence.disputed_fields(getattr(listing, "attributes", None))
+    return [note_evidence.TARGET_LABELS.get(f, f) for f in _dealbreaker_fields(pref) if f in disputed]
 
 
 def confidence_tier(known_dims):
@@ -200,6 +217,7 @@ class WeightedRuleScorer(ScoringEngine):
                     })
 
         flags.extend(_text_conflict_flags(listing))   # G18: zero-weight, visible (I2)
+        flags.extend(_photo_conflict_flags(listing))  # G20: the same, for the photos
 
         # G11 honest fit: divide by the KNOWN weight, not the full (missing-data-inflated) one.
         # G13: shrink toward the neutral prior instead of the raw known-fraction (no fake 100s).
@@ -245,9 +263,12 @@ class WeightedRuleScorer(ScoringEngine):
                                  f"Triggered: {why.rstrip('.')} — {ev}" if ev else f"Triggered: {why}.")
         elif triggered is None:
             ambiguous = _ambiguous_fields(pref, listing)
+            photo_disputed = _photo_disputed_fields(pref, listing)
             dim = DimensionScore(pref.key, pref.label, pref.tier, "unknown", 0.0, 0.0,
                                  f"The description is ambiguous about {' and '.join(ambiguous)} — see "
                                  "What we read." if ambiguous else
+                                 f"The photos and the description disagree about {' and '.join(photo_disputed)}"
+                                 " — see What the photos answer." if photo_disputed else
                                  (f"Could not check — data missing ({ev})." if ev else
                                   "Could not check — data missing."))
         else:
