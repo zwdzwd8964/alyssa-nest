@@ -107,6 +107,7 @@ Agreement is not accuracy here: the reference is itself a model reading descript
 | D14 | A collage of several pictures | **Classified by its largest panel**, answered from that panel alone. |
 | D15 | The pilot's spend | **Run all five entrants on the full pilot at once** (≈ $3.45 estimated, gpt-5-mini). |
 | D16 | Review round 1 confirmed defects in the entrants while the pilot ran on the old code | **Fix everything confirmed, then re-run all five on a fresh copy** (≈ $3.5 more); the first run is kept as v1, for reference only (§8). |
+| D18 | The tournament's survivor (Pick) | **`vision_qa_refute_v1` — propose and refute.** The only entrant with zero false "present" answers on both the gold set and the blind audit; a "present" fills a field without review, so a false one is the costliest error. The four others are fossils (§8). |
 | D17 | May a studio's main-room photo answer the dishwasher and the bedroom window? | **Presence only.** A seen dishwasher or window counts; a studio main-room photo never proves an absence (the kitchenette or the window wall may be behind the camera) — its `absent` is downgraded to `not_in_view`. |
 
 ### INV-1 as amended by D2
@@ -311,6 +312,9 @@ side as engines (the G10 precedent), and run on the same pilot listings. They sp
 
 **How the entrants fail (after review rounds 1–2).** Every step fails closed: a second call that returns nothing, or a verifier that does not answer, leaves the photo `raw_only` so it is retried — never an unverified reading stored as final. A verifier can only demote: a claim it does not explicitly confirm (or both confirms and rejects) becomes `not_in_view`; a class or a unit room it does not confirm makes the photo `unclear`, because the unit room decides which questions apply (an unconfirmed common-area kind only becomes `other_common`: no question depends on it). Living-area photos that disagree on light without a verdict past the bar are a visible conflict. The whole-listing call labels each image `PHOTO i` (the provider's additive `image_labels`), always sends the listing's whole gallery as context, so a retried photo is still read alongside the others, and refuses a reply whose indices are shifted, partial or duplicated (every photo stays unread rather than mis-attributed). The triage entrant's two calls carry only the classes, then only the questions of that class. The Ledger entrant takes the photo's class and room from the text reading of the Ledger evidence (not re-checked against the photo — that is what it tests) and settles from text only a fill-relevant presence the evidence states (and the text reader does not contradict); every other question — judgments, framing, absence — is asked of the photo in one targeted call. When the text cannot settle the class, the photo is read whole. A text answer is stored `inferred`, never `observed`, and a photo answered from text alone is marked so in its summary.
 
+**Result (D18, 2026-10-16): the Human picked propose and refute** from the v2 table and the blind audit (§8);
+the four other entrants are fossils on branch `g20-tournament-fossils`, with their scores and reasons in §8.
+
 **Scoring (NORTH_STAR §4, gate first):** the §3.10 gold-set targets (triage of the seven laundry cases,
 `present` precision, no unsupported `absent`), agreement with the known values, fields filled, cost per
 listing, and an honesty review of each method's output. A method that breaks a §0 rule is unfit whatever
@@ -418,6 +422,18 @@ and why; git history keeps every earlier wording (I6). This section records the 
   studio_main photo never proves absence"), so a few upheld washer-absence faults rest on it; washer
   absence never proposes a field. Detail: `data_test/g20/v2_audit_result.json` (anonymized; key in
   `v2_audit_key.json`).
+- **The Human's pick (D18): `vision_qa_refute_v1`.** The full tournament code (all five entrants and their
+  tests) is preserved on branch **`g20-tournament-fossils`** (e0f1eae); the feature branch keeps the shared
+  contract, the scorer, the runner and the survivor only.
+
+### Fossil record (NORTH_STAR §6)
+
+| Entrant | Gold: present precision · unsupported absent · answer accuracy | Audit (upheld): false presence · wrong absence · class/room · invented summary | $ / listing | Why it lost | Revive when |
+|---|---|---|---|---|---|
+| `vision_qa_single_v1` single pass | 12/13 · 5 · .778 | 1 · 3 · 0/1 · 3 | 0.013 | one invented presence (a counter slot read as a dishwasher), which would fill a field unreviewed | cost matters more than a zero-false-presence record |
+| `vision_qa_triage_v1` triage first | 12/12 · 7 · .786 (best) | 3 · 5 · 0/0 · 2 | 0.014 | the most invented presences in the audit — two exterior-door glass panels read as bedroom windows (a deal-breaker field) | a per-room prompt is needed for a new question set |
+| `vision_qa_listing_v1` whole listing | 12/13 · 0 (best) · .641 | 1 · 1 · 2/0 · 11 | 0.018 | the lowest accuracy, and summaries that assert what one photo cannot show ("another view of the same room") | graft candidate: its caution on absence (it never made an unsupported absent on the gold) |
+| `vision_qa_ledger_v1` Ledger reuse | 12/12 · 7 · .735 | 0 · 5 · 1/5 · 17 | 0.028 | the most expensive and the least honest: 1 of 112 photos answered from text alone, and old Ledger errors copied into its summaries | a much richer stored evidence layer exists |
 
 ## 7. Related
 

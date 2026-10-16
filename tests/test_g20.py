@@ -53,9 +53,11 @@ class FakeQA:
     name = "fake"
     model = "gpt-5-mini"
 
-    def __init__(self, photo_payload=None, verdict=None, text=None, triage=None, ask=None):
+    def __init__(self, photo_payload=None, verdict="confirm", text=None, triage=None, ask=None):
         self.photo_payload = photo_payload or KITCHEN_DW
-        self.verdict = verdict
+        self.verdict = ({"class_ok": True, "room_ok": True,
+                         "verdicts": [{"question": q, "confirmed": True, "cue": ""} for q in qa.FILL_QUESTIONS]}
+                        if verdict == "confirm" else verdict)
         self.text = text
         self.triage = triage
         self.ask = ask
@@ -309,73 +311,6 @@ def test_entrants_are_registered_but_out_of_the_lab_loops():
     assert not set(QA_ENGINES) & set(lab)
     for e in ("vision_baseline_v1", "vision_ledger_v1", "vision_refuter_v1", "vision_atlas_v1"):
         assert e in lab
-    assert get_vision_engine("vision_qa_listing_v1").per_listing is True
-
-
-def test_single_pass_one_call_per_photo(repo, tmp_path):
-    lid, _ = _listing_with_photos(repo, tmp_path, 2)
-    fake = FakeQA()
-    eng = get_vision_engine("vision_qa_single_v1")
-    out = [eng.analyze_media(fake, repo, m) for m in _media(repo, lid)]
-    assert len(fake.calls) == 2 and all(r["room_type"] == "unit_room:kitchen" for r in out)
-
-
-def test_triage_first_asks_only_the_class_questions_with_shorter_prompts(repo, tmp_path):
-    lid, _ = _listing_with_photos(repo, tmp_path, 1)
-    m = _media(repo, lid)[0]
-    eng = get_vision_engine("vision_qa_triage_v1")
-    fake = FakeQA(ask={"answers": KITCHEN_DW["answers"] + [
-        {"question": "elevator", "answer": "present", "cue": "", "confidence": "certain"}]})
-    r = eng.analyze_media(fake, repo, m)
-    assert [s for s, _ in fake.calls] == ["triage", "ask"]
-    assert "elevator" not in qa.answers_of(r) and qa.answers_of(r)["dishwasher"] == "present"
-    assert fake.systems[0] == qa.TRIAGE_SYSTEM and "QUESTIONS" not in fake.systems[0]     # class call: no questions
-    assert "dishwasher" in fake.systems[1] and "shared_laundry" not in fake.systems[1]    # only the kitchen's
-    assert all(len(sys_) < len(qa.SYSTEM) for sys_ in fake.systems)
-    render = FakeQA(photo_payload=photo("render"))
-    assert eng.analyze_media(render, repo, m)["room_type"] == "render"
-    assert [s for s, _ in render.calls] == ["triage"]                    # nothing to ask a render
-
-
-def test_triage_first_fails_closed_when_the_question_call_fails(repo, tmp_path):
-    lid, _ = _listing_with_photos(repo, tmp_path, 1)
-
-    class NoAsk(FakeQA):
-        def complete_vision(self, repo, purpose, *a, **k):
-            out = super().complete_vision(repo, purpose, *a, **k)
-            return None if purpose.endswith(":ask") else out
-
-    r = get_vision_engine("vision_qa_triage_v1").analyze_media(NoAsk(), repo, _media(repo, lid)[0])
-    assert r["parse_status"] == "raw_only"                                # retried, never "read, no answers"
-
-
-def test_whole_listing_labels_every_image_and_checks_that_only_demote(repo, tmp_path):
-    lid, ids = _listing_with_photos(repo, tmp_path, 3)
-    eng = get_vision_engine("vision_qa_listing_v1")
-    reject = {"class_ok": True, "room_ok": True,
-              "verdicts": [{"question": "dishwasher", "confirmed": False, "cue": "a cabinet"}]}
-    fake = FakeQA(verdict=reject)
-    out = eng.analyze_media_batch(fake, repo, _media(repo, lid))
-    assert fake.calls[0] == ("listing", 3) and [s for s, _ in fake.calls[1:]] == ["check"] * 3
-    assert fake.labels[0] == ["PHOTO 0", "PHOTO 1", "PHOTO 2"]           # the index the model sees
-    assert all(qa.answers_of(r)["dishwasher"] == "not_in_view" for r in out)
-    wrong_room = FakeQA(verdict={"class_ok": False, "room_ok": True, "verdicts": []})
-    out = eng.analyze_media_batch(wrong_room, repo, _media(repo, lid))
-    assert all(r["room_type"] == "unclear" and r["features"] == [] for r in out)
-    failed = FakeQA(verdict=None)                                        # a failed check: retried later
-    out = eng.analyze_media_batch(failed, repo, _media(repo, lid))
-    assert all(r["parse_status"] == "raw_only" for r in out)
-
-
-def test_whole_listing_retry_still_reads_the_whole_listing(repo, tmp_path):
-    lid, ids = _listing_with_photos(repo, tmp_path, 3)
-    fake = FakeQA(verdict={"class_ok": True, "room_ok": True, "verdicts": [{"question": q, "confirmed": True, "cue": ""}
-                                                          for q in qa.FILL_QUESTIONS]})
-    one = [m for m in _media(repo, lid) if m["id"] == ids[2]]
-    out = get_vision_engine("vision_qa_listing_v1").analyze_media_batch(fake, repo, one)
-    assert fake.calls[0] == ("listing", 3)                                # all three sent as context
-    assert len(out) == 1 and out[0]["media_id"] == ids[2] and out[0]["parse_status"] == "analyzed"
-    assert [s for s, _ in fake.calls[1:]] == ["check"]                    # only the requested photo checked
 
 
 def test_refuter_can_only_demote_and_fails_closed(repo, tmp_path):
@@ -441,74 +376,6 @@ def test_a_verifier_never_adds_or_upgrades(first, verdict):
         assert v == b[q] or v == "not_in_view"                           # unchanged or demoted
 
 
-def test_ledger_reuse_settles_only_what_the_text_states(repo, tmp_path):
-    lid, ids = _listing_with_photos(repo, tmp_path, 1)
-    m = _media(repo, lid)[0]
-    conn = db.connect()
-    vstore.write_vision(conn, ids[0], lid, "vision_ledger_v1", "gpt-5-mini", "h", {
-        "room_type": "kitchen", "caption": "a kitchen with a dishwasher and a stacked washer",
-        "features": [{"name": "dishwasher", "value": "stainless dishwasher", "basis": "observed",
-                      "confidence": 0.9, "cue": "left of the sink"}], "red_flags": [], "parse_status": "analyzed"})
-    conn.close()
-    eng = get_vision_engine("vision_qa_ledger_v1")
-    shared = photo("common_area", "laundry_room", {"shared_laundry": "present", "elevator": "present"})
-    fake = FakeQA(text=json.dumps(shared))
-    r = eng.analyze_media(fake, repo, m)
-    assert [s for s, _ in fake.calls] == ["text"]                        # every question was a stated presence
-    assert qa.answers_of(r) == {"shared_laundry": "present", "elevator": "present"}
-    assert all(f["cue"].startswith("from the Ledger evidence") and f["basis"] == "inferred" for f in r["features"])
-    assert "read from the Ledger evidence, not the photo" in r["caption"]   # disclosed as text-only
-    # a judgment (room_in_full) is never settled by text, even when every presence is
-    all_present = photo("unit_room", "kitchen", {"room_in_full": "most_of_room", "dishwasher": "present",
-                                                 "residential_washer_or_dryer": "present"})
-    fake = FakeQA(text=json.dumps(all_present))
-    fake.photo_payload = {"answers": [{"question": "room_in_full", "answer": "part_of_room", "cue": "px",
-                                       "confidence": "probable"}]}
-    r = eng.analyze_media(fake, repo, m)
-    assert [s for s, _ in fake.calls] == ["text", "vision"] and qa.answers_of(r)["room_in_full"] == "part_of_room"
-    assert "not the photo" not in r["caption"]
-    # "not in view" from a reader that never saw the photo settles nothing: the photo is asked
-    partly = photo("unit_room", "kitchen", {"room_in_full": "most_of_room", "dishwasher": "present",
-                                            "residential_washer_or_dryer": "not_in_view"})
-    fake = FakeQA(text="```json\n" + json.dumps(partly) + "\n```")
-    fake.photo_payload = {"answers": [{"question": "residential_washer_or_dryer", "answer": "not_in_view",
-                                       "cue": "pixels", "confidence": "probable"},
-                                      {"question": "room_in_full", "answer": "part_of_room", "cue": "pixels",
-                                       "confidence": "probable"}]}
-    r = eng.analyze_media(fake, repo, m)
-    assert [s for s, _ in fake.calls] == ["text", "vision"]
-    assert "residential_washer_or_dryer" in fake.users[-1] and "dishwasher" not in fake.users[-1]
-    got = qa.answers_of(r)
-    assert got["dishwasher"] == "present" and got["residential_washer_or_dryer"] == "not_in_view"
-    assert got["room_in_full"] == "part_of_room"                         # asked of the photo, not the text
-    by = {f["name"]: f for f in r["features"]}
-    assert by["dishwasher"]["basis"] == "inferred" and by["residential_washer_or_dryer"]["basis"] == "observed"
-
-
-def test_ledger_reuse_without_a_ledger_row_reads_the_photo(repo, tmp_path):
-    lid, _ = _listing_with_photos(repo, tmp_path, 1)
-    fake = FakeQA()
-    get_vision_engine("vision_qa_ledger_v1").analyze_media(fake, repo, _media(repo, lid)[0])
-    assert [s for s, _ in fake.calls] == ["vision"]
-
-
-def test_ledger_reuse_degrades_without_a_key(repo, tmp_path):
-    from nest.vision.provider import NullVisionProvider
-    lid, ids = _listing_with_photos(repo, tmp_path, 1)
-    conn = db.connect()
-    vstore.write_vision(conn, ids[0], lid, "vision_ledger_v1", "gpt-5-mini", "h", {
-        "room_type": "kitchen", "caption": "k", "features": [], "red_flags": [], "parse_status": "analyzed"})
-    conn.close()
-    eng = get_vision_engine("vision_qa_ledger_v1")
-    assert eng.analyze_media(NullVisionProvider(), repo, _media(repo, lid)[0])["parse_status"] == "raw_only"
-
-    class VisionOnly:                                                    # an older provider with no text call
-        def complete_vision(self, *a, **k):
-            return None
-
-    assert eng.analyze_media(VisionOnly(), repo, _media(repo, lid)[0])["parse_status"] == "raw_only"
-
-
 def test_the_provider_sends_each_label_right_before_its_image(repo, monkeypatch, tmp_path):
     from nest.vision import provider as vprovider
     sent = {}
@@ -551,13 +418,13 @@ def test_analyze_listing_rolls_up_proposals_and_caches(repo, tmp_path, monkeypat
     lid, ids = _listing_with_photos(repo, tmp_path, 2)
     fake = FakeQA()
     monkeypatch.setattr(vengines, "get_vision_provider", lambda s, model=None: fake)
-    out = analyze_listing(repo, lid, engine_name="vision_qa_single_v1", model="gpt-5-mini")
+    out = analyze_listing(repo, lid, engine_name="vision_qa_refute_v1", model="gpt-5-mini")
     assert out["calls_made"] == 2 and out["profile"]["proposals"]["dishwasher"]["value"] is True
     conn = db.connect()
     rows = conn.execute("SELECT engine, room_type FROM media_vision WHERE listing_id=?", (lid,)).fetchall()
     conn.close()
-    assert {(r["engine"], r["room_type"]) for r in rows} == {("vision_qa_single_v1", "unit_room:kitchen")}
-    again = analyze_listing(repo, lid, engine_name="vision_qa_single_v1", model="gpt-5-mini")
+    assert {(r["engine"], r["room_type"]) for r in rows} == {("vision_qa_refute_v1", "unit_room:kitchen")}
+    again = analyze_listing(repo, lid, engine_name="vision_qa_refute_v1", model="gpt-5-mini")
     assert again["calls_made"] == 0 and again["cached"] == 2
     attrs = repo.get_listing(lid).attributes
     assert "dishwasher" not in attrs                                     # nothing writes a field (yet)
@@ -574,12 +441,12 @@ def test_a_failed_read_does_not_poison_the_retry(repo, tmp_path, monkeypatch):
             return None
 
     monkeypatch.setattr(vengines, "get_vision_provider", lambda s, model=None: Broken())
-    first = analyze_listing(repo, lid, engine_name="vision_qa_single_v1", model="gpt-5-mini")
+    first = analyze_listing(repo, lid, engine_name="vision_qa_refute_v1", model="gpt-5-mini")
     assert first["per_image"][0]["parse_status"] == "raw_only"
     monkeypatch.setattr(vengines, "get_vision_provider", lambda s, model=None: FakeQA())
-    retry = analyze_listing(repo, lid, engine_name="vision_qa_single_v1", model="gpt-5-mini")
+    retry = analyze_listing(repo, lid, engine_name="vision_qa_refute_v1", model="gpt-5-mini")
     assert retry["calls_made"] == 1 and retry["per_image"][0]["parse_status"] == "analyzed"
-    third = analyze_listing(repo, lid, engine_name="vision_qa_single_v1", model="gpt-5-mini")
+    third = analyze_listing(repo, lid, engine_name="vision_qa_refute_v1", model="gpt-5-mini")
     assert third["calls_made"] == 0                                      # now a real cache hit
 
 
@@ -639,14 +506,14 @@ def test_score_listings_and_cost(repo, tmp_path, monkeypatch):
     conn.commit()
     conn.close()
     monkeypatch.setattr(vengines, "get_vision_provider", lambda s, model=None: FakeQA())
-    analyze_listing(repo, lid, engine_name="vision_qa_single_v1", model="gpt-5-mini")
+    analyze_listing(repo, lid, engine_name="vision_qa_refute_v1", model="gpt-5-mini")
     from nest.costs import record_usage
     record_usage(repo, provider="openai", step="vision-analyze", model="gpt-5-mini", tokens_in=1000,
-                 tokens_out=100, images=1, purpose="vision:vision_qa_single_v1", listing_id=lid)
+                 tokens_out=100, images=1, purpose="vision:vision_qa_refute_v1", listing_id=lid)
     conn = db.connect()
     try:
-        lv = qa_eval.score_listings(conn, "vision_qa_single_v1", [lid])
-        cost = qa_eval.engine_cost(conn, "vision_qa_single_v1")
+        lv = qa_eval.score_listings(conn, "vision_qa_refute_v1", [lid])
+        cost = qa_eval.engine_cost(conn, "vision_qa_refute_v1")
         other = qa_eval.engine_cost(conn, "vision_qa_triage_v1")
     finally:
         conn.close()
@@ -655,10 +522,10 @@ def test_score_listings_and_cost(repo, tmp_path, monkeypatch):
     assert cost["calls"] == 1 and other["calls"] == 0
     conn = db.connect()
     try:                                                                 # the bill is this model's, these listings'
-        assert qa_eval.engine_cost(conn, "vision_qa_single_v1", model="gpt-5")["calls"] == 0
-        assert qa_eval.engine_cost(conn, "vision_qa_single_v1", listing_ids=[lid + 999])["calls"] == 0
-        assert qa_eval.latest_results(conn, "vision_qa_single_v1", model="gpt-5") == {}
-        cov = qa_eval.pilot_coverage(conn, qa_eval.latest_results(conn, "vision_qa_single_v1"), [lid])
+        assert qa_eval.engine_cost(conn, "vision_qa_refute_v1", model="gpt-5")["calls"] == 0
+        assert qa_eval.engine_cost(conn, "vision_qa_refute_v1", listing_ids=[lid + 999])["calls"] == 0
+        assert qa_eval.latest_results(conn, "vision_qa_refute_v1", model="gpt-5") == {}
+        cov = qa_eval.pilot_coverage(conn, qa_eval.latest_results(conn, "vision_qa_refute_v1"), [lid])
         assert cov == {"photos": 1, "analyzed": 1, "raw_only": 0, "text_only": 0}
     finally:
         conn.close()
@@ -683,10 +550,10 @@ def test_laundry_in_building_beside_a_known_in_unit_is_compatible(repo, tmp_path
     conn.commit()
     conn.close()
     monkeypatch.setattr(vengines, "get_vision_provider", lambda s, model=None: FakeQA(photo_payload=SHARED_LAUNDRY))
-    analyze_listing(repo, lid, engine_name="vision_qa_single_v1", model="gpt-5-mini")
+    analyze_listing(repo, lid, engine_name="vision_qa_refute_v1", model="gpt-5-mini")
     conn = db.connect()
     try:
-        f = qa_eval.score_listings(conn, "vision_qa_single_v1", [lid])["fields"]["laundry"]
+        f = qa_eval.score_listings(conn, "vision_qa_refute_v1", [lid])["fields"]["laundry"]
     finally:
         conn.close()
     assert f["fill_agree"] == 1 and f["disagree"] == []                  # a building can have both
@@ -766,91 +633,6 @@ def test_prepare_copies_through_a_path_with_a_hash(repo, tmp_path):
 # --- review round 2: the residuals and the new findings ------------------------------------------------
 
 
-def test_whole_listing_maps_each_index_to_its_own_photo(repo, tmp_path):
-    lid, ids = _listing_with_photos(repo, tmp_path, 3)
-
-    class Shuffled(FakeQA):
-        def complete_vision(self, repo, purpose, image_paths, *a, **k):
-            super().complete_vision(repo, purpose, image_paths, *a, **k)
-            if purpose.endswith(":listing"):          # out of order, each index a different room
-                rooms = {0: "kitchen", 1: "bathroom", 2: "bedroom"}
-                return {"photos": [dict(photo("unit_room", rooms[i], {"room_in_full": "part_of_room"}), photo_index=i)
-                                   for i in (2, 0, 1)]}
-            return {"class_ok": True, "room_ok": True, "verdicts": []}
-
-    out = get_vision_engine("vision_qa_listing_v1").analyze_media_batch(Shuffled(), repo, _media(repo, lid))
-    assert [r["room_type"] for r in out] == ["unit_room:kitchen", "unit_room:bathroom", "unit_room:bedroom"]
-
-
-@pytest.mark.parametrize("indices", [(1, 2, 3), (0, 1), (0, 0, 1, 2), (0, 1, 7)])
-def test_whole_listing_refuses_a_shifted_partial_or_duplicated_index_set(repo, tmp_path, indices):
-    lid, ids = _listing_with_photos(repo, tmp_path, 3)
-
-    class Bad(FakeQA):
-        def complete_vision(self, repo, purpose, image_paths, *a, **k):
-            super().complete_vision(repo, purpose, image_paths, *a, **k)
-            if purpose.endswith(":listing"):
-                return {"photos": [dict(KITCHEN_DW, photo_index=i) for i in indices]}
-            return {"class_ok": True, "room_ok": True, "verdicts": []}
-
-    out = get_vision_engine("vision_qa_listing_v1").analyze_media_batch(Bad(), repo, _media(repo, lid))
-    assert all(r["parse_status"] == "raw_only" for r in out)            # never mis-attributed: retried
-
-
-def test_ledger_reuse_survives_a_sloppy_text_reply(repo, tmp_path):
-    lid, ids = _listing_with_photos(repo, tmp_path, 1)
-    conn = db.connect()
-    vstore.write_vision(conn, ids[0], lid, "vision_ledger_v1", "gpt-5-mini", "h", {
-        "room_type": "exterior", "caption": "a facade", "features": [], "red_flags": [], "parse_status": "analyzed"})
-    conn.close()
-    eng, m = get_vision_engine("vision_qa_ledger_v1"), _media(repo, lid)[0]
-    for text in ('{"photo_class": "exterior", "answers": "none"}',            # no room key, answers not a list
-                 '{"photo_class": "unit_room", "answers": []}',               # a unit room with no room: unsettled
-                 'not json at all'):
-        fake = FakeQA(text=text)
-        r = eng.analyze_media(fake, repo, m)                                  # no KeyError / TypeError
-        assert r["parse_status"] in ("analyzed", "raw_only")
-
-
-def test_ledger_reuse_does_not_settle_a_self_contradicting_text_reading(repo, tmp_path):
-    lid, ids = _listing_with_photos(repo, tmp_path, 1)
-    conn = db.connect()
-    vstore.write_vision(conn, ids[0], lid, "vision_ledger_v1", "gpt-5-mini", "h", {
-        "room_type": "kitchen", "caption": "k", "features": [], "red_flags": [], "parse_status": "analyzed"})
-    conn.close()
-    text = photo("unit_room", "kitchen", {"dishwasher": "present"})
-    text["answers"].append({"question": "dishwasher", "answer": "absent", "cue": "", "confidence": "guess"})
-    fake = FakeQA(text=json.dumps(text))
-    fake.photo_payload = {"answers": [{"question": "dishwasher", "answer": "not_in_view", "cue": "px",
-                                       "confidence": "probable"}]}
-    r = get_vision_engine("vision_qa_ledger_v1").analyze_media(fake, repo, _media(repo, lid)[0])
-    assert "dishwasher" in fake.users[-1]                                 # asked of the photo, not settled
-    assert qa.answers_of(r)["dishwasher"] == "not_in_view"
-    empty_cue = photo("common_area", "laundry_room", {"shared_laundry": "present", "elevator": "present"})
-    for a in empty_cue["answers"]:
-        a["cue"] = ""
-    r = get_vision_engine("vision_qa_ledger_v1").analyze_media(FakeQA(text=json.dumps(empty_cue)), repo,
-                                                                _media(repo, lid)[0])
-    assert all(f["basis"] == "inferred" for f in r["features"])         # text is never "observed"
-
-
-def test_ledger_reuse_fails_closed_when_its_photo_call_fails(repo, tmp_path):
-    lid, ids = _listing_with_photos(repo, tmp_path, 1)
-    conn = db.connect()
-    vstore.write_vision(conn, ids[0], lid, "vision_ledger_v1", "gpt-5-mini", "h", {
-        "room_type": "kitchen", "caption": "k", "features": [], "red_flags": [], "parse_status": "analyzed"})
-    conn.close()
-
-    class NoPhoto(FakeQA):
-        def complete_vision(self, *a, **k):
-            super().complete_vision(*a, **k)
-            return None
-
-    r = get_vision_engine("vision_qa_ledger_v1").analyze_media(
-        NoPhoto(text=json.dumps(photo("unit_room", "kitchen", {"dishwasher": "present"}))), repo, _media(repo, lid)[0])
-    assert r["parse_status"] == "raw_only"
-
-
 def test_light_surroundings_cannot_carry_or_flip_the_dim_side_either():
     moderate = res("unit_room", "living_room", {"natural_light": "moderate"}, 1)
     walls = [res("window_view", "", {"outlook": "wall_close"}, 10 + i) for i in range(8)]
@@ -877,9 +659,9 @@ def test_get_cached_prefers_an_analyzed_reading_over_a_failed_placeholder(repo, 
     lid, ids = _listing_with_photos(repo, tmp_path, 1)
     conn = db.connect()
     try:
-        vstore.write_vision(conn, ids[0], lid, "vision_qa_single_v1", "gpt-5-mini", "host-a", qa.normalize(KITCHEN_DW))
-        vstore.write_vision(conn, ids[0], lid, "vision_qa_single_v1", "gpt-5-mini", "host-b", qa.normalize(None))
-        got = vstore.get_cached(conn, ids[0], "vision_qa_single_v1", "gpt-5-mini", "host-b")
+        vstore.write_vision(conn, ids[0], lid, "vision_qa_refute_v1", "gpt-5-mini", "host-a", qa.normalize(KITCHEN_DW))
+        vstore.write_vision(conn, ids[0], lid, "vision_qa_refute_v1", "gpt-5-mini", "host-b", qa.normalize(None))
+        got = vstore.get_cached(conn, ids[0], "vision_qa_refute_v1", "gpt-5-mini", "host-b")
     finally:
         conn.close()
     assert got["parse_status"] == "analyzed"                             # never re-billed for host-b
@@ -889,8 +671,8 @@ def test_replacing_a_failed_placeholder_records_the_failure(repo, tmp_path):
     lid, ids = _listing_with_photos(repo, tmp_path, 1)
     conn = db.connect()
     try:
-        vstore.write_vision(conn, ids[0], lid, "vision_qa_single_v1", "gpt-5-mini", "h", qa.normalize(None))
-        vstore.write_vision(conn, ids[0], lid, "vision_qa_single_v1", "gpt-5-mini", "h", qa.normalize(KITCHEN_DW))
+        vstore.write_vision(conn, ids[0], lid, "vision_qa_refute_v1", "gpt-5-mini", "h", qa.normalize(None))
+        vstore.write_vision(conn, ids[0], lid, "vision_qa_refute_v1", "gpt-5-mini", "h", qa.normalize(KITCHEN_DW))
     finally:
         conn.close()
     events = [d for d in repo.list_decisions() if d.event_type == "vision_retry_replaced"]
@@ -947,13 +729,13 @@ def test_the_scorer_counts_held_proposals_against_known_values(repo, tmp_path, m
     conn.close()
     gone = photo("unit_room", "bedroom", {"room_in_full": "most_of_room", "bedroom_window": "absent"})
     monkeypatch.setattr(vengines, "get_vision_provider", lambda s, model=None: FakeQA(photo_payload=gone))
-    analyze_listing(repo, lid, engine_name="vision_qa_single_v1", model="gpt-5-mini")
+    analyze_listing(repo, lid, engine_name="vision_qa_refute_v1", model="gpt-5-mini")
     conn = db.connect()
     try:
-        f = qa_eval.score_listings(conn, "vision_qa_single_v1", [lid])["fields"]["has_bedroom_window"]
-        rows = qa_eval.tournament_table(conn, ["vision_qa_single_v1"], {}, [lid], model="gpt-5",
-                                        versions={"vision_qa_single_v1": "3"})
-        old = qa_eval.tournament_table(conn, ["vision_qa_single_v1"], {}, [lid], versions={"vision_qa_single_v1": "1"})
+        f = qa_eval.score_listings(conn, "vision_qa_refute_v1", [lid])["fields"]["has_bedroom_window"]
+        rows = qa_eval.tournament_table(conn, ["vision_qa_refute_v1"], {}, [lid], model="gpt-5",
+                                        versions={"vision_qa_refute_v1": "4"})
+        old = qa_eval.tournament_table(conn, ["vision_qa_refute_v1"], {}, [lid], versions={"vision_qa_refute_v1": "1"})
     finally:
         conn.close()
     assert f["hold"] == 1 and f["hold_agree"] == 1 and f["fill"] == 0
@@ -980,50 +762,15 @@ def test_the_runner_refuses_missing_inputs_and_stale_readings(repo, tmp_path, mo
                                           gold=str(tmp_path / "missing.jsonl"), focus=None, out=None))
     lid, ids = _listing_with_photos(repo, tmp_path, 1)
     conn = db.connect()
-    vstore.write_vision(conn, ids[0], lid, "vision_qa_single_v1", "gpt-5-mini", "h", qa.normalize(KITCHEN_DW),
+    vstore.write_vision(conn, ids[0], lid, "vision_qa_refute_v1", "gpt-5-mini", "h", qa.normalize(KITCHEN_DW),
                         engine_version="1")
     try:
-        assert mod._stale_versions(conn, ["vision_qa_single_v1", "vision_qa_triage_v1"]) == {"vision_qa_single_v1": 1}
+        assert mod._stale_versions(conn, ["vision_qa_refute_v1"]) == {"vision_qa_refute_v1": 1}
     finally:
         conn.close()
-
-
-def test_the_estimate_prices_the_whole_gallery_for_the_listing_entrant(repo, tmp_path):
-    from nest import config
-    mod = _runner()
-    lid, ids = _listing_with_photos(repo, tmp_path, 4)
-    conn = db.connect()
-    for mid in ids[:3]:                                                  # three of four already read
-        vstore.write_vision(conn, mid, lid, "vision_qa_listing_v1", "gpt-5-mini",
-                            vengines._image_hash({"id": mid, "local_path": None, "source_url": "http://x/p%d.webp" % (mid - ids[0])}),
-                            qa.normalize(KITCHEN_DW, mid), engine_version="3")
-    conn.close()
-    with db.pinned(config.DB_PATH):
-        rows, total, per_call, _ = mod._plan(["vision_qa_listing_v1", "vision_qa_single_v1"], [lid], "gpt-5-mini")
-    listing_row = rows[0]
-    assert listing_row[2] >= 1                                           # at least the unread photo is to read
-    assert listing_row[3] == pytest.approx((4 + listing_row[2] * mod.LISTING_CHECKS_PER_PHOTO) * per_call)
 
 
 # --- review round 3: the last residuals ------------------------------------------------------------------
-
-
-def test_the_text_only_mark_survives_a_long_summary(repo, tmp_path):
-    lid, ids = _listing_with_photos(repo, tmp_path, 1)
-    conn = db.connect()
-    vstore.write_vision(conn, ids[0], lid, "vision_ledger_v1", "gpt-5-mini", "h", {
-        "room_type": "other", "caption": "a render", "features": [], "red_flags": [], "parse_status": "analyzed"})
-    conn.close()
-    long_render = dict(photo("render"), summary="a computer-generated living room " * 12)   # ~400 chars
-    r = get_vision_engine("vision_qa_ledger_v1").analyze_media(FakeQA(text=json.dumps(long_render)), repo,
-                                                                _media(repo, lid)[0])
-    assert r["caption"].endswith("read from the Ledger evidence, not the photo") and len(r["caption"]) <= 300
-    conn = db.connect()
-    try:
-        cov = qa_eval.pilot_coverage(conn, {ids[0]: r}, [lid])
-    finally:
-        conn.close()
-    assert cov["text_only"] == 1
 
 
 def test_an_unconfirmed_common_area_kind_keeps_the_answers():
@@ -1089,12 +836,12 @@ def test_the_cost_column_shows_sent_attempts_beside_billed_calls(repo, tmp_path)
     lid, _ = _listing_with_photos(repo, tmp_path, 1)
     for _ in range(3):                                                   # three sent...
         repo.log_decision(DecisionLog(event_type="outbound_vision", summary="s", listing_id=lid,
-                                      payload={"purpose": "vision:vision_qa_single_v1", "model": "gpt-5-mini"}))
+                                      payload={"purpose": "vision:vision_qa_refute_v1", "model": "gpt-5-mini"}))
     record_usage(repo, provider="openai", step="vision-analyze", model="gpt-5-mini", tokens_in=10, tokens_out=1,
-                 images=1, purpose="vision:vision_qa_single_v1", listing_id=lid)      # ...one came back billed
+                 images=1, purpose="vision:vision_qa_refute_v1", listing_id=lid)      # ...one came back billed
     conn = db.connect()
     try:
-        cost = qa_eval.engine_cost(conn, "vision_qa_single_v1", model="gpt-5-mini")
+        cost = qa_eval.engine_cost(conn, "vision_qa_refute_v1", model="gpt-5-mini")
     finally:
         conn.close()
     assert cost["calls"] == 1 and cost["attempts"] == 3
@@ -1128,7 +875,7 @@ def test_ctrl_c_finishes_the_photo_in_flight(monkeypatch):
 
     monkeypatch.setattr(mod.threading, "Thread", OneInterrupt)
     ev = real_threading.Event()
-    out = mod._analyze_interruptibly(analyze, None, 1, "vision_qa_single_v1", "gpt-5-mini", ev)
+    out = mod._analyze_interruptibly(analyze, None, 1, "vision_qa_refute_v1", "gpt-5-mini", ev)
     assert out == {"calls_made": 1} and ev.is_set() and seen["cancel_set"]
 
 
@@ -1144,5 +891,5 @@ def test_the_interruptible_worker_reads_the_pinned_database(tmp_path):
         return {"calls_made": 0}
 
     with db.pinned(target):
-        mod._analyze_interruptibly(analyze, None, 1, "vision_qa_single_v1", "gpt-5-mini", threading.Event())
+        mod._analyze_interruptibly(analyze, None, 1, "vision_qa_refute_v1", "gpt-5-mini", threading.Event())
     assert seen["path"] == target

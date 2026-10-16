@@ -35,14 +35,9 @@ sys.path.insert(0, str(ROOT))
 DEFAULT_MODEL = "gpt-5-mini"
 FALLBACK_USD_PER_IMAGE_CALL = 0.0044            # the local ledger's average, 2026-10-16 (an estimate)
 # Image calls per photo, by design (§3.11). Estimates: the real bill is read back from api_usage.
-# Image calls per photo still to read. The refute entrant re-checks every unit-room and common-area
-# photo; the Ledger entrant asks the photo whatever the text cannot settle (in practice nearly every
-# photo) and adds one text call per photo. The whole-listing entrant is priced per listing instead: one
-# call carrying the listing's WHOLE gallery (a retry re-sends it all) plus a check per photo read.
-CALLS_PER_PHOTO = {"vision_qa_single_v1": 1.0, "vision_qa_triage_v1": 2.0, "vision_qa_refute_v1": 1.9,
-                   "vision_qa_ledger_v1": 1.0}
-LISTING_ENGINE, LISTING_CHECKS_PER_PHOTO = "vision_qa_listing_v1", 0.9
-TEXT_USD_PER_PHOTO = {"vision_qa_ledger_v1": 0.001}   # one text call over the evidence (an estimate)
+# Image calls per photo still to read: the survivor re-checks every unit-room and common-area photo
+# (the fossil entrants' pricing is on branch g20-tournament-fossils).
+CALLS_PER_PHOTO = {"vision_qa_refute_v1": 1.9}
 
 
 def _pilot(path):
@@ -123,21 +118,13 @@ def _plan(engines, listings, model):
         per_call, priced = _usd_per_image_call(conn, model)
         rows, total = [], 0.0
         for e in engines:
-            photos = todo = images = 0
+            photos = todo = 0
             for lid in listings:
-                gallery = _gallery_media(conn, lid)
-                pending = 0
-                for m in gallery:
+                for m in _gallery_media(conn, lid):
+                    photos += 1
                     c = store.get_cached(conn, m["id"], e, model, _image_hash(m))
-                    pending += not (c and c.get("parse_status") == "analyzed")
-                photos += len(gallery)
-                todo += pending
-                if e == LISTING_ENGINE and pending:
-                    images += len(gallery)            # the whole gallery goes with any photo still to read
-            if e == LISTING_ENGINE:
-                usd = (images + todo * LISTING_CHECKS_PER_PHOTO) * per_call
-            else:
-                usd = todo * CALLS_PER_PHOTO.get(e, 1.0) * per_call + todo * TEXT_USD_PER_PHOTO.get(e, 0.0)
+                    todo += not (c and c.get("parse_status") == "analyzed")
+            usd = todo * CALLS_PER_PHOTO.get(e, 2.0) * per_call
             total += usd
             rows.append((e, photos, todo, usd))
     finally:
