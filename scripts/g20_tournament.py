@@ -33,8 +33,10 @@ sys.path.insert(0, str(ROOT))
 DEFAULT_MODEL = "gpt-5-mini"
 FALLBACK_USD_PER_IMAGE_CALL = 0.0044            # the local ledger's average, 2026-10-16 (an estimate)
 # Image calls per photo, by design (§3.11). Estimates: the real bill is read back from api_usage.
-CALLS_PER_PHOTO = {"vision_qa_single_v1": 1.0, "vision_qa_triage_v1": 2.0, "vision_qa_listing_v1": 1.4,
-                   "vision_qa_refute_v1": 1.8, "vision_qa_ledger_v1": 0.8}
+# The listing and refute entrants re-check every unit-room and common-area photo, and the Ledger entrant
+# asks the photo whatever the text evidence cannot settle, so each is close to two / one call per photo.
+CALLS_PER_PHOTO = {"vision_qa_single_v1": 1.0, "vision_qa_triage_v1": 2.0, "vision_qa_listing_v1": 1.9,
+                   "vision_qa_refute_v1": 1.9, "vision_qa_ledger_v1": 1.0}
 
 
 def _pilot(path):
@@ -44,27 +46,41 @@ def _pilot(path):
 def _refuse_live(db_path):
     parts = [p.lower() for p in Path(db_path).resolve().parts]
     if "data" in parts[:-1]:
-        raise SystemExit("refusing: %s is inside a data/ directory — use a scratch copy (prepare)" % db_path)
+        raise SystemExit("refusing: %s is inside a data/ directory - use a scratch copy (prepare)" % db_path)
 
 
 def cmd_prepare(a):
     _refuse_live(a.db)
+    source = Path(a.source).resolve()
+    if not source.is_file():
+        raise SystemExit("no source database at %s" % source)
     if Path(a.db).exists():
-        raise SystemExit("refusing to overwrite %s — delete it yourself if you mean to start over" % a.db)
+        raise SystemExit("refusing to overwrite %s - delete it yourself if you mean to start over" % a.db)
     Path(a.db).parent.mkdir(parents=True, exist_ok=True)
-    src = sqlite3.connect("file:%s?mode=ro" % Path(a.source).resolve().as_posix(), uri=True)
+    # as_uri() percent-encodes the path: a '#' or '?' in it can no longer cut the URI short.
+    src = sqlite3.connect(source.as_uri() + "?mode=ro", uri=True)
     dst = sqlite3.connect(a.db)
     src.backup(dst)
     ok = dst.execute("PRAGMA integrity_check").fetchone()[0]
-    print("copied %s -> %s (integrity_check: %s)" % (a.source, a.db, ok))
+    n = dst.execute("SELECT COUNT(*) FROM listings").fetchone()[0]
     src.close()
     dst.close()
+    if ok != "ok" or n == 0:
+        raise SystemExit("the copy is not usable (integrity_check: %s, listings: %d)" % (ok, n))
+    print("copied %s -> %s (integrity_check: ok, %d listings)" % (source, a.db, n))
 
 
 def _usd_per_image_call(conn, model):
+    """(USD per image call, how it was priced): this model's own ledger average, else the gpt-5-mini
+    fallback scaled by the pricing table's input-price ratio."""
     row = conn.execute("SELECT SUM(estimated_cost), SUM(images) FROM api_usage WHERE step='vision-analyze' "
                        "AND model=? AND images>0", (model,)).fetchone()
-    return (row[0] / row[1]) if row and row[1] else FALLBACK_USD_PER_IMAGE_CALL
+    if row and row[1]:
+        return row[0] / row[1], "this model's ledger average"
+    from nest.costs import PRICING
+    table = PRICING.get("openai", PRICING)
+    ratio = table[model]["in_per_1k"] / table[DEFAULT_MODEL]["in_per_1k"]
+    return FALLBACK_USD_PER_IMAGE_CALL * ratio, "no ledger data for %s: the %s fallback x%.1f" % (model, DEFAULT_MODEL, ratio)
 
 
 def _plan(engines, listings, model):
@@ -74,7 +90,7 @@ def _plan(engines, listings, model):
 
     conn = db.connect()
     try:
-        per_call = _usd_per_image_call(conn, model)
+        per_call, priced = _usd_per_image_call(conn, model)
         rows, total = [], 0.0
         for e in engines:
             photos = todo = 0
@@ -88,15 +104,28 @@ def _plan(engines, listings, model):
             rows.append((e, photos, todo, usd))
     finally:
         conn.close()
-    return rows, total, per_call
+    return rows, total, per_call, priced
+
+
+def _check(a):
+    """Refuse an unknown entrant or model: get_vision_engine() falls back to the G10 baseline on a typo,
+    which would spend on the wrong engine."""
+    from nest.vision.engines import questionnaire_engines
+    from nest.vision.provider import SUPPORTED_MODELS
+    bad = [e for e in (a.engines or []) if e not in questionnaire_engines()]
+    if bad:
+        raise SystemExit("unknown entrant(s) %s - choose from %s" % (bad, questionnaire_engines()))
+    if a.model not in SUPPORTED_MODELS:
+        raise SystemExit("unknown model %s - choose from %s" % (a.model, SUPPORTED_MODELS))
 
 
 def cmd_estimate(a):
     from nest import db
+    _check(a)
     engines = a.engines or _default_engines()
     with db.pinned(a.db):
-        rows, total, per_call = _plan(engines, _pilot(a.pilot), a.model)
-    print("model %s | %.4f USD per image call (estimate)" % (a.model, per_call))
+        rows, total, per_call, priced = _plan(engines, _pilot(a.pilot), a.model)
+    print("model %s | %.4f USD per image call (estimate; %s)" % (a.model, per_call, priced))
     for e, photos, todo, usd in rows:
         print("  %-24s photos %4d | to read %4d | ~$%.2f" % (e, photos, todo, usd))
     print("  total ~$%.2f (an estimate; the real bill is in api_usage after the run)" % total)
@@ -142,13 +171,14 @@ def cmd_run(a):
                         e, i, len(listings), lid, len((out or {}).get("per_image") or []), (out or {}).get("cached", 0)))
                 print("%s done (%d top-level calls)" % (e, calls))
         except KeyboardInterrupt:
-            print("stopped — a re-run resumes from the cache")
+            print("stopped - a re-run resumes from the cache")
 
 
 def cmd_report(a):
     from nest import db
     from nest.vision import qa_eval
 
+    _check(a)
     gold = qa_eval.load_gold(a.gold)
     focus = set()
     if a.focus:
@@ -157,7 +187,7 @@ def cmd_report(a):
     with db.pinned(a.db):
         conn = db.connect()
         try:
-            rows = qa_eval.tournament_table(conn, engines, gold, _pilot(a.pilot), focus=focus)
+            rows = qa_eval.tournament_table(conn, engines, gold, _pilot(a.pilot), focus=focus, model=a.model)
         finally:
             conn.close()
     md = qa_eval.render_markdown(rows)

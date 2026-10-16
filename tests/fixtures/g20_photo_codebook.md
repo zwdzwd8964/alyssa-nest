@@ -40,8 +40,8 @@ Distinctions that decide real cases:
 | Applies to | Question | Answers |
 |---|---|---|
 | any `unit_room` | `room_in_full` | `most_of_room` · `part_of_room` · `unclear` |
-| `kitchen`, `studio_main` | `dishwasher` | `present` · `absent` · `not_in_view` |
-| `bedroom`, `studio_main` | `bedroom_window` | `present` · `absent` · `not_in_view` |
+| `kitchen`, `studio_main` | `dishwasher` | `present` · `absent` · `not_in_view` (`studio_main`: only `present` · `not_in_view`) |
+| `bedroom`, `studio_main` | `bedroom_window` | `present` · `absent` · `not_in_view` (`studio_main`: only `present` · `not_in_view`) |
 | any `unit_room` | `residential_washer_or_dryer` | `present` · `absent` · `not_in_view` |
 | `living_room`, `bedroom`, `studio_main` | `windows` | `0` · `1` · `2` · `3_plus` · `unclear` |
 | `living_room`, `bedroom`, `studio_main`, `window_view` | `outlook` | `wall_close` · `building_across` · `trees` · `open_sky` · `unclear` |
@@ -54,6 +54,9 @@ Distinctions that decide real cases:
 
 Rules:
 
+- A studio's main room never proves an absence: in a `studio_main` photo, `dishwasher` and
+  `bedroom_window` are only `present` or `not_in_view` — the kitchenette or the window wall may be
+  behind the camera. (Decided by the Human, 2026-10-16, D17.)
 - `absent` only when most of the room is in frame **and** the thing is not there. Otherwise
   `not_in_view`.
 - `windows` counts windows visible in this photo of this room.

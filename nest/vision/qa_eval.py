@@ -1,23 +1,30 @@
 """G20 §3.10–§3.11 — scoring the tournament: each questionnaire sub-method against the gold set,
 against the values the listings already know, and against its own bill.
 
-Read-only and $0: it reads ``media_vision``, ``listings`` and ``api_usage`` and calls nothing. The
-gold set lives locally (``data_test/g20/``, never committed); its label format is the committed
-codebook ``tests/fixtures/g20_photo_codebook.md``.
+Read-only and $0: it reads ``media_vision``, ``listing_media``, ``listings`` and ``api_usage`` and calls
+nothing. The gold set lives locally (``data_test/g20/``, never committed); its label format is the
+committed codebook ``tests/fixtures/g20_photo_codebook.md``.
 
 Metrics, per engine (the §4 gate comes first: a method that breaks a §0 rule is unfit whatever these
-numbers say — that is the honesty review, not a number here):
+numbers say — that is the honesty review, not a number here). Every rate is printed beside its
+denominator, and coverage is its own column, so an engine whose calls failed is never silently scored on
+an easier subset:
 
+- ``pilot_read`` — pilot gallery photos with an analyzed reading, of all pilot gallery photos.
+- ``gold read`` — gold photos read; the rates below are over those.
 - ``class_accuracy`` — the photo class matches the gold class (the triage the laundry cases failed).
 - ``focus_class_ok`` — the same, on the focus photos (the seven laundry disagreements of §1).
-- ``present_precision`` — of the engine's ``present`` answers on fill-relevant questions, the share
-  the gold confirms. **The headline number: a false ``present`` would fill a field.**
+- ``present_precision`` — of the engine's ``present`` answers on fill-relevant questions, the share the
+  gold confirms. **The headline number: a false ``present`` would fill a field.**
 - ``present_recall`` — of the gold's ``present`` answers, the share the engine found.
 - ``unsupported_absent`` — ``absent`` answers the gold does not hold (each one would be a held "no").
-- ``answer_accuracy`` — all answers on questions the gold answers, exact match.
-- listing level: proposals per field, the share of fills that agree with an already-known value,
-  and the fills on unknowns.
-- cost: calls and estimated dollars from ``api_usage`` (purpose ``vision:<engine>…``).
+- ``answer_accuracy`` — answers on questions the gold answers, exact match (skipped questions excluded;
+  on a room-disputed photo only the questions both labellers answered count).
+- listing level, FILLS and HOLDS kept apart: fills, fills on an unknown field, and how many fills /
+  holds agree with an already-known value (laundry ``in_building`` beside a known ``in_unit`` is
+  compatible: a building can have both).
+- cost: calls and estimated dollars from ``api_usage`` (purpose ``vision:<engine>…``, this model, the
+  pilot listings).
 """
 from __future__ import annotations
 
@@ -26,10 +33,13 @@ from pathlib import Path
 
 from . import questionnaire as qa
 from .answers import aggregate as answers_aggregate
-from .store import row_to_result
+from .store import readable_gallery, row_to_result
 
 KNOWN_ATTR_FIELDS = ("dishwasher", "good_light", "has_bedroom_window", "ground_floor_busy_street")
 KNOWN_COL_FIELDS = ("laundry", "walkup_or_elevator")
+# (known, photos) pairs that do not contradict each other.
+COMPATIBLE = {("laundry", "in_unit", "in_building")}
+LEDGER_CUE = "from the Ledger evidence: "
 
 
 def load_jsonl(path):
@@ -46,30 +56,37 @@ def load_jsonl(path):
 
 
 def load_gold(path):
-    """{media_id: {"photo_class", "room", "answers", "skip"}} from an adjudicated label file. ``skip``
-    lists the questions the labellers could not settle (a disputed soft judgment, a room type an empty
-    room does not reveal): neither the gold nor an engine is scored on them for that photo."""
+    """{media_id: {"photo_class", "room", "answers", "skip", "room_disputed"}} from an adjudicated label
+    file. ``skip`` lists the questions the labellers could not settle; ``room_disputed`` marks a photo
+    whose room type the labellers did not agree on (only the questions both answered are scored)."""
     gold = {}
     for g in load_jsonl(path):
         room = g.get("room") or ""
         gold[int(g["media_id"])] = {"photo_class": g.get("photo_class") or "unclear",
                                     "room": "" if room == qa.NO_ROOM else room,
                                     "answers": dict(g.get("answers") or {}),
-                                    "skip": set(g.get("skip") or [])}
+                                    "skip": set(g.get("skip") or []),
+                                    "room_disputed": bool(g.get("room_disputed"))}
     return gold
 
 
-def latest_results(conn, engine, media_ids=None, listing_ids=None):
-    """{media_id: normalized result} — the newest row per photo for this engine (append-only store)."""
+def _in(column, ids):
+    ids = sorted(set(int(i) for i in ids)) or [-1]
+    return " AND %s IN (%s)" % (column, ",".join("?" * len(ids))), ids
+
+
+def latest_results(conn, engine, media_ids=None, listing_ids=None, model=None):
+    """{media_id: normalized result} — the newest row per photo for this engine (and model)."""
     sql, args = "SELECT * FROM media_vision WHERE engine=?", [engine]
+    if model:
+        sql += " AND model=?"
+        args.append(model)
     if media_ids is not None:
-        ids = sorted(set(int(m) for m in media_ids)) or [-1]
-        sql += " AND media_id IN (%s)" % ",".join("?" * len(ids))
-        args += ids
+        s, a = _in("media_id", media_ids)
+        sql, args = sql + s, args + a
     if listing_ids is not None:
-        ids = sorted(set(int(l) for l in listing_ids)) or [-1]
-        sql += " AND listing_id IN (%s)" % ",".join("?" * len(ids))
-        args += ids
+        s, a = _in("listing_id", listing_ids)
+        sql, args = sql + s, args + a
     out = {}
     for row in conn.execute(sql + " ORDER BY id", args).fetchall():
         res = row_to_result(row)
@@ -94,13 +111,15 @@ def score_gold(gold, results, focus=()):
         if not r or r.get("parse_status") != "analyzed":
             continue
         read += 1
-        c, room = qa.parse_room_type(r.get("room_type"))
+        c, _ = qa.parse_room_type(r.get("room_type"))
         same_class = c == g["photo_class"]
         class_ok += same_class
         if mid in focus:
             focus_ok += same_class
         skip = g.get("skip") or set()
         got = {q: a for q, a in qa.answers_of(r).items() if q not in skip}
+        if g.get("room_disputed"):                      # only what both labellers answered is scored
+            got = {q: a for q, a in got.items() if q in g["answers"]}
         for q, a in got.items():
             if q in qa.FILL_QUESTIONS and a == "present":
                 pres_total += 1
@@ -120,12 +139,13 @@ def score_gold(gold, results, focus=()):
                 gold_pres_found += got.get(q) == "present"
     return {
         "photos": n, "read": read,
-        "class_accuracy": _ratio(class_ok, read),
+        "class_accuracy": _ratio(class_ok, read), "class_ok": class_ok,
         "focus_class_ok": "%d of %d" % (focus_ok, sum(1 for m in focus if m in gold)) if focus else None,
-        "present_precision": _ratio(pres_ok, pres_total), "present_answers": pres_total,
-        "present_recall": _ratio(gold_pres_found, gold_pres),
+        "present_precision": _ratio(pres_ok, pres_total), "present_answers": pres_total, "present_ok": pres_ok,
+        "present_recall": _ratio(gold_pres_found, gold_pres), "gold_present": gold_pres,
+        "present_found": gold_pres_found,
         "unsupported_absent": len(unsupported_absent),
-        "answer_accuracy": _ratio(ans_ok, ans_total),
+        "answer_accuracy": _ratio(ans_ok, ans_total), "answers_scored": ans_total,
         "false_present": false_present, "unsupported_absent_items": unsupported_absent,
     }
 
@@ -133,9 +153,8 @@ def score_gold(gold, results, focus=()):
 def known_values(conn, listing_ids):
     """{listing_id: {field: value or None}} — what the listings already know (mostly G18)."""
     out = {}
-    ids = sorted(set(int(l) for l in listing_ids)) or [-1]
-    for row in conn.execute("SELECT id, laundry, walkup_or_elevator, attributes FROM listings WHERE id IN (%s)"
-                            % ",".join("?" * len(ids)), ids):
+    s, args = _in("id", listing_ids)
+    for row in conn.execute("SELECT id, laundry, walkup_or_elevator, attributes FROM listings WHERE 1=1" + s, args):
         try:
             attrs = json.loads(row["attributes"] or "{}")
         except (TypeError, ValueError):
@@ -147,9 +166,20 @@ def known_values(conn, listing_ids):
     return out
 
 
-def score_listings(conn, engine, listing_ids):
-    """Listing-level proposals of one engine on the pilot, against the known values."""
-    results = latest_results(conn, engine, listing_ids=listing_ids)
+def pilot_coverage(conn, results, listing_ids):
+    """How many of the pilot listings' readable gallery photos this engine read."""
+    s, args = _in("listing_id", listing_ids)
+    total = conn.execute("SELECT COUNT(*) FROM listing_media WHERE " + readable_gallery() + s, args).fetchone()[0]
+    analyzed = sum(1 for r in results.values() if r.get("parse_status") == "analyzed")
+    raw_only = sum(1 for r in results.values() if r.get("parse_status") == "raw_only")
+    text_only = sum(1 for r in results.values() if r.get("parse_status") == "analyzed" and r.get("features")
+                    and all((f.get("cue") or "").startswith(LEDGER_CUE) for f in r["features"]))
+    return {"photos": total, "analyzed": analyzed, "raw_only": raw_only, "text_only": text_only}
+
+
+def score_listings(conn, engine, listing_ids, model=None, results=None):
+    """Listing-level proposals of one engine on the pilot, against the known values; fills and holds apart."""
+    results = results if results is not None else latest_results(conn, engine, listing_ids=listing_ids, model=model)
     per_listing = {}
     for res in results.values():
         per_listing.setdefault(res["listing_id"], []).append(res)
@@ -157,59 +187,89 @@ def score_listings(conn, engine, listing_ids):
     fields = {}
 
     def slot(field):
-        return fields.setdefault(field, {"fill": 0, "hold": 0, "conflicts": 0, "on_unknown": 0, "overlap": 0,
-                                         "agree": 0, "disagree": []})
+        return fields.setdefault(field, {"fill": 0, "hold": 0, "conflicts": 0, "fill_on_unknown": 0,
+                                         "fill_overlap": 0, "fill_agree": 0, "hold_overlap": 0, "hold_agree": 0,
+                                         "disagree": []})
 
     for lid in listing_ids:
         agg = answers_aggregate(per_listing.get(lid, []))
         for field in agg["conflicts"]:
             slot(field)["conflicts"] += 1
         for field, p in agg["proposals"].items():
-            f = slot(field)
-            f[p["state"]] += 1
+            f, st = slot(field), p["state"]
+            f[st] += 1
             k = known.get(lid, {}).get(field)
             if k is None:
-                f["on_unknown"] += 1
+                if st == "fill":
+                    f["fill_on_unknown"] += 1
+                continue
+            f[st + "_overlap"] += 1
+            if k == p["value"] or (field, k, p["value"]) in COMPATIBLE:
+                f[st + "_agree"] += 1
             else:
-                f["overlap"] += 1
-                if k == p["value"]:
-                    f["agree"] += 1
-                else:
-                    f["disagree"].append({"listing": lid, "known": k, "photos": p["value"], "state": p["state"]})
+                f["disagree"].append({"listing": lid, "known": k, "photos": p["value"], "state": st})
     return {"listings_read": len(per_listing), "fields": fields}
 
 
-def engine_cost(conn, engine):
-    row = conn.execute("SELECT COUNT(*) calls, COALESCE(SUM(images),0) images, COALESCE(SUM(estimated_cost),0) usd "
-                       "FROM api_usage WHERE purpose LIKE ?", ("vision:%s%%" % engine,)).fetchone()
+def engine_cost(conn, engine, model=None, listing_ids=None):
+    sql, args = ("SELECT COUNT(*) calls, COALESCE(SUM(images),0) images, COALESCE(SUM(estimated_cost),0) usd "
+                 "FROM api_usage WHERE purpose LIKE ?"), ["vision:%s%%" % engine]
+    if model:
+        sql += " AND model=?"
+        args.append(model)
+    if listing_ids is not None:
+        s, a = _in("listing_id", listing_ids)
+        sql, args = sql + s, args + a
+    row = conn.execute(sql, args).fetchone()
     return {"calls": row["calls"], "images": row["images"], "usd": round(row["usd"] or 0.0, 4)}
 
 
-def tournament_table(conn, engines, gold, listing_ids, focus=()):
+def tournament_table(conn, engines, gold, listing_ids, focus=(), model=None):
     """Every entrant's scores, one dict per engine — the table the Human picks the survivor from."""
     rows = []
     for e in engines:
-        g = score_gold(gold, latest_results(conn, e, media_ids=gold.keys()), focus=focus)
-        lv = score_listings(conn, e, listing_ids)
-        cost = engine_cost(conn, e)
-        fills = sum(f["fill"] for f in lv["fields"].values())
-        overlap = sum(f["overlap"] for f in lv["fields"].values())
-        agree = sum(f["agree"] for f in lv["fields"].values())
-        rows.append({"engine": e, "gold": g, "listings": lv, "cost": cost,
-                     "fills": fills, "agreement": "%d of %d" % (agree, overlap),
-                     "usd_per_listing": round(cost["usd"] / max(1, lv["listings_read"]), 4)})
+        pilot = latest_results(conn, e, listing_ids=listing_ids, model=model)
+        g = score_gold(gold, latest_results(conn, e, media_ids=gold.keys(), model=model), focus=focus)
+        lv = score_listings(conn, e, listing_ids, model=model, results=pilot)
+        cost = engine_cost(conn, e, model=model, listing_ids=listing_ids)
+        f = lv["fields"].values()
+        rows.append({"engine": e, "coverage": pilot_coverage(conn, pilot, listing_ids), "gold": g,
+                     "listings": lv, "cost": cost,
+                     "fills": sum(x["fill"] for x in f), "fills_on_unknown": sum(x["fill_on_unknown"] for x in f),
+                     "fills_agree": "%d of %d" % (sum(x["fill_agree"] for x in f), sum(x["fill_overlap"] for x in f)),
+                     "holds": sum(x["hold"] for x in f),
+                     "holds_agree": "%d of %d" % (sum(x["hold_agree"] for x in f), sum(x["hold_overlap"] for x in f)),
+                     "conflicts": sum(x["conflicts"] for x in f),
+                     "usd_per_listing": round(cost["usd"] / max(1, len(listing_ids)), 4)})
     return rows
 
 
+def _rate(x, part, whole):
+    return "%s (%d/%d)" % (x if x is not None else "–", part, whole)
+
+
 def render_markdown(rows):
-    head = ("| Engine | Class acc. | Laundry cases | Present precision | Present recall | Unsupported absent "
-            "| Answer acc. | Fills | Agrees w/ known | Calls | Est. $ | $/listing |\n"
-            "|---|---|---|---|---|---|---|---|---|---|---|---|\n")
+    head = ("| Engine | Pilot photos read | Gold read | Class acc. | Laundry cases | Present precision "
+            "| Present recall | Unsupported absent | Answer acc. | Fills (on unknown) | Fills agree "
+            "| Holds (agree) | Conflicts | Calls | Est. $ | $/listing |\n"
+            "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n")
     lines = []
     for r in rows:
-        g = r["gold"]
-        lines.append("| %s | %s | %s | %s (%d) | %s | %d | %s | %d | %s | %d | %.3f | %.4f |" % (
-            r["engine"], g["class_accuracy"], g["focus_class_ok"], g["present_precision"], g["present_answers"],
-            g["present_recall"], g["unsupported_absent"], g["answer_accuracy"], r["fills"], r["agreement"],
-            r["cost"]["calls"], r["cost"]["usd"], r["usd_per_listing"]))
-    return head + "\n".join(lines) + "\n"
+        g, cv = r["gold"], r["coverage"]
+        read = "%d/%d" % (cv["analyzed"], cv["photos"]) + (" (%d text-only)" % cv["text_only"] if cv["text_only"] else "")
+        lines.append("| %s | %s | %d/%d | %s | %s | %s | %s | %d | %s | %d (%d) | %s | %d (%s) | %d | %d | %.3f | %.4f |" % (
+            r["engine"], read, g["read"], g["photos"], _rate(g["class_accuracy"], g["class_ok"], g["read"]),
+            g["focus_class_ok"], _rate(g["present_precision"], g["present_ok"], g["present_answers"]),
+            _rate(g["present_recall"], g["present_found"], g["gold_present"]),
+            g["unsupported_absent"], g["answer_accuracy"], r["fills"], r["fills_on_unknown"], r["fills_agree"],
+            r["holds"], r["holds_agree"], r["conflicts"], r["cost"]["calls"], r["cost"]["usd"], r["usd_per_listing"]))
+    out = head + "\n".join(lines) + "\n\nPer field (fills / holds / conflicts):\n\n"
+    fields = sorted({f for r in rows for f in r["listings"]["fields"]})
+    out += "| Engine | " + " | ".join(fields) + " |\n|---|" + "---|" * len(fields) + "\n"
+    for r in rows:
+        cells = []
+        for f in fields:
+            x = r["listings"]["fields"].get(f)
+            cells.append("%d / %d / %d" % (x["fill"], x["hold"], x["conflicts"]) if x else "–")
+        out += "| %s | %s |\n" % (r["engine"], " | ".join(cells))
+    return out

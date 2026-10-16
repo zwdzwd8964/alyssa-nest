@@ -106,6 +106,8 @@ Agreement is not accuracy here: the reference is itself a model reading descript
 | D13 | A virtually staged photo (a real room, furniture added by computer) | **The real room** — read as that room; only a 3D render or a drawing is `render` (weight 0). Staging changes furniture, and no question asks about furniture. |
 | D14 | A collage of several pictures | **Classified by its largest panel**, answered from that panel alone. |
 | D15 | The pilot's spend | **Run all five entrants on the full pilot at once** (≈ $3.45 estimated, gpt-5-mini). |
+| D16 | Review round 1 confirmed defects in the entrants while the pilot ran on the old code | **Fix everything confirmed, then re-run all five on a fresh copy** (≈ $3.5 more); the first run is kept as v1, for reference only (§8). |
+| D17 | May a studio's main-room photo answer the dishwasher and the bedroom window? | **Presence only.** A seen dishwasher or window counts; a studio main-room photo never proves an absence (the kitchenette or the window wall may be behind the camera) — its `absent` is downgraded to `not_in_view`. |
 
 ### INV-1 as amended by D2
 
@@ -188,8 +190,8 @@ the sub-methods differ only in how they get there.
 | Class | Question | Answers |
 |---|---|---|
 | any `unit_room` | `room_in_full` | `most_of_room` / `part_of_room` / `unclear` |
-| `kitchen` | `dishwasher` | `present` / `absent` / `not_in_view` |
-| `bedroom` | `bedroom_window` | `present` / `absent` / `not_in_view` |
+| `kitchen`, `studio_main` | `dishwasher` | `present` / `absent` / `not_in_view` (`studio_main`: presence only, D17) |
+| `bedroom`, `studio_main` | `bedroom_window` | `present` / `absent` / `not_in_view` (`studio_main`: presence only, D17) |
 | any `unit_room` | `residential_washer_or_dryer` | `present` / `absent` / `not_in_view` |
 | `living_room`, `bedroom`, `studio_main` | `windows` | `0` / `1` / `2` / `3_plus` / `unclear` |
 | `living_room`, `bedroom`, `studio_main`, `window_view` | `outlook` | `wall_close` / `building_across` / `trees` / `open_sky` / `unclear` |
@@ -213,8 +215,8 @@ its own photos directly.
 
 | Field | Auto-fill (presence) | Held for approval | Never from photos |
 |---|---|---|---|
-| `has_bedroom_window` | `True`: a bedroom photo answers `present` | `False`: a bedroom photo answers `absent` (D4, and a deal-breaker, D5) | — |
-| `dishwasher` | `True`: a kitchen photo answers `present` | `False`: a kitchen photo answers `absent` (D4) | — |
+| `has_bedroom_window` | `True`: a bedroom or studio main-room photo answers `present` | `False`: a bedroom photo answers `absent` (D4, and a deal-breaker, D5) | `False` from a studio main room (D17) |
+| `dishwasher` | `True`: a kitchen or studio main-room photo answers `present` | `False`: a kitchen photo answers `absent` (D4) | `False` from a studio main room (D17) |
 | `laundry` | `in_unit`: a unit-room `residential_washer_or_dryer` `present`; `in_building`: a common-area `shared_laundry` `present`; `in_unit` wins when both | — | `none` |
 | `walkup_or_elevator` | `elevator`: a common-area `elevator` `present` | — | `walkup` |
 | `good_light` | `True`: living-room / bedroom / studio photos vote `bright`, once §3.10 re-confirms the rule | `False` (D4: the "dim" side is untested) | kitchen and bathroom votes |
@@ -307,6 +309,8 @@ side as engines (the G10 precedent), and run on the same pilot listings. They sp
 | Propose and refute (`vision_qa_refute_v1`) | a generous pass, then an independent re-look that can only demote `present` / `absent` | fewer false presences | 2 |
 | Ledger reuse (`vision_qa_ledger_v1`) | text-only reasoning over the existing Ledger evidence; a vision call only for unresolved questions | cheapest; tests whether the old readings already suffice | < 1 |
 
+**How the entrants fail (after review round 1).** Every step fails closed: a second call that returns nothing, or a verifier that does not answer, leaves the photo `raw_only` so it is retried — never an unverified reading stored as final. A verifier can only demote: a claim it does not explicitly confirm becomes `not_in_view`, a class it does not confirm becomes `unclear`. The whole-listing call labels each image `PHOTO i` (the provider's additive `image_labels`) and always sends the listing's whole gallery as context, so a retried photo is still read alongside the others. The triage entrant's two calls carry only the classes, then only the questions of that class. The Ledger entrant settles from text only what the evidence states present; everything else is asked of the photo in one targeted call, and a text answer is stored `inferred`, never `observed`.
+
 **Scoring (NORTH_STAR §4, gate first):** the §3.10 gold-set targets (triage of the seven laundry cases,
 `present` precision, no unsupported `absent`), agreement with the known values, fields filled, cost per
 listing, and an honesty review of each method's output. A method that breaks a §0 rule is unfit whatever
@@ -356,6 +360,15 @@ survivor. Only the survivor runs on the full dataset and feeds the writer.
   a photo and the layer 0–2 facts; display-only unless D9 decides otherwise.
 
 ---
+
+## 8. Build record (appended as the work lands; earlier sections are kept as approved, I6)
+
+- **Kickoff (2026-10-16).** Branch `feat/g20-photo-answers` in its own worktree. Contract, five entrants, aggregator, scorer and runner landed with tests (`46d9e6f`, `4f2206b`). Nothing writes a field.
+- **Gold set.** 40 photos from the 20 pilot listings, labelled blind by two independent agent labellers (full agreement on 22); disputed answers skipped, two genuinely ambiguous photos excluded, one virtually staged bedroom adjudicated under D13 → 38 photos, 118 scored answers (local, `data_test/g20/ADJUDICATION.md`). The Human's 10-photo spot-check is pending.
+- **Store fix (`1673294`).** A successful retry now replaces a failed (`raw_only`) read instead of being dropped; before, a photo that failed once stayed unreadable for good.
+- **An operator slip, recorded.** The first pilot launch used `python -I`, which hides the user site-packages where `openai` lives: every photo was stored `raw_only` and no request left the machine ($0). The runner now refuses to start without an importable `openai`.
+- **Pilot v1** ran all five entrants on the pre-review code ($1.91 actual: single $0.25, triage $0.29, listing $0.35, refute $0.46, Ledger $0.56). Kept for reference only (D16).
+- **Review round 1** (an adversarial workflow: 6 review dimensions, 2 independent verifiers per finding, 98 agents): 46 findings, 33 confirmed, 11 split, 2 refuted. Fixed: fail-open verifiers and second calls (the high-severity ones), the unlabelled whole-listing indices, the retry that lost the listing context, self-contradicting duplicates, `unit_room` of a shared kind, unknown classes, the prompt missing codebook rules, triage prompts that were not shorter, the Ledger entrant settling `not_in_view` from text, surroundings able to carry light when the unit votes are neutral, light evidence citing dissenting photos, an undisclosed street disagreement, a Ledger crash without a key, the scorer hiding coverage and mixing fills with holds, cost and rows not filtered by model, laundry `in_building` beside a known `in_unit` counted as a contradiction, room-disputed gold photos still scored on room-dependent questions, a runner that accepted any engine or model name, and `prepare` breaking on a `#` in a path. D17 settled the studio main-room question.
 
 ## 7. Related
 

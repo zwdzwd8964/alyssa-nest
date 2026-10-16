@@ -5,8 +5,12 @@ tournament finalists coexist without clobbering each other).
 Cache discipline: a result is keyed by (media_id, engine, model) — the image content_hash is a
 preferred but NOT required part of the key, because it is HOST-DEPENDENT (see get_cached).
 Each image is analyzed once per engine+model and a re-run reuses it (cost + determinism).
-Additive + append-only (I6): a re-analysis mints a new row; nothing is trimmed. The listing
-profile in attributes is a REBUILDABLE rollup.
+Additive + append-only (I6): a re-analysis mints a new row; nothing is trimmed. One exception, by
+design (G20): a ``raw_only`` row is a placeholder for a FAILED read, not a reading, and a successful
+retry replaces it in place (the cache key is UNIQUE). The failed attempt itself is never lost — it stays
+in ``decision_log`` as the ``outbound_vision`` event logged at send time. The row keeps its id, so "the
+highest id is the newest reading" still holds for every other row of that photo. The listing profile in
+attributes is a REBUILDABLE rollup.
 """
 from __future__ import annotations
 

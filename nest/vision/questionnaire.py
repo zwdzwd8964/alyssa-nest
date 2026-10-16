@@ -4,20 +4,25 @@ Layer 0 sorts each photo into a class (which photos count, and how much — D10)
 class a fixed set of closed questions (D1). The sub-methods in ``nest/vision/qa_engines.py`` differ
 only in HOW they obtain the answers, so the aggregator (``answers.py``), the writer, the review panel
 and the gold-set scorer are method-agnostic (the G10 pattern). The label definitions a human or an
-agent labels by are the committed codebook ``tests/fixtures/g20_photo_codebook.md``.
+agent labels by are the committed codebook ``tests/fixtures/g20_photo_codebook.md``; the prompt text
+below states the same rules.
 
 Honesty is in the contract, not in a prompt (I2):
 
 - every answer is a closed enum plus the visual ``cue`` it rests on and a confidence word mapped to a
   number here (the G10 ladder) — there are no free-text features;
 - an answer outside its question's enum, or asked of a class the question does not apply to, is
-  DROPPED (never coerced);
+  DROPPED (never coerced); two answers to one question that DISAGREE are both dropped — a reader that
+  contradicts itself is not trusted on that question;
 - ``absent`` is accepted only when the SAME photo says the room is mostly in frame
   (``room_in_full = most_of_room``); any other ``absent`` is downgraded to ``not_in_view`` (D4: not
-  seeing a thing is not its absence);
+  seeing a thing is not its absence). A studio's main room never proves an absence (D17): its photos
+  answer the dishwasher and the bedroom window only ``present`` or ``not_in_view``;
+- a class the contract does not know is ``raw_only`` (retried), never a guessed class; a ``unit_room``
+  labelled with a shared-area kind contradicts itself and is ``unclear`` (the §1 laundry failure);
 - renders, graphics and unclear photos carry no questions, so they can never vote. A virtually
-  staged photo is a real room with added furniture and is read as that room (the Human, 2026-10-16);
-  a collage is read by its largest panel alone.
+  staged photo is a real room with added furniture and is read as that room (D13); a collage is read
+  by its largest panel alone (D14).
 
 Stored as an ordinary ``media_vision`` row (no schema change): ``room_type`` = ``"<class>"`` or
 ``"<class>:<room>"``, ``caption`` = the one-line literal summary, ``features_json`` = the answers as
@@ -48,6 +53,9 @@ SURROUNDINGS_WEIGHT = 0.2
 # --- layer 1: the questions -------------------------------------------------------------------
 PRESENCE = ("present", "absent", "not_in_view")
 LIGHT_ROOMS = ("living_room", "bedroom", "studio_main")
+# D17: a studio's main room shows the kitchenette or the window wall only in part — presence counts,
+# absence never does.
+PRESENCE_ONLY_ROOMS = {"dishwasher": ("studio_main",), "bedroom_window": ("studio_main",)}
 
 # question -> (answers, applies(photo_class, room) -> bool)
 QUESTIONS = {
@@ -127,17 +135,18 @@ ANSWERS_SCHEMA = {
 
 
 def listing_schema(n_photos):
-    """The whole-listing contract: one PHOTO_SCHEMA per photo index."""
+    """The whole-listing contract: one PHOTO_SCHEMA per photo index (the index is printed as a
+    ``PHOTO i`` label before each image — the provider's ``image_labels``)."""
     item = dict(PHOTO_SCHEMA)
     item["required"] = ["photo_index"] + PHOTO_SCHEMA["required"]
     item["properties"] = dict(PHOTO_SCHEMA["properties"], photo_index={
-        "type": "integer", "description": "0..%d, the index printed before the photo" % max(0, n_photos - 1)})
+        "type": "integer", "description": "0..%d, the PHOTO label printed before the image" % max(0, n_photos - 1)})
     return {"type": "object", "additionalProperties": False, "required": ["photos"],
             "properties": {"photos": {"type": "array", "items": item}}}
 
 
-# --- the prompt text every sub-method shares ---------------------------------------------------
-CODEBOOK = """\
+# --- the prompt text (the same rules as the committed codebook) -------------------------------
+CLASSES_TEXT = """\
 CLASSES (pick exactly one per photo):
 - unit_room: inside THIS apartment. room: kitchen, bathroom, bedroom, living_room, dining,
   studio_main (a studio's one main room that holds the bed and the living space), hall_or_closet.
@@ -150,6 +159,8 @@ CLASSES (pick exactly one per photo):
 - render: a 3D rendering or drawing of a space, not a photograph of it.
 - graphic_or_map: a logo, a text card, an amenity icon, a map, a collage of icons.
 - unclear: you cannot tell.
+"""
+DISTINCTIONS_TEXT = """\
 DISTINCTIONS THAT MATTER:
 - Several washing machines side by side, coin boxes, commercial machines, or posted laundry rules
   mean a SHARED laundry room: common_area / laundry_room, never a unit room.
@@ -160,21 +171,30 @@ DISTINCTIONS THAT MATTER:
   answer it as the room. Staging changes furniture, not windows, walls or appliances.
 - A collage of several pictures: classify by the LARGEST panel and answer only from that panel;
   ignore the smaller panels.
-QUESTIONS (answer only the ones that apply to the class and room):
-- unit_room, any room: room_in_full = most_of_room | part_of_room | unclear (is most of THIS room in frame?)
-- kitchen, studio_main: dishwasher = present | absent | not_in_view
-- bedroom, studio_main: bedroom_window = present | absent | not_in_view (a window in this sleeping room)
-- unit_room, any room: residential_washer_or_dryer = present | absent | not_in_view (a household washer
-  or dryer inside the apartment)
-- living_room, bedroom, studio_main: windows = 0 | 1 | 2 | 3_plus | unclear (windows visible in this room);
-  outlook = wall_close | building_across | trees | open_sky | unclear (what the windows look onto);
-  daytime_lights_on = yes | no | unclear (daylight outside yet the room's lights are on);
-  natural_light = bright | moderate | dim | unclear
-- window_view: outlook (as above); unit_floor = ground | low | high | unclear; street = busy_avenue |
-  quiet_street | courtyard_or_rear | unclear
-- common_area: shared_laundry = present | not_in_view; elevator = present | not_in_view
-- exterior: unit_floor (the floor of the unit for rent, only if the photo shows it); street (as above)
-- street: street (as above)
+- A kitchen corner inside a studio's main room: studio_main when the bed or the living space is the
+  main subject, kitchen when the kitchen is.
+"""
+QUESTION_TEXT = {
+    "room_in_full": "room_in_full = most_of_room | part_of_room | unclear (is most of THIS room in frame?)",
+    "dishwasher": "dishwasher = present | absent | not_in_view (kitchen); in a studio_main photo only "
+                  "present | not_in_view — a studio's main room never shows that there is no dishwasher",
+    "bedroom_window": "bedroom_window = present | absent | not_in_view (a window in this sleeping room); in a "
+                      "studio_main photo only present | not_in_view — the window wall may be behind the camera",
+    "residential_washer_or_dryer": "residential_washer_or_dryer = present | absent | not_in_view (a household "
+                                   "washer or dryer inside the apartment)",
+    "windows": "windows = 0 | 1 | 2 | 3_plus | unclear (windows visible in this photo of this room)",
+    "outlook": "outlook = wall_close | building_across | trees | open_sky | unclear (what the windows look onto)",
+    "daytime_lights_on": "daytime_lights_on = yes | no | unclear (yes needs daylight visible outside or through a "
+                         "window while ceiling or lamp lights are on)",
+    "natural_light": "natural_light = bright | moderate | dim | unclear (judge the light the photo shows, not "
+                     "the broker's words)",
+    "shared_laundry": "shared_laundry = present | not_in_view",
+    "elevator": "elevator = present | not_in_view",
+    "unit_floor": "unit_floor = ground | low | high | unclear (the floor of the unit for rent, only if the "
+                  "photo shows it)",
+    "street": "street = busy_avenue | quiet_street | courtyard_or_rear | unclear",
+}
+RULES_TEXT = """\
 RULES:
 - absent means you can see most of the room and the thing is not there. If part of the room is out of
   frame, the answer is not_in_view, never absent.
@@ -183,15 +203,44 @@ RULES:
 - Never fill an answer from what NYC apartments usually have. If you cannot tell, say unclear or
   not_in_view.
 """
+_APPLIES_TO = {
+    "room_in_full": "unit_room, any room", "dishwasher": "kitchen, studio_main",
+    "bedroom_window": "bedroom, studio_main", "residential_washer_or_dryer": "unit_room, any room",
+    "windows": "living_room, bedroom, studio_main", "outlook": "living_room, bedroom, studio_main, window_view",
+    "daytime_lights_on": "living_room, bedroom, studio_main", "natural_light": "living_room, bedroom, studio_main",
+    "shared_laundry": "common_area", "elevator": "common_area", "unit_floor": "exterior, window_view",
+    "street": "exterior, window_view, street",
+}
 
-SYSTEM = ("You read photos from a New York City rental listing for one renter, Alyssa, and answer a fixed "
-          "questionnaire about each photo. You report only what the photo shows. English only.\n\n" + CODEBOOK)
+
+def questions_text(questions=None):
+    """The question block for these questions (all of them by default), each with where it applies."""
+    qs = questions or QUESTION_ORDER
+    lines = ["QUESTIONS (answer only the ones that apply to the class and room):" if questions is None
+             else "QUESTIONS:"]
+    for q in qs:
+        lines.append("- [%s] %s" % (_APPLIES_TO[q], QUESTION_TEXT[q]))
+    return "\n".join(lines) + "\n"
+
+
+CODEBOOK = CLASSES_TEXT + DISTINCTIONS_TEXT + questions_text() + RULES_TEXT
+
+_INTRO = ("You read photos from a New York City rental listing for one renter, Alyssa, and answer a fixed "
+          "questionnaire about each photo. You report only what the photo shows. English only.\n\n")
+SYSTEM = _INTRO + CODEBOOK
+# The triage-first entrant's two shorter prompts (§3.11): the class call sees only the classes and
+# the distinctions; the question call sees only the questions that apply to the class it was given.
+TRIAGE_SYSTEM = _INTRO + CLASSES_TEXT + DISTINCTIONS_TEXT
+
+
+def ask_system(questions):
+    return _INTRO + questions_text(questions) + RULES_TEXT
 
 
 # --- parsing: raw model output -> the canonical stored result --------------------------------
-def _clean_class(raw_class):
-    c = str(raw_class or "").strip().lower()
-    return c if c in CLASSES else "unclear"
+def _raw_only(media_id):
+    return {"media_id": media_id, "room_type": "", "caption": "", "features": [], "red_flags": [],
+            "appeal": None, "parse_status": "raw_only"}
 
 
 def _clean_room(photo_class, raw_room):
@@ -216,36 +265,58 @@ def parse_room_type(room_type):
 def normalize(raw, media_id=None):
     """Raw model output -> the canonical VisionResult-shaped dict this contract stores.
 
-    Never raises. A response with no recognisable ``photo_class`` is ``raw_only`` (an honest
-    "could not read this photo"), never a guessed class."""
-    if not isinstance(raw, dict) or not str(raw.get("photo_class") or "").strip():
-        return {"media_id": media_id, "room_type": "", "caption": "", "features": [], "red_flags": [],
-                "appeal": None, "parse_status": "raw_only"}
-    photo_class = _clean_class(raw.get("photo_class"))
-    room = _clean_room(photo_class, raw.get("room"))
+    Never raises. A response whose ``photo_class`` is missing or not one of ``CLASSES`` is ``raw_only``
+    (an honest "could not read this photo", retried later), never a guessed class; ``unclear`` is stored
+    only when the reader itself said ``unclear`` (or contradicted itself, below)."""
+    if not isinstance(raw, dict):
+        return _raw_only(media_id)
+    photo_class = str(raw.get("photo_class") or "").strip().lower()
+    if photo_class not in CLASSES:
+        return _raw_only(media_id)
+    raw_room = str(raw.get("room") or "").strip().lower().replace(" ", "_")
+    contradiction = photo_class == "unit_room" and raw_room in COMMON_KINDS
+    if contradiction:                                  # "a unit room that is a laundry room": not trusted
+        photo_class, room = "unclear", ""
+    else:
+        room = _clean_room(photo_class, raw_room)
     allowed = set(applicable(photo_class, room))
 
-    answers = {}
+    seen = {}
     for a in raw.get("answers") or []:
         if not isinstance(a, dict):
             continue
         q = str(a.get("question") or "").strip()
         ans = str(a.get("answer") or "").strip()
-        if q not in allowed or q in answers or ans not in QUESTIONS[q][0]:
-            continue                                   # wrong class, duplicate, or off-enum: dropped
-        answers[q] = {"name": q, "value": ans,
+        if q not in allowed or ans not in QUESTIONS[q][0]:
+            continue                                   # wrong class or off-enum: dropped
+        seen.setdefault(q, []).append(a)
+    answers = {}
+    for q, items in seen.items():
+        if len({str(i.get("answer")).strip() for i in items}) > 1:
+            continue                                   # the reader contradicted itself: dropped
+        a = items[0]
+        answers[q] = {"name": q, "value": str(a.get("answer")).strip(),
                       "basis": "inferred" if q in INFERRED_QUESTIONS else "observed",
                       "confidence": confidence_value(a.get("confidence")),
                       "cue": str(a.get("cue") or "").strip()}
 
     in_full = answers.get("room_in_full", {}).get("value") == "most_of_room"
-    for a in answers.values():                          # D4: absence needs the room in frame
-        if a["value"] == "absent" and not in_full:
+    for q, a in answers.items():                        # D4 + D17: absence needs a fully framed room
+        if a["value"] != "absent":
+            continue
+        why = None
+        if room in PRESENCE_ONLY_ROOMS.get(q, ()):
+            why = "a studio's main room never shows an absence (D17)"
+        elif not in_full:
+            why = "the room is not mostly in frame"
+        if why:
             a["value"] = "not_in_view"
-            a["cue"] = (a["cue"] + " | downgraded: the room is not mostly in frame").strip(" |")
+            a["cue"] = (a["cue"] + " | downgraded: " + why).strip(" |")
 
-    return {"media_id": media_id, "room_type": room_type_of(photo_class, room),
-            "caption": str(raw.get("summary") or "").strip()[:300],
+    summary = str(raw.get("summary") or "").strip()[:300]
+    if contradiction:
+        summary = (summary + " | unclear: labelled a unit room of kind %s" % raw_room).strip(" |")
+    return {"media_id": media_id, "room_type": room_type_of(photo_class, room), "caption": summary,
             "features": [answers[q] for q in QUESTION_ORDER if q in answers],
             "red_flags": [], "appeal": None, "parse_status": "analyzed"}
 

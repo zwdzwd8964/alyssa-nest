@@ -111,21 +111,29 @@ def light_votes(photos):
     return votes
 
 
+def _score(votes):
+    total_w = sum(v["weight"] for v in votes)
+    return round(sum(v["value"] * v["weight"] for v in votes) / total_w, 3) if total_w else None
+
+
 def _light(photos, out, light_info):
+    """D10: the unit rooms decide; surroundings can only WEAKEN their verdict, never carry or flip it.
+    A proposal needs the unit-only score AND the combined score past the threshold on the same side."""
     votes = light_votes(photos)
     unit_votes = [v for v in votes if v["unit"]]
-    total_w = sum(v["weight"] for v in votes)
-    score = round(sum(v["value"] * v["weight"] for v in votes) / total_w, 3) if total_w else None
-    light_info.update({"score": score, "unit_votes": len(unit_votes), "votes": len(votes)})
-    if not unit_votes or score is None:
+    unit_score, score = _score(unit_votes), _score(votes)
+    light_info.update({"score": score, "unit_score": unit_score, "unit_votes": len(unit_votes),
+                       "votes": len(votes)})
+    if unit_score is None:
         return                                   # surroundings alone never carry a unit judgment
-    hits = [(v["media_id"], v["cue"]) for v in votes]
-    if score >= LIGHT_THRESHOLD:
+    if unit_score >= LIGHT_THRESHOLD and score >= LIGHT_THRESHOLD:
         state = "fill" if LIGHT_AUTOFILL else "hold"
         reason = "living areas read bright" + ("" if LIGHT_AUTOFILL else
                                                " — held until the light rule is re-confirmed (§3.10)")
+        hits = [(v["media_id"], v["cue"]) for v in votes if v["value"] > 0]   # cite only the support
         out["good_light"] = _proposal(True, state, reason, hits)
-    elif score <= -LIGHT_THRESHOLD:
+    elif unit_score <= -LIGHT_THRESHOLD and score <= -LIGHT_THRESHOLD:
+        hits = [(v["media_id"], v["cue"]) for v in votes if v["value"] < 0]
         out["good_light"] = _proposal(False, "hold", "living areas read dim — the dim side is untested (D4)", hits)
 
 
@@ -147,6 +155,9 @@ def _ground_floor(photos, out, conflicts):
     if ground and upper:
         conflicts["ground_floor_busy_street"] = {"reason": "photos disagree on the unit's floor",
                                                  "media_ids": [h[0] for h in ground + upper]}
+    elif busy and calm:
+        conflicts["ground_floor_busy_street"] = {"reason": "photos disagree on the street",
+                                                 "media_ids": [h[0] for h in busy + calm]}
     elif ground and busy:
         out["ground_floor_busy_street"] = _proposal(True, "hold", "a ground-floor unit on a busy street "
                                                     "(deal-breaker, D5)", ground + busy)

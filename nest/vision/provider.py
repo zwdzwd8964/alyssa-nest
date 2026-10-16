@@ -81,6 +81,9 @@ class NullVisionProvider:
     def complete_vision(self, *a, **k):
         return None
 
+    def complete_text(self, *a, **k):
+        return None
+
 
 class OpenAIVisionProvider:
     name = "openai"
@@ -96,13 +99,18 @@ class OpenAIVisionProvider:
         return get_secret(VISION_KEY, s) is not None
 
     def complete_vision(self, repo, purpose, image_paths, system, user_text,
-                        schema=None, listing_id=None, media_id=None):
+                        schema=None, listing_id=None, media_id=None, image_labels=None):
         """Send one or more LOCAL images + a prompt to GPT-5 vision and return the
         parsed JSON dict (or None on degrade/error). Logs the attempt AT SEND TIME (I3).
 
         ``image_paths`` is a list of local file paths (the engine decides how many —
-        single-image or whole-listing). Never raises."""
-        paths = [p for p in (image_paths or []) if p]
+        single-image or whole-listing). ``image_labels`` (optional, G20) is one text label per
+        image, sent immediately before it (e.g. ``"PHOTO 3"``), so a multi-image prompt can refer to
+        each image by a label the model actually sees. Never raises."""
+        labels = list(image_labels or [])
+        pairs = [(p, labels[i] if i < len(labels) else None)
+                 for i, p in enumerate(image_paths or []) if p]
+        paths = [p for p, _ in pairs]
         n_url = sum(1 for p in paths if _is_url(p))
         if repo is not None:
             repo.log_decision(DecisionLog(              # AT SEND TIME (before the request)
@@ -122,7 +130,9 @@ class OpenAIVisionProvider:
             from openai import OpenAI
 
             content = [{"type": "text", "text": user_text}]
-            for p in paths:
+            for p, label in pairs:
+                if label:
+                    content.append({"type": "text", "text": label})
                 content.append({"type": "image_url", "image_url": {"url": _image_content_url(p)}})
             messages = []
             if system:
