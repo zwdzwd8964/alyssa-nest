@@ -1,6 +1,6 @@
 # G20 — Photos answer Alyssa's questions: triage, a questionnaire, reviewable field fills
 
-**Design doc (DRAFT for the Human's approval, 2026-10-16; nothing built).** §0–§2 hold the boundary, the
+**Design doc (approved by the Human 2026-10-16; building on `feat/g20-photo-answers`).** §0–§2 hold the boundary, the
 measured origin and the Human's decisions; §3 is the design; §4 the plan; §5 what is left open, with
 defaults; §6 the later generations this one prepares.
 Parent: `main` at `dc7229c` (G19 + Harvest, deployed 2026-10-15). Lineage `…→G18→G19→G20`.
@@ -102,6 +102,7 @@ Agreement is not accuracy here: the reference is itself a model reading descript
 | D9 | A scored "interior quality" dimension | **Not decided** — asked before layer 3. Until then nothing subjective is scored. |
 | D10 | Which photos count, and how much (after review) | **Interior first.** Unit-room photos carry full weight; building and surroundings photos are **kept as low-weight references, 0.2 for now**. How weights are set is a later discussion. |
 | D11 | How the photo-reading method is chosen (after review) | **A tournament:** 3–5 sub-methods built in parallel, competing on the same data; the best survives. |
+| D12 | Which sub-methods enter (O1, at kickoff) | **All five** of §3.11 (pilot ≈ $3.5, estimate). |
 
 ### INV-1 as amended by D2
 
@@ -142,6 +143,7 @@ maker button (/develop, locked; count + cost estimate + confirm)
 | Live detail capture | **no in G20** — the listing is marked "photos not read" (automatic reading is O5) |
 | Start-up, deploy, dataset switch, hub sync, backfill | **never** — a test makes the provider raise on every one |
 | Detail page, Top Picks, cards, `/welcome` | never ($0 on render, as G14) |
+| Vision Lab "all engines" and its corpus evaluation | never — `available_vision_engines()` lists only the G10-contract engines; the entrants run by name (`questionnaire_engines()`) |
 
 ### 3.3 Layer 0 — triage: which photos count
 
@@ -187,7 +189,7 @@ the sub-methods differ only in how they get there.
 | `bedroom` | `bedroom_window` | `present` / `absent` / `not_in_view` |
 | any `unit_room` | `residential_washer_or_dryer` | `present` / `absent` / `not_in_view` |
 | `living_room`, `bedroom`, `studio_main` | `windows` | `0` / `1` / `2` / `3_plus` / `unclear` |
-| `living_room`, `bedroom`, `studio_main` | `outlook` | `wall_close` / `building_across` / `trees` / `open_sky` / `unclear` |
+| `living_room`, `bedroom`, `studio_main`, `window_view` | `outlook` | `wall_close` / `building_across` / `trees` / `open_sky` / `unclear` |
 | `living_room`, `bedroom`, `studio_main` | `daytime_lights_on` | `yes` / `no` / `unclear` |
 | `living_room`, `bedroom`, `studio_main` | `natural_light` | `bright` / `moderate` / `dim` / `unclear` |
 | `common_area` | `shared_laundry` | `present` / `not_in_view` |
@@ -296,11 +298,11 @@ side as engines (the G10 precedent), and run on the same pilot listings. They sp
 
 | Sub-method | How it reads | Why it might win | Calls per photo (est.) |
 |---|---|---|---|
-| Single pass | one call per photo: class and questions together | simplest, cheapest | 1 |
-| Triage first | a short class call, then a class-specific questionnaire | shorter, sharper prompts per room | 2 (the first small) |
-| Whole listing | all photos of a listing in one call, then a per-photo check of every fill | sees across photos: a laundry room versus the unit, one kitchen shot twice, coverage | ~1 per listing + checks |
-| Propose and refute | a generous pass, then an independent re-look that can only demote `present` / `absent` | fewer false presences | 2 |
-| Ledger reuse | text-only reasoning over the existing Ledger evidence; a vision call only for unresolved questions | cheapest; tests whether the old readings already suffice | < 1 |
+| Single pass (`vision_qa_single_v1`) | one call per photo: class and questions together | simplest, cheapest | 1 |
+| Triage first (`vision_qa_triage_v1`) | a short class call, then a class-specific questionnaire | shorter, sharper prompts per room | 2 (the first small) |
+| Whole listing (`vision_qa_listing_v1`) | all photos of a listing in one call, then a per-photo check of every fill | sees across photos: a laundry room versus the unit, one kitchen shot twice, coverage | ~1 per listing + checks |
+| Propose and refute (`vision_qa_refute_v1`) | a generous pass, then an independent re-look that can only demote `present` / `absent` | fewer false presences | 2 |
+| Ledger reuse (`vision_qa_ledger_v1`) | text-only reasoning over the existing Ledger evidence; a vision call only for unresolved questions | cheapest; tests whether the old readings already suffice | < 1 |
 
 **Scoring (NORTH_STAR §4, gate first):** the §3.10 gold-set targets (triage of the seven laundry cases,
 `present` precision, no unsupported `absent`), agreement with the known values, fields filled, cost per
@@ -330,7 +332,7 @@ survivor. Only the survivor runs on the full dataset and feeds the writer.
 
 | # | Question | Default |
 |---|---|---|
-| O1 | Which 3–5 sub-methods enter the tournament | Fixed at kickoff from the §3.11 candidates, keeping the directions distinct; the Ledger readings stay as the baseline row. |
+| O1 | Which 3–5 sub-methods enter the tournament | **Decided (D12): all five.** |
 | O2 | All photos, or the K=8 prefilter | All readable photos: absence and triage need coverage (+144 photos locally ≈ +$0.6). |
 | O3 | Where an approved reading sits on the ladder | Just below a human-set value, above every automatic source. |
 | O4 | Model | The current vision model (gpt-5-mini), re-priced before the run. |

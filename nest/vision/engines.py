@@ -43,7 +43,15 @@ def get_vision_engine(name):
 
 
 def available_vision_engines():
-    return sorted(_ENGINES.keys())
+    """The G10-contract engines the Vision Lab lists, analyzes with "all engines" and measures. The G20
+    questionnaire entrants are left out: they are scored by their own gold set, and an "all engines"
+    click must not spend on them unasked (I3). They run by name (``questionnaire_engines``)."""
+    return sorted(n for n, e in _ENGINES.items() if getattr(e, "contract", "") != "questionnaire")
+
+
+def questionnaire_engines():
+    """The G20 tournament entrants (the shared questionnaire contract), by name."""
+    return sorted(n for n, e in _ENGINES.items() if getattr(e, "contract", "") == "questionnaire")
 
 
 def _resolve_path(local_path):
@@ -107,6 +115,11 @@ class VisionEngine:
             system=self.system_prompt(), user_text=self.user_prompt(),
             schema=VISION_SCHEMA, listing_id=media.get("listing_id"), media_id=media.get("id"))
         return normalize_result(raw, media.get("id"))
+
+    def rollup(self, per_image):
+        """The listing-level profile of this engine's per-image results. The G10 engines roll up into
+        the room-coverage profile; the G20 questionnaire engines override it with field proposals."""
+        return aggregate(per_image)
 
 
 @register
@@ -275,7 +288,7 @@ def analyze_listing(repo, listing_id, engine_name=None, model=None, use_cache=Tr
                                          hashes[m["id"]], res, engine_version=engine.version) or res
             per_image.append(res)
 
-        profile = aggregate(per_image)
+        profile = engine.rollup(per_image)
         # G12: honest "analyzed K of N" — a pre-filtered (thin) analysis is visible, and
         # every skip is recorded with its reason so "analyze remaining" can recover it.
         profile["analyzed_of_total"] = {"analyzed": len(per_image), "total": n_total,
@@ -329,3 +342,4 @@ def aggregate(per_image):
 
 # Register the tournament finalists (imported last so the registry + base class exist).
 from . import finalists  # noqa: E402,F401
+from . import qa_engines  # noqa: E402,F401  (G20: the five questionnaire sub-methods)
