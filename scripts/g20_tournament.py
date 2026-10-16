@@ -16,7 +16,7 @@ the photo readings, the ``outbound_vision`` log lines and the ``api_usage`` ledg
 scratch copy, never in Alyssa's database. ``run`` refuses a ``--db`` inside a ``data/`` directory.
 
 ``run`` without ``--confirm`` only prints the estimate. It is cache-first (a photo already read by an
-engine with the same model is free) and resumable; Ctrl+C stops between listings. Images are read from
+engine with the same model is free) and resumable; Ctrl+C stops after the photo in flight, which is stored. Images are read from
 the local archive under ``--media-root`` (the folder the stored ``data/media/...`` paths are relative to),
 else from the CDN url.
 """
@@ -25,6 +25,7 @@ import json
 import os
 import sqlite3
 import sys
+import threading
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -206,17 +207,38 @@ def cmd_run(a):
     os.chdir(a.media_root)                       # stored local paths are relative to the archive root
     with db.pinned(db_path):
         repo = Repository()
+        cancel = threading.Event()
+        for e in engines:
+            calls = 0
+            for i, lid in enumerate(listings, 1):
+                out = _analyze_interruptibly(analyze_listing, repo, lid, e, a.model, cancel)
+                calls += (out or {}).get("calls_made", 0)
+                print("  %-24s %2d/%d listing %d | %d read | %d cached" % (
+                    e, i, len(listings), lid, len((out or {}).get("per_image") or []), (out or {}).get("cached", 0)))
+                if cancel.is_set():
+                    print("stopped after the photo in flight - every paid reading is stored; a re-run resumes")
+                    return
+            print("%s done (%d top-level calls)" % (e, calls))
+
+
+def _analyze_interruptibly(analyze_listing, repo, lid, engine, model, cancel):
+    """Run one listing in a worker thread. Ctrl+C sets ``cancel``: analyze_listing stops BETWEEN photos,
+    so the call in flight finishes and its paid reading is stored (a KeyboardInterrupt inside the call
+    would have thrown it away)."""
+    box = {}
+
+    def work():
+        box["out"] = analyze_listing(repo, lid, engine_name=engine, model=model, prefilter_k=None, cancel=cancel)
+
+    t = threading.Thread(target=work, daemon=True)
+    t.start()
+    while t.is_alive():
         try:
-            for e in engines:
-                calls = 0
-                for i, lid in enumerate(listings, 1):
-                    out = analyze_listing(repo, lid, engine_name=e, model=a.model, prefilter_k=None)
-                    calls += (out or {}).get("calls_made", 0)
-                    print("  %-24s %2d/%d listing %d | %d read | %d cached" % (
-                        e, i, len(listings), lid, len((out or {}).get("per_image") or []), (out or {}).get("cached", 0)))
-                print("%s done (%d top-level calls)" % (e, calls))
+            t.join(0.5)
         except KeyboardInterrupt:
-            print("stopped - a re-run resumes from the cache")
+            cancel.set()
+            print("stopping after the photo in flight...")
+    return box.get("out")
 
 
 def cmd_report(a):

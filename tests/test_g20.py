@@ -1061,3 +1061,72 @@ def test_atlas_stores_an_unread_photo_as_raw_only_without_a_caption_call(repo, t
     out = get_vision_engine("vision_atlas_v1").analyze_media_batch(fake, repo, _media(repo, lid))
     assert all(r["parse_status"] == "raw_only" for r in out)
     assert ("caption", 0) not in fake.calls                              # nothing billed for an unread photo
+
+
+# --- review round 4: fairness and bookkeeping before the paid pilot ---------------------------------------
+
+
+def test_a_room_only_demotion_is_not_a_class_miss_and_its_note_survives():
+    from nest.vision.qa_engines import _apply_verdicts
+    long_studio = dict(photo("unit_room", "studio_main", {"room_in_full": "most_of_room",
+                                                          "residential_washer_or_dryer": "present"}),
+                       summary="a long description of a sunny studio main room " * 8)        # ~400 chars
+    after = _apply_verdicts(qa.normalize(long_studio, 3), {"class_ok": True, "room_ok": False, "verdicts": [
+        {"question": "residential_washer_or_dryer", "confirmed": True, "cue": ""}]}, 3, "refuter")
+    assert after["room_type"] == "unclear" and after["caption"].endswith("refuter: room not confirmed")
+    gold = {3: {"photo_class": "unit_room", "room": "living_room", "answers": {"room_in_full": "most_of_room"}}}
+    s = qa_eval.score_gold(gold, {3: after})
+    assert s["class_accuracy"] == 1.0                                    # the class was right
+    assert s["answer_accuracy"] == 0.0                                   # the dropped answers still cost
+    wrong_class = _apply_verdicts(qa.normalize(long_studio, 4), {"class_ok": False, "room_ok": True, "verdicts": []},
+                                  4, "refuter")
+    assert qa_eval.score_gold({4: gold[3]}, {4: wrong_class})["class_accuracy"] == 0.0
+
+
+def test_the_cost_column_shows_sent_attempts_beside_billed_calls(repo, tmp_path):
+    from nest.costs import record_usage
+    from nest.models import DecisionLog
+    lid, _ = _listing_with_photos(repo, tmp_path, 1)
+    for _ in range(3):                                                   # three sent...
+        repo.log_decision(DecisionLog(event_type="outbound_vision", summary="s", listing_id=lid,
+                                      payload={"purpose": "vision:vision_qa_single_v1", "model": "gpt-5-mini"}))
+    record_usage(repo, provider="openai", step="vision-analyze", model="gpt-5-mini", tokens_in=10, tokens_out=1,
+                 images=1, purpose="vision:vision_qa_single_v1", listing_id=lid)      # ...one came back billed
+    conn = db.connect()
+    try:
+        cost = qa_eval.engine_cost(conn, "vision_qa_single_v1", model="gpt-5-mini")
+    finally:
+        conn.close()
+    assert cost["calls"] == 1 and cost["attempts"] == 3
+
+
+def test_ctrl_c_finishes_the_photo_in_flight(monkeypatch):
+    import threading as real_threading
+    mod = _runner()
+    seen = {}
+
+    class OneInterrupt:
+        def __init__(self, target, daemon=None):
+            self.target, self.alive, self.joins = target, True, 0
+
+        def start(self):
+            pass
+
+        def is_alive(self):
+            return self.alive
+
+        def join(self, timeout=None):
+            self.joins += 1
+            if self.joins == 1:
+                raise KeyboardInterrupt                                  # the operator presses Ctrl+C
+            self.target()
+            self.alive = False
+
+    def analyze(repo, lid, engine_name=None, model=None, prefilter_k=None, cancel=None):
+        seen["cancel_set"] = cancel.is_set()                             # the call in flight sees the stop
+        return {"calls_made": 1}
+
+    monkeypatch.setattr(mod.threading, "Thread", OneInterrupt)
+    ev = real_threading.Event()
+    out = mod._analyze_interruptibly(analyze, None, 1, "vision_qa_single_v1", "gpt-5-mini", ev)
+    assert out == {"calls_made": 1} and ev.is_set() and seen["cancel_set"]

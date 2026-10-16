@@ -40,6 +40,7 @@ KNOWN_COL_FIELDS = ("laundry", "walkup_or_elevator")
 # (known, photos) pairs that do not contradict each other.
 COMPATIBLE = {("laundry", "in_unit", "in_building")}
 TEXT_ONLY_MARK = "read from the Ledger evidence, not the photo"
+ROOM_ONLY_DEMOTION = ": room not confirmed"
 
 
 def load_jsonl(path):
@@ -118,7 +119,10 @@ def score_gold(gold, results, focus=()):
             continue
         read += 1
         c, _ = qa.parse_room_type(r.get("room_type"))
-        same_class = c == g["photo_class"]
+        same_class = c == g["photo_class"] or (
+            # a verifier that confirmed the class but not the unit room demotes the photo to 'unclear'; the
+            # class itself was right, so it is not a class miss (the dropped answers still cost recall)
+            c == "unclear" and g["photo_class"] == "unit_room" and ROOM_ONLY_DEMOTION in (r.get("caption") or ""))
         class_ok += same_class
         if mid in focus:
             focus_ok += same_class
@@ -235,7 +239,14 @@ def engine_cost(conn, engine, model=None, listing_ids=None):
                           + where + " GROUP BY purpose", args):
         step = r["purpose"][len("vision:%s" % engine):].lstrip(":") or "single"
         by_step[step] = {"calls": r["n"], "usd": round(r["usd"] or 0.0, 4)}
-    return {"calls": row["calls"], "images": row["images"], "usd": round(row["usd"] or 0.0, 4), "by_step": by_step}
+    # every SENT call is logged at send time (outbound_vision); api_usage only holds the ones that came
+    # back. The difference is the attempts that failed or timed out — shown, never hidden.
+    attempts = conn.execute("SELECT COUNT(*) FROM decision_log WHERE event_type='outbound_vision' AND payload LIKE ?"
+                            + (" AND payload LIKE ?" if model else ""),
+                            ['%%"purpose": "vision:%s%%' % engine] + (['%%"model": "%s"%%' % model] if model else [])
+                            ).fetchone()[0]
+    return {"calls": row["calls"], "attempts": attempts, "images": row["images"],
+            "usd": round(row["usd"] or 0.0, 4), "by_step": by_step}
 
 
 def tournament_table(conn, engines, gold, listing_ids, focus=(), model=None, versions=None):
@@ -268,20 +279,21 @@ def _rate(x, part, whole):
 def render_markdown(rows):
     head = ("| Engine | Pilot photos read | Gold read | Class acc. | Laundry cases | Present precision "
             "| Present recall | Unsupported absent | Answer acc. | Fills (on unknown) | Fills agree "
-            "| Holds (agree) | Conflicts | Calls | Est. $ | $/listing |\n"
+            "| Holds (agree) | Conflicts | Calls billed (sent) | Est. $ | $/listing |\n"
             "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n")
     lines = []
     for r in rows:
         g, cv = r["gold"], r["coverage"]
         read = "%d/%d" % (cv["analyzed"], cv["photos"]) + (" (%d text-only)" % cv["text_only"] if cv["text_only"] else "")
         gold_read = "%d/%d" % (g["read"], g["photos"]) + (" (incomplete)" if g["read"] < g["photos"] else "")
-        lines.append("| %s | %s | %s | %s | %s | %s | %s | %d | %s | %d (%d) | %s | %d (%s) | %d | %d | %.3f | %.4f |" % (
+        lines.append("| %s | %s | %s | %s | %s | %s | %s | %d | %s | %d (%d) | %s | %d (%s) | %d | %s | %.3f | %.4f |" % (
             r["engine"], read, gold_read, _rate(g["class_accuracy"], g["class_ok"], g["read"]),
             g["focus_class_ok"], _rate(g["present_precision"], g["present_ok"], g["present_answers"]),
             _rate(g["present_recall"], g["present_found"], g["gold_present"]),
             g["unsupported_absent"], _rate(g["answer_accuracy"], g["answers_ok"], g["answers_scored"]),
             r["fills"], r["fills_on_unknown"], r["fills_agree"],
-            r["holds"], r["holds_agree"], r["conflicts"], r["cost"]["calls"], r["cost"]["usd"], r["usd_per_listing"]))
+            r["holds"], r["holds_agree"], r["conflicts"],
+            "%d (%s)" % (r["cost"]["calls"], r["cost"].get("attempts", "?")), r["cost"]["usd"], r["usd_per_listing"]))
     out = head + "\n".join(lines) + "\n\nPer field (fills / holds / conflicts):\n\n"
     fields = sorted({f for r in rows for f in r["listings"]["fields"]})
     out += "| Engine | " + " | ".join(fields) + " |\n|---|" + "---|" * len(fields) + "\n"

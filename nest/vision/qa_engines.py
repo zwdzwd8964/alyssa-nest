@@ -60,6 +60,13 @@ def _claims(result):
             if f.get("name") in qa.FILL_QUESTIONS and f.get("value") in ("present", "absent")]
 
 
+def _with_note(summary, note, cap=300):
+    """Append a verifier note so that normalize's 300-character cap can never cut it off (the scorer
+    reads it: a room-only demotion is not a class miss)."""
+    tail = " | " + note
+    return ((summary or "")[:cap - len(tail)].rstrip() + tail).strip(" |")
+
+
 def _apply_verdicts(result, verdict, media_id, who):
     """Demote-only and fail-closed. A verdict that is not a well-formed answer leaves the photo
     raw_only (retried). A class, or a unit room, not explicitly confirmed -> 'unclear' (every answer drops:
@@ -74,11 +81,11 @@ def _apply_verdicts(result, verdict, media_id, who):
         # every common-area kind is asked the same questions, so an unconfirmed kind decides nothing:
         # keep the class and its answers, drop only the kind
         raw["room"] = "other_common"
-        raw["summary"] = (raw["summary"] + " | %s: kind not confirmed" % who).strip(" |")
+        raw["summary"] = _with_note(raw["summary"], "%s: kind not confirmed" % who)
     elif verdict["class_ok"] is not True or verdict["room_ok"] is not True:
         what = "class" if verdict["class_ok"] is not True else "room"
         raw.update(photo_class="unclear", room=qa.NO_ROOM, answers=[])
-        raw["summary"] = (raw["summary"] + " | %s: %s not confirmed" % (who, what)).strip(" |")
+        raw["summary"] = _with_note(raw["summary"], "%s: %s not confirmed" % (who, what))
         return qa.normalize(raw, media_id)
     yes, no, cues = set(), set(), {}
     for v in verdict.get("verdicts") or []:
@@ -145,7 +152,7 @@ _ASK_ALL = ("Classify this photo (photo_class, room), write a one-sentence liter
 @register
 class SinglePassQA(QuestionnaireEngine):
     name = "vision_qa_single_v1"
-    version = "3"
+    version = "4"
     description = "G20 sub-method: one call per photo — class and questionnaire together."
 
     def analyze_media(self, provider, repo, media, model=None):
@@ -158,7 +165,7 @@ class SinglePassQA(QuestionnaireEngine):
 @register
 class TriageFirstQA(QuestionnaireEngine):
     name = "vision_qa_triage_v1"
-    version = "3"
+    version = "4"
     description = ("G20 sub-method: a short class call, then a questionnaire asked only of that class, "
                    "each with its own shorter prompt.")
 
@@ -191,7 +198,7 @@ class TriageFirstQA(QuestionnaireEngine):
 @register
 class WholeListingQA(QuestionnaireEngine):
     name = "vision_qa_listing_v1"
-    version = "3"
+    version = "4"
     description = ("G20 sub-method: all photos of a listing in one labelled call (cross-photo context), then "
                    "a single-photo check of every answer that could fill a field.")
     per_listing = True
@@ -253,7 +260,7 @@ class WholeListingQA(QuestionnaireEngine):
 @register
 class ProposeRefuteQA(QuestionnaireEngine):
     name = "vision_qa_refute_v1"
-    version = "3"
+    version = "4"
     description = ("G20 sub-method: a generous first pass, then an adversarial re-look of the class and of "
                    "every fill-relevant answer that can only demote.")
 
@@ -275,7 +282,7 @@ class ProposeRefuteQA(QuestionnaireEngine):
 @register
 class LedgerReuseQA(QuestionnaireEngine):
     name = "vision_qa_ledger_v1"
-    version = "3"
+    version = "4"
     description = ("G20 sub-method: classify from the existing Ledger evidence and settle by text alone only what it "
                    "states present; ask the photo every other question in one targeted call.")
 

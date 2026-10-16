@@ -394,6 +394,12 @@ and why; git history keeps every earlier wording (I6). This section records the 
   answers; a light split is a conflict; the docs now say the Ledger entrant classifies from text; and a G10
   Atlas bug found on the way — a failed council call stored unread photos as analyzed and billed a caption
   for each — now stores them `raw_only`.
+- **Review round 4** (20 agents, convergence check): 8 of 9 round-3 items fixed, 0 new confirmed — the loop
+  is dry at the materiality bar. Before the paid run, the remaining partial item and three split ones were
+  closed: a verifier's room-only demotion is no longer scored as a class miss (the dropped answers still
+  cost recall); verifier notes, like the text-only mark, survive the caption cap; the entrants moved to
+  version 4 so the stale-reading guard tells this code from the last; Ctrl+C now stops after the photo in
+  flight (its paid reading is stored); and the cost column shows sent attempts beside billed calls.
 
 ## 7. Related
 
