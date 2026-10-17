@@ -1,0 +1,315 @@
+{% extends "base.html" %}
+{% block title %}Photo lab{% endblock %}
+{% block content %}
+{# G20 — the photo labeling lab (temporary, maker-only; nest/vision/label_lab.py). The Human labels each
+   photo against the survivor's pre-analysis; every save appends a line in the lab directory. No provider
+   call, no database write. #}
+<style>
+ .lab-top{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;margin:4px 0 12px}
+ .lab-top .sp{flex:1}
+ .lab-toast{padding:8px 12px;border-radius:9px;background:#edf6ea;border:1px solid #cfe3c8;margin:0 0 10px;font-size:.9rem}
+ .lab-toast.err{background:#fbecea;border-color:#efc9c3}
+ .lab-wide{width:min(1560px,96vw);position:relative;left:50%;transform:translateX(-50%)}
+ .lab-grid{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:20px;align-items:start}
+ @media (max-width:900px){.lab-grid{grid-template-columns:1fr}.lab-wide{width:auto;left:0;transform:none}}
+ .lab-photo{position:sticky;top:8px}
+ @media (max-width:900px){.lab-photo{position:static}}
+ .lab-photo img{width:100%;max-height:70vh;object-fit:contain;background:#111;border-radius:12px;display:block}
+ .lab-ctx{font-size:.88rem;color:var(--muted,#6b6257);margin:8px 0}
+ .lab-strip{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 10px}
+ .lab-strip a{display:block;border:2px solid transparent;border-radius:7px;overflow:hidden;line-height:0}
+ .lab-strip a.cur{border-color:#b5652b}
+ .lab-strip img{width:76px;height:58px;object-fit:cover}
+ .lab-form fieldset{border:1px solid var(--line,#e6ddd0);border-radius:12px;padding:10px 12px;margin:0 0 12px}
+ .lab-form legend{font-weight:600;padding:0 6px}
+ .opts{display:flex;flex-wrap:wrap;gap:6px 8px;margin:4px 0}
+ .lab-form .opt{display:inline-flex;flex-direction:row;flex-wrap:nowrap;align-items:center;gap:5px;border:1px solid var(--line,#e6ddd0);border-radius:999px;padding:3px 10px;cursor:pointer;font-size:.88rem;background:#fff;width:auto;margin:0}
+ .lab-form .opt input{margin:0;width:auto;flex:none}
+ .lab-form .opt.ai{border-color:#b5652b;box-shadow:inset 0 0 0 1px #b5652b}
+ .lab-form .opt .h{color:var(--muted,#6b6257);font-size:.78rem}
+ .aibox{font-size:.82rem;color:#5b4a36;background:#fbf4ea;border-radius:8px;padding:5px 8px;margin:4px 0}
+ .aibox b{color:#8a4b1f}
+ .qrow{border-top:1px dashed var(--line,#e6ddd0);padding:8px 0 4px}
+ .qrow:first-child{border-top:0}
+ .qtitle{font-weight:600;font-size:.92rem}
+ .qrow.changed .qtitle::after{content:"  · changed from AI";color:#b5652b;font-weight:500;font-size:.8rem}
+ .note{width:100%;min-height:34px;font:inherit;font-size:.86rem;margin-top:4px;border:1px solid var(--line,#e6ddd0);border-radius:8px;padding:5px 7px;box-sizing:border-box}
+ textarea.desc{min-height:96px}
+ .lab-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center;position:sticky;bottom:0;background:var(--bg,#fffaf3);padding:8px 0}
+ .kbd{font-size:.75rem;color:var(--muted,#6b6257)}
+ .lab-tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:10px}
+ .lab-tile{display:block;text-decoration:none;color:inherit;font-size:.78rem}
+ .lab-tile img{width:100%;height:96px;object-fit:cover;border-radius:9px;display:block;background:#eee}
+ .st{display:inline-block;padding:1px 7px;border-radius:999px;font-size:.72rem;margin-top:3px}
+ .st.todo{background:#f1ebe2} .st.done{background:#e3f0de} .st.chg{background:#fbe3cf}
+ .bar{height:8px;background:#efe7db;border-radius:5px;overflow:hidden;width:220px;display:inline-block;vertical-align:middle}
+ .bar i{display:block;height:8px;background:#7a6a4f}
+ table.agree td,table.agree th{padding:4px 8px;font-size:.86rem;text-align:left;vertical-align:top}
+ details.small{font-size:.85rem;margin:6px 0}
+ .muted{color:var(--muted,#6b6257)}
+</style>
+
+<div class="page-head">
+  <h1>Photo lab <small>&mdash; label photos; the photo reader learns from your labels</small></h1>
+</div>
+
+{% if not lab %}
+<section class="panel">
+  <p>The lab is not set up on this instance. It runs as its own local instance with
+  <span class="mono">NEST_PHOTO_LAB_DIR</span> pointing at a lab directory (built by
+  <span class="mono">scripts/g20_label_lab.py</span>).</p>
+</section>
+
+{% elif mode == 'index' %}
+<section class="panel">
+  <h3>Batches</h3>
+  {% for b in batches %}
+  <p><b>{{ b.batch }}</b> &nbsp;<span class="bar"><i style="width:{{ (100 * b.labeled / b.total)|round|int if b.total else 0 }}%"></i></span>
+     &nbsp;{{ b.labeled }} of {{ b.total }} labeled{% if b.labeled %} &middot; {{ b.changed }} differ from the AI{% endif %}
+     &nbsp;<a href="/develop/photo-lab?batch={{ b.batch }}">show</a></p>
+  {% else %}<p class="muted">No manifest in the lab directory yet.</p>{% endfor %}
+  <p>{% if first %}<a class="btn" href="/develop/photo-lab/item?key={{ first|urlencode }}&amp;batch={{ batch|urlencode }}">Label the next unlabeled photo</a>{% else %}<span class="muted">Every photo here is labeled.</span>{% endif %}
+     &nbsp;<a href="/develop/photo-lab/agreement">How the AI agrees with you</a>
+     &nbsp;&middot;&nbsp;<a href="/develop/photo-lab/export">Download all labels (JSON)</a></p>
+  <p class="muted">Show: <a href="/develop/photo-lab?batch={{ batch|urlencode }}">all</a> &middot;
+     <a href="/develop/photo-lab?batch={{ batch|urlencode }}&amp;show=todo">not labeled</a> &middot;
+     <a href="/develop/photo-lab?batch={{ batch|urlencode }}&amp;show=changed">labeled differently from the AI</a></p>
+</section>
+<section class="panel">
+  <div class="lab-tiles">
+  {% for it in items %}
+    {% set rec = labels.get(it.key) %}
+    {% set chg = rec and (rec.diff|reject('equalto', 'description')|list) %}
+    <a class="lab-tile" href="/develop/photo-lab/item?key={{ it.key|urlencode }}&amp;batch={{ batch|urlencode }}">
+      <img src="/develop/photo-lab/image?key={{ it.key|urlencode }}" loading="lazy" alt="photo {{ it.media_id }}">
+      #{{ it.listing_id }} &middot; m{{ it.media_id }}<br>
+      {% if not rec %}<span class="st todo">not labeled</span>{% elif chg %}<span class="st chg">differs from AI</span>{% else %}<span class="st done">agrees with AI</span>{% endif %}
+    </a>
+  {% endfor %}
+  </div>
+</section>
+
+{% elif mode == 'agreement' %}
+<section class="panel">
+  <h3>How the AI's pre-analysis agrees with your labels</h3>
+  <p class="muted">Counted only where both of you gave an answer (a question you marked "skip" is left out).
+     {{ agree.labeled }} photo(s) labeled.</p>
+  <table class="agree">
+    <tr><th>Item</th><th>Agree</th><th>Of</th><th>Most common AI &rarr; you</th></tr>
+    <tr><td>Photo class</td><td>{{ agree['class'][0] }}</td><td>{{ agree['class'][1] }}</td><td></td></tr>
+    <tr><td>Room (same class)</td><td>{{ agree.room[0] }}</td><td>{{ agree.room[1] }}</td><td></td></tr>
+    {% for q, row in agree.questions|dictsort %}
+    <tr><td>{{ q }}</td><td>{{ row[0] }}</td><td>{{ row[1] }}</td>
+        <td>{% for pair, n in (agree.confusions.get(q) or {})|dictsort(by='value', reverse=true) %}{{ pair }} ({{ n }}){{ '; ' if not loop.last }}{% endfor %}</td></tr>
+    {% endfor %}
+  </table>
+</section>
+<section class="panel">
+  <h3>Every photo where you differed, or left a note</h3>
+  <ul>
+  {% for r in agree.rows %}
+    <li><a href="/develop/photo-lab/item?key={{ r.key|urlencode }}">m{{ r.media_id }}</a>
+      &mdash; {{ (r.diff or [])|join(', ') }}{% if r['class'][0] != r['class'][1] %} (class {{ r['class'][0] }} &rarr; {{ r['class'][1] }}){% endif %}
+      {% if r.note %}<br><span class="muted">Note: {{ r.note }}</span>{% endif %}
+      {% for k, v in (r.notes or {})|dictsort %}<br><span class="muted">{{ k }}: {{ v }}</span>{% endfor %}</li>
+  {% else %}<li class="muted">Nothing yet.</li>{% endfor %}
+  </ul>
+  <p><a href="/develop/photo-lab">Back to the lab</a></p>
+</section>
+
+{% else %}
+{# --- one photo -------------------------------------------------------------------------------- #}
+{% set ai = item.ai or {} %}
+{% set cur = (label.human if label else none) %}
+<div class="lab-top">
+  <a href="/develop/photo-lab?batch={{ batch|urlencode }}">&larr; Lab</a>
+  <span><b>{{ item.batch }}</b> &middot; photo {{ index }} of {{ total }} &middot; {{ done }} labeled</span>
+  <span class="sp"></span>
+  {% if prev_key %}<a id="prevlink" href="/develop/photo-lab/item?key={{ prev_key|urlencode }}&amp;batch={{ batch|urlencode }}">&#9664; previous</a>{% endif %}
+  {% if next_key %}<a id="nextlink" href="/develop/photo-lab/item?key={{ next_key|urlencode }}&amp;batch={{ batch|urlencode }}">next &#9654;</a>{% endif %}
+  {% if next_todo and next_todo != item.key %}<a href="/develop/photo-lab/item?key={{ next_todo|urlencode }}&amp;batch={{ batch|urlencode }}">next unlabeled</a>{% endif %}
+</div>
+{% if saved %}<div class="lab-toast">Saved{% if saved != '1' %} ({{ saved }}){% endif %}. {% if saved == '1' %}Every photo in this batch is labeled.{% endif %}</div>{% endif %}
+{% if err %}<div class="lab-toast err">Not saved: {{ err }}.</div>{% endif %}
+
+<div class="lab-grid lab-wide">
+  <div class="lab-photo">
+    <a href="/develop/photo-lab/image?key={{ item.key|urlencode }}" target="_blank" rel="noopener" title="Open the photo full size">
+      <img src="/develop/photo-lab/image?key={{ item.key|urlencode }}" alt="the photo to label"></a>
+    <p class="lab-ctx">Listing #{{ item.listing_id }} &middot; {{ item.listing.address or 'no address' }}{% if item.listing.neighborhood %}, {{ item.listing.neighborhood }}{% endif %}
+      {% if item.listing.bedrooms == 0 %} &middot; studio{% elif item.listing.bedrooms is not none %} &middot; {{ '%g'|format(item.listing.bedrooms) }} bd{% endif %}{% if item.listing.rent %} &middot; ${{ '%.0f'|format(item.listing.rent) }}{% endif %}
+      &middot; photo m{{ item.media_id }}{% if item.why %} &middot; in the pilot for: {{ item.why }}{% endif %}</p>
+    <div class="lab-strip" aria-label="The listing's other photos">
+      {% for ph in item.listing.photos %}
+      <a href="/develop/photo-lab/image?key={{ item.key|urlencode }}&amp;m={{ ph.media_id }}" target="_blank" rel="noopener"
+         class="{{ 'cur' if ph.media_id == item.media_id }}" title="m{{ ph.media_id }} (opens full size)">
+        <img src="/develop/photo-lab/image?key={{ item.key|urlencode }}&amp;m={{ ph.media_id }}" loading="lazy" alt="m{{ ph.media_id }}"></a>
+      {% endfor %}
+    </div>
+    {% if item.listing.description %}<details class="small"><summary>The listing's description</summary><p>{{ item.listing.description }}</p></details>{% endif %}
+    {% if item.gold %}<details class="small"><summary>Earlier label by two agent labellers (for reference)</summary>
+      <p>{{ item.gold.photo_class }}{% if item.gold.room %} / {{ item.gold.room }}{% endif %}
+      {% for q, a in (item.gold.answers or {})|dictsort %}<br>{{ q }}: {{ a }}{% endfor %}
+      {% if item.gold.note %}<br><span class="muted">{{ item.gold.note }}</span>{% endif %}</p></details>{% endif %}
+    {% if history|length > 1 %}<details class="small"><summary>{{ history|length }} saved versions of this label</summary>
+      <ul>{% for h in history %}<li>{{ h.saved_at }} &mdash; {{ h.human.photo_class }}/{{ h.human.room }}; differs: {{ (h.diff or [])|join(', ') or 'nothing' }}</li>{% endfor %}</ul></details>{% endif %}
+    {% if not item.ai %}<p class="lab-toast err">The AI has not read this photo yet: label it from scratch.</p>{% endif %}
+  </div>
+
+  <form method="post" action="/develop/photo-lab/item" class="lab-form" id="labform">
+    <input type="hidden" name="key" value="{{ item.key }}">
+    <input type="hidden" name="batch" value="{{ batch }}">
+    <input type="hidden" name="seconds" id="seconds" value="">
+
+    <fieldset>
+      <legend>What is this photo?</legend>
+      {% if ai %}<div class="aibox"><b>AI:</b> {{ ai.photo_class }}{% if ai.room and ai.room != spec.no_room %} / {{ ai.room }}{% endif %}</div>{% endif %}
+      <div class="opts" id="classopts">
+        {% for c in spec.classes %}
+        <label class="opt{{ ' ai' if ai.photo_class == c }}" title="{{ spec.class_help[c] }}"><input type="radio" name="photo_class" value="{{ c }}"> {{ c }} <span class="h">{{ spec.class_help[c] }}</span></label>
+        {% endfor %}
+        <label class="opt"><input type="radio" name="photo_class" value="{{ spec.other }}"> other:</label>
+        <input name="class_other" id="class_other" placeholder="a category we lack" style="font-size:.86rem">
+      </div>
+      <textarea class="note" name="n_class" placeholder="Note on the class (optional): why, or what the AI missed">{{ cur.notes.get('class', '') if cur else '' }}</textarea>
+    </fieldset>
+
+    <fieldset id="roombox">
+      <legend>Which room / which part of the building?</legend>
+      <div class="opts" id="roomopts"></div>
+      <input name="room_other" id="room_other" placeholder="a room or area we lack" style="font-size:.86rem;display:none">
+      <textarea class="note" name="n_room" placeholder="Note on the room (optional)">{{ cur.notes.get('room', '') if cur else '' }}</textarea>
+    </fieldset>
+
+    <fieldset>
+      <legend>Questions for this kind of photo</legend>
+      <p class="muted" style="font-size:.8rem;margin:0 0 4px">The AI's answer is pre-selected and outlined. Change it if it is wrong; pick "skip" when this photo cannot answer it.</p>
+      <div id="questions"></div>
+    </fieldset>
+
+    <fieldset>
+      <legend>How would you describe this photo?</legend>
+      <textarea class="note desc" name="description" placeholder="Describe what matters in this photo, in your own words">{{ cur.description if cur else (ai.description or '') }}</textarea>
+      <div class="muted" style="font-size:.78rem">Pre-filled with the AI's description; rewrite it the way you would.</div>
+    </fieldset>
+
+    <fieldset>
+      <legend>Anything else</legend>
+      <textarea class="note" name="new_question" placeholder="A question this photo should answer, or a category / distinction we lack">{{ cur.new_question if cur else '' }}</textarea>
+      <textarea class="note" name="note" placeholder="General note: what the AI got wrong, how you decided">{{ cur.note if cur else '' }}</textarea>
+      <label class="opt"><input type="checkbox" name="unsure" value="1" {{ 'checked' if cur and cur.unsure }}> I am not sure</label>
+      <label class="opt"><input type="checkbox" name="unusable" value="1" {{ 'checked' if cur and cur.unusable }}> Unusable photo (leave it out)</label>
+    </fieldset>
+
+    <div class="lab-actions">
+      <button class="btn" type="submit" name="go" value="next">Save &amp; next unlabeled</button>
+      <button class="btn ghost" type="submit" name="go" value="stay">Save &amp; stay</button>
+      <span class="kbd">Ctrl+Enter save &amp; next &middot; Alt+&larr;/&rarr; previous / next</span>
+    </div>
+  </form>
+</div>
+
+<script>
+(function () {
+  var spec = {{ spec|tojson }};
+  var ai = {{ (item.ai or {})|tojson }};
+  var cur = {{ (label.human if label else none)|tojson }};
+  var t0 = Date.now();
+  var form = document.getElementById('labform');
+  var qbox = document.getElementById('questions');
+  var roomopts = document.getElementById('roomopts');
+  var roombox = document.getElementById('roombox');
+  function esc(s) { var d = document.createElement('div'); d.textContent = (s == null ? '' : String(s)); return d.innerHTML; }
+  function checked(name) { var el = form.querySelector('input[name="' + name + '"]:checked'); return el ? el.value : ''; }
+  function setRadio(name, value) {
+    var els = form.querySelectorAll('input[name="' + name + '"]');
+    for (var i = 0; i < els.length; i++) { els[i].checked = (els[i].value === value); }
+  }
+  var aiAns = {};
+  Object.keys((ai && ai.answers) || {}).forEach(function (q) { aiAns[q] = ai.answers[q]; });
+  // keep what the Human already picked / typed when the class or room changes
+  var picked = {}, notes = {};
+  if (cur) { picked = Object.assign({}, cur.answers || {}); notes = Object.assign({}, cur.notes || {}); }
+  function remember() {
+    spec.order.forEach(function (q) {
+      var v = checked('q_' + q); if (v) { picked[q] = v; }
+      var n = form.querySelector('textarea[name="n_' + q + '"]'); if (n) { notes[q] = n.value; }
+    });
+  }
+  function rooms(cls) { return cls === 'unit_room' ? spec.unit_rooms : (cls === 'common_area' ? spec.common_kinds : []); }
+  function renderRooms() {
+    var cls = checked('photo_class');
+    var list = rooms(cls);
+    var keep = checked('room') || (cur && cur.photo_class === cls ? cur.room : '') || (ai.photo_class === cls ? ai.room : '');
+    roombox.style.display = list.length || cls === spec.other ? '' : 'none';
+    var html = '';
+    list.forEach(function (r) {
+      html += '<label class="opt' + (ai.room === r && ai.photo_class === cls ? ' ai' : '') + '"><input type="radio" name="room" value="' + r + '"> ' + esc(r) + '</label>';
+    });
+    if (list.length || cls === spec.other) { html += '<label class="opt"><input type="radio" name="room" value="' + spec.other + '"> other:</label>'; }
+    roomopts.innerHTML = html;
+    if (keep) { setRadio('room', keep); }
+    document.getElementById('room_other').style.display = checked('room') === spec.other ? '' : 'none';
+  }
+  function asked() {
+    var cls = checked('photo_class'), room = checked('room') || spec.no_room;
+    if (!cls) { return []; }
+    if (cls === spec.other || room === spec.other) { return spec.order.slice(); }
+    if (!rooms(cls).length) { room = spec.no_room; }
+    return spec.applicable[cls + '|' + room] || [];
+  }
+  function renderQuestions() {
+    remember();
+    var qs = asked(), html = '';
+    if (!qs.length) { html = '<p class="muted" style="font-size:.85rem">' + (checked('photo_class') ? 'No questions for this kind of photo.' : 'Pick the class first.') + '</p>'; }
+    qs.forEach(function (q) {
+      var a = aiAns[q], opts = spec.questions[q].concat([spec.skip]);
+      html += '<div class="qrow" data-q="' + q + '"><div class="qtitle">' + esc(spec.question_text[q] || q) + ' <span class="muted" style="font-weight:400">(' + q + ')</span></div>';
+      if (a) { html += '<div class="aibox"><b>AI:</b> ' + esc(a.answer) + ' &middot; ' + esc(a.confidence) + (a.cue ? ' &mdash; &ldquo;' + esc(a.cue) + '&rdquo;' : '') + '</div>'; }
+      else { html += '<div class="aibox">The AI did not answer this for this photo.</div>'; }
+      if (spec.presence_only[q]) { html += '<div class="muted" style="font-size:.78rem">In a studio main room only a seen object counts; absence is never proven there (D17).</div>'; }
+      html += '<div class="opts">';
+      opts.forEach(function (o) {
+        html += '<label class="opt' + (a && a.answer === o ? ' ai' : '') + '"><input type="radio" name="q_' + q + '" value="' + o + '"> ' + esc(o === spec.skip ? "skip (can't tell)" : o) + '</label>';
+      });
+      html += '</div><textarea class="note" name="n_' + q + '" placeholder="Note on this answer (optional)">' + esc(notes[q] || '') + '</textarea></div>';
+    });
+    qbox.innerHTML = html;
+    qs.forEach(function (q) {
+      var v = picked.hasOwnProperty(q) ? picked[q] : (aiAns[q] ? aiAns[q].answer : '');
+      if (v) { setRadio('q_' + q, v); }
+    });
+    markChanged();
+  }
+  function markChanged() {
+    var rows = qbox.querySelectorAll('.qrow');
+    for (var i = 0; i < rows.length; i++) {
+      var q = rows[i].getAttribute('data-q'), v = checked('q_' + q), a = aiAns[q];
+      rows[i].classList.toggle('changed', !!a && !!v && v !== a.answer);
+    }
+  }
+  // initial state: the saved label, else the AI's reading
+  var initClass = cur ? cur.photo_class : (ai.photo_class || '');
+  if (initClass) { setRadio('photo_class', initClass); }
+  if (cur && cur.class_other) { document.getElementById('class_other').value = cur.class_other; }
+  renderRooms();
+  if (cur && cur.room) { setRadio('room', cur.room); }
+  if (cur && cur.room_other) { document.getElementById('room_other').value = cur.room_other; }
+  document.getElementById('room_other').style.display = checked('room') === spec.other ? '' : 'none';
+  renderQuestions();
+  document.getElementById('classopts').addEventListener('change', function () { renderRooms(); renderQuestions(); });
+  roomopts.addEventListener('change', function () {
+    document.getElementById('room_other').style.display = checked('room') === spec.other ? '' : 'none';
+    renderQuestions();
+  });
+  qbox.addEventListener('change', markChanged);
+  form.addEventListener('submit', function () { document.getElementById('seconds').value = ((Date.now() - t0) / 1000).toFixed(1); });
+  document.addEventListener('keydown', function (e) {
+    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); form.requestSubmit(form.querySelector('button[value="next"]')); }
+    if (e.altKey && e.key === 'ArrowLeft') { var p = document.getElementById('prevlink'); if (p) { location.href = p.href; } }
+    if (e.altKey && e.key === 'ArrowRight') { var n = document.getElementById('nextlink'); if (n) { location.href = n.href; } }
+  });
+})();
+</script>
+{% endif %}
+{% endblock %}

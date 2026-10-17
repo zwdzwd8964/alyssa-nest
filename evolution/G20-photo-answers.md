@@ -110,6 +110,10 @@ Agreement is not accuracy here: the reference is itself a model reading descript
 | D18 | The tournament's survivor (Pick) | **`vision_qa_refute_v1` — propose and refute.** The only entrant with zero false "present" answers on both the gold set and the blind audit; a "present" fills a field without review, so a false one is the costliest error. The four others are fossils (§8). |
 | D17 | May a studio's main-room photo answer the dishwasher and the bedroom window? | **Presence only.** A seen dishwasher or window counts; a studio main-room photo never proves an absence (the kitchenette or the window wall may be behind the camera) — its `absent` is downgraded to `not_in_view`. |
 | D19 | An elevator seen in the photos clears the high walk-up deal-breaker and earns the elevator preference — fill it at once? | **Held for approval when the floor is unknown or 5 or higher** — or at the deal-breaker's own limit when Preferences sets it lower; filled at once on a known lower floor, where it can only earn the preference. A freight lift or another building's lobby must not silently hide a 5th-floor walk-up. |
+| D21 | After the 10-photo spot-check ("some right, some wrong — not ready to go on") | **Stop and build ground truth first:** a temporary labeling lab where the Human labels photos against the survivor's pre-analysis, adds notes, and the reader learns from those labels (§3.12). The paid full run waits. |
+| D22 | Where the lab lives | **A local maker page in this app**, run as its own instance on a scratch copy; photos and labels stay on this machine. |
+| D23 | Which photos, and what pre-analysis | **Both batches:** the 112 pilot photos (already read, $0) and a fresh ~100-photo sample of the active dataset (read first, the spend confirmed); each photo shows the class / room, every answer with its cue and confidence, and the reading's description, all editable, each with a note. |
+| D24 | What "learning the Human's labeling" produces | **A labeling handbook** distilled from the labels and notes (the Human reviews it), **the Human's examples in the reading prompt**, and **a before / after comparison** on labels held out (a small paid re-run, asked first). |
 | D20 | What approving a photo answer does | **The same as G18's Approve: a hand-set value.** The answer goes into its field as `{from: "human", via: "photos", …}`, outranks every writer and is undone by the same Undo. There is no separate "approved" rung (this settles O3). |
 
 ### INV-1 as amended by D2
@@ -360,6 +364,17 @@ listing, and an honesty review of each method's output. A method that breaks a �
 its numbers. **The Human picks the survivor (Pick)** from the scored table; the runners-up enter the fossil
 record (§6 of NORTH_STAR) with their scores and reasons, and their best ideas may be grafted onto the
 survivor. Only the survivor runs on the full dataset and feeds the writer.
+
+### 3.12 The labeling lab (D21–D24; temporary, maker-only)
+
+`nest/vision/label_lab.py` + `/develop/photo-lab` (ADMIN) + `scripts/g20_label_lab.py`. Each photo shows its
+listing's other photos and description, and the survivor's reading as a pre-analysis; the Human picks the
+class and room (or proposes one the questionnaire lacks), answers every question of that class (the AI's
+answer pre-selected; "skip" when the photo cannot tell), rewrites the description, and leaves notes on any
+item or a new question. Labels are APPEND-ONLY lines in the lab directory (never under `data/`), newest per
+photo wins; an agreement page compares them with the pre-analysis. The lab runs only where
+`NEST_PHOTO_LAB_DIR` is set, makes no provider call and writes no database. The learning step (D24) comes
+after the labels: a handbook, examples in the prompt, and a held-out before / after comparison.
 
 ---
 

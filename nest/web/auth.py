@@ -139,6 +139,12 @@ ROUTE_POLICY = {
     ("POST", "/develop/photo-answers/read"): ADMIN,      # paid vision calls (confirmed count + estimate)
     ("POST", "/develop/photo-answers/stop"): ADMIN,
     ("GET", "/develop/photo-answers/status"): ADMIN,
+    ("GET", "/develop/photo-lab"): ADMIN,               # G20: the photo labeling lab (temporary)
+    ("GET", "/develop/photo-lab/item"): ADMIN,
+    ("POST", "/develop/photo-lab/item"): ADMIN,          # appends a label line in the lab directory
+    ("GET", "/develop/photo-lab/image"): ADMIN,          # only files / urls the lab manifest names
+    ("GET", "/develop/photo-lab/agreement"): ADMIN,
+    ("GET", "/develop/photo-lab/export"): ADMIN,
     ("GET", "/develop/costs"): ADMIN,
     ("POST", "/develop/costs/reprice"): ADMIN,
     # Harvest: starts a local process that drives the maker's Chrome — a maker tool, page included.

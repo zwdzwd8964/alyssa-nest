@@ -2704,6 +2704,137 @@ def photo_answers_status():
     return JSONResponse(jobs.status() or {"status": "idle"})
 
 
+# ---------------------------------------------------------------------------
+# G20 — the photo labeling lab (temporary, maker-only; nest/vision/label_lab.py). The Human labels photos
+# against the survivor's pre-analysis; the labels (append-only, in the lab directory) teach the reader.
+# Only when NEST_PHOTO_LAB_DIR is set (its own instance on a scratch copy); no provider call, no DB write.
+# ---------------------------------------------------------------------------
+def _lab():
+    """(lab directory, items, latest labels), or (None, [], {}) when the lab is not set up."""
+    from ..vision import label_lab as _ll
+
+    d = _ll.lab_dir()
+    if d is None or not d.is_dir():
+        return None, [], {}
+    return d, _ll.load_items(d), _ll.latest_labels(d)
+
+
+@app.get("/develop/photo-lab", response_class=HTMLResponse)
+def photo_lab_index(request: Request, batch: str = "", show: str = ""):
+    """The lab's start page: progress per batch, and every photo with its state."""
+    from ..vision import label_lab as _ll
+
+    d, items, labels = _lab()
+    batches = _ll.progress(items, labels)
+    if batch:
+        items = [i for i in items if i["batch"] == batch]
+    if show == "todo":
+        items = [i for i in items if i["key"] not in labels]
+    elif show == "changed":
+        items = [i for i in items if [x for x in (labels.get(i["key"]) or {}).get("diff") or [] if x != "description"]]
+    first = _ll.neighbour(items, labels, None, 1, unlabeled_only=True) if items else None
+    return templates.TemplateResponse(request, "photo_lab.html", _ctx(
+        request, mode="index", lab=str(d) if d else None, batches=batches, items=items, labels=labels,
+        batch=batch, show=show, first=first))
+
+
+@app.get("/develop/photo-lab/item", response_class=HTMLResponse)
+def photo_lab_item(request: Request, key: str = "", batch: str = "", saved: str = "", err: str = ""):
+    """One photo to label: the photo, its listing's other photos, the pre-analysis and the form."""
+    from ..vision import label_lab as _ll
+
+    d, items, labels = _lab()
+    item = next((i for i in items if i["key"] == key), None)
+    if d is None or item is None:
+        return RedirectResponse("/develop/photo-lab", status_code=303)
+    scope = batch or None
+    return templates.TemplateResponse(request, "photo_lab.html", _ctx(
+        request, mode="item", lab=str(d), item=item, label=labels.get(key), spec=_ll.form_spec(),
+        prev_key=_ll.neighbour(items, labels, key, -1, batch=scope),
+        next_key=_ll.neighbour(items, labels, key, 1, batch=scope),
+        next_todo=_ll.neighbour(items, labels, key, 1, unlabeled_only=True, batch=scope),
+        index=[i["key"] for i in items].index(key) + 1, total=len(items), done=len(labels),
+        batch=batch, saved=saved, err=err, history=[r for r in _ll.label_history(d) if r["key"] == key]))
+
+
+@app.post("/develop/photo-lab/item")
+async def photo_lab_save(request: Request):
+    """Save one label (a new line; earlier labels stay), then go on to the next unlabeled photo
+    (``go=stay`` keeps this one)."""
+    from ..vision import label_lab as _ll
+
+    if not auth.same_origin(request):
+        return JSONResponse({"ok": False, "error": "cross-site request refused"}, status_code=403)
+    form = await request.form()
+    d, items, labels = _lab()
+    key = (form.get("key") or "").strip()
+    batch = (form.get("batch") or "").strip()
+    item = next((i for i in items if i["key"] == key), None)
+    if d is None or item is None:
+        return RedirectResponse("/develop/photo-lab", status_code=303)
+    back = "/develop/photo-lab/item?" + urlencode({"key": key, "batch": batch})
+    try:
+        human = _ll.parse_form(item, form)
+    except _ll.LabError as exc:
+        return RedirectResponse(back + "&" + urlencode({"err": str(exc)}), status_code=303)
+    try:
+        seconds = float(form.get("seconds") or "")
+    except ValueError:
+        seconds = None
+    _ll.save_label(d, item, human, seconds)
+    labels[key] = True
+    nxt = None if form.get("go") == "stay" else _ll.neighbour(items, labels, key, 1, unlabeled_only=True,
+                                                              batch=batch or None)
+    if nxt is None:
+        return RedirectResponse(back + "&saved=1", status_code=303)
+    return RedirectResponse("/develop/photo-lab/item?" + urlencode({"key": nxt, "batch": batch, "saved": key}),
+                            status_code=303)
+
+
+@app.get("/develop/photo-lab/image")
+def photo_lab_image(key: str = "", m: int = 0):
+    """A photo of an item's listing — only a file or a CDN url the manifest names (never any other path)."""
+    d, items, _labels = _lab()
+    item = next((i for i in items if i["key"] == key), None)
+    if d is None or item is None:
+        return JSONResponse({"error": "no such item"}, status_code=404)
+    files = item["image"] if not m or m == item["media_id"] else next(
+        (p for p in (item.get("listing") or {}).get("photos") or [] if p.get("media_id") == m), None)
+    if not files:
+        return JSONResponse({"error": "not a photo of this listing"}, status_code=404)
+    local = files.get("local")
+    if local and os.path.isfile(local):
+        import mimetypes
+        kind = mimetypes.guess_type(local)[0] or ("image/webp" if local.lower().endswith(".webp") else None)
+        return FileResponse(local, media_type=kind, headers={"Cache-Control": "private, max-age=3600"})
+    if (files.get("url") or "").lower().startswith("https://"):
+        return RedirectResponse(files["url"], status_code=302)
+    return JSONResponse({"error": "no file for this photo"}, status_code=404)
+
+
+@app.get("/develop/photo-lab/agreement", response_class=HTMLResponse)
+def photo_lab_agreement(request: Request):
+    """How the pre-analysis agrees with the Human's labels, per item and per question."""
+    from ..vision import label_lab as _ll
+
+    d, items, labels = _lab()
+    return templates.TemplateResponse(request, "photo_lab.html", _ctx(
+        request, mode="agreement", lab=str(d) if d else None, agree=_ll.agreement(items, labels),
+        batches=_ll.progress(items, labels)))
+
+
+@app.get("/develop/photo-lab/export")
+def photo_lab_export():
+    """Every label line (the full append-only history) as JSON, for a download."""
+    from ..vision import label_lab as _ll
+
+    d = _ll.lab_dir()
+    if d is None:
+        return JSONResponse({"error": "the lab is not set up"}, status_code=404)
+    return JSONResponse({"exported_at": _ll.now_iso(), "labels": _ll.label_history(d)},
+                        headers={"Content-Disposition": "attachment; filename=photo-labels.json"})
+
+
 @app.get("/develop/costs", response_class=HTMLResponse)
 def costs_dashboard(request: Request):
     """G12 Track B — the API spend monitor. Estimated $ (usage x a published-price table,
