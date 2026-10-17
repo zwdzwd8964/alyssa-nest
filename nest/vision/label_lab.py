@@ -109,7 +109,7 @@ def reading_of(row) -> dict:
                                   "basis": f.get("basis") or ""}
     return {"engine": row["engine"], "engine_version": row["engine_version"], "model": row["model"],
             "media_vision_id": row["id"], "analyzed_at": row["analyzed_at"], "photo_class": photo_class,
-            "room": room, "description": row["caption"] or "", "answers": answers}
+            "room": room or qa.NO_ROOM, "description": row["caption"] or "", "answers": answers}
 
 
 def build_items(conn, media, batch, engine, *, image_dirs=(), gold=None, contexts=None) -> list:
@@ -186,7 +186,7 @@ def load_items(directory) -> list:
     """Every manifest item, batch by batch (file name order), in labeling order."""
     out = []
     for path in sorted(Path(directory).glob(ITEMS_GLOB)):
-        for line in path.read_text(encoding="utf-8").splitlines():
+        for line in path.read_text(encoding="utf-8").split("\n"):
             if line.strip():
                 try:
                     item = json.loads(line)
@@ -200,26 +200,43 @@ def load_items(directory) -> list:
 # --------------------------------------------------------------------------- #
 #  Labels (append-only)                                                        #
 # --------------------------------------------------------------------------- #
-def label_history(directory) -> list:
+def _label_lines(directory):
     path = Path(directory) / LABELS_FILE
     if not path.is_file():
-        return []
-    out = []
-    for line in path.read_text(encoding="utf-8").splitlines():
-        if line.strip():
-            try:
-                rec = json.loads(line)
-            except ValueError:
-                continue
-            if isinstance(rec, dict) and rec.get("key"):
-                out.append(rec)
-    return out
+        return [], 0
+    out, bad = [], 0
+    # split on "\n" only: str.splitlines() also breaks on U+2028 / U+2029 / U+0085, which a pasted note
+    # can hold (json.dumps(ensure_ascii=False) keeps them raw) — the label would be lost silently
+    for line in path.read_text(encoding="utf-8").split("\n"):
+        if not line.strip():
+            continue
+        try:
+            rec = json.loads(line)
+        except ValueError:
+            bad += 1
+            continue
+        if isinstance(rec, dict) and rec.get("key") and isinstance(rec.get("human"), dict):
+            out.append(rec)
+        else:
+            bad += 1
+    return out, bad
+
+
+def label_history(directory) -> list:
+    return _label_lines(directory)[0]
+
+
+def unreadable_lines(directory) -> int:
+    """How many lines of the labels file could not be read (shown on the start page: never silent)."""
+    return _label_lines(directory)[1]
 
 
 def latest_labels(directory) -> dict:
-    """{item key: its newest label}."""
+    """{item key: its newest label}, each with its ``diff`` recomputed under the current rules."""
     out = {}
     for rec in label_history(directory):
+        rec = dict(rec)
+        rec["diff"] = diff(rec.get("ai"), rec["human"])
         out[rec["key"]] = rec
     return out
 
@@ -228,24 +245,47 @@ def _clean(text, limit=NOTE_MAX) -> str:
     return str(text or "").replace("\r\n", "\n").strip()[:limit]
 
 
+def _rooms(photo_class):
+    return qa.UNIT_ROOMS if photo_class == "unit_room" else qa.COMMON_KINDS if photo_class == "common_area" else ()
+
+
+def touch_names():
+    return {"class", "room", "description"} | {"q_" + q for q in qa.QUESTION_ORDER}
+
+
+def asked_questions(photo_class, room):
+    """The questions the form asks for this class and room (every question for a proposed class / room)."""
+    if photo_class == OTHER or room == OTHER:
+        return list(qa.QUESTION_ORDER)
+    return qa.applicable(photo_class, room) if photo_class in qa.CLASSES else []
+
+
 def parse_form(item, form) -> dict:
     """The Human's label from a submitted form, validated against the questionnaire. Raises LabError."""
     photo_class = (form.get("photo_class") or "").strip()
     if photo_class not in qa.CLASSES and photo_class != OTHER:
         raise LabError("pick a photo class")
-    room = (form.get("room") or "").strip() or qa.NO_ROOM
-    rooms = qa.UNIT_ROOMS if photo_class == "unit_room" else qa.COMMON_KINDS if photo_class == "common_area" else ()
-    if rooms and room not in rooms + (OTHER,):
-        raise LabError("pick a room for this class")
-    if not rooms:
+    picked_room = (form.get("room") or "").strip()
+    rooms = _rooms(photo_class)
+    if photo_class == OTHER:
+        room = OTHER if picked_room == OTHER else qa.NO_ROOM
+    elif rooms:
+        if picked_room not in rooms + (OTHER,):
+            raise LabError("pick a room for this class")
+        room = picked_room
+    else:
         room = qa.NO_ROOM
+    if photo_class == OTHER and not _clean(form.get("class_other"), 200):
+        raise LabError("name the category you propose")
+    if room == OTHER and not _clean(form.get("room_other"), 200):
+        raise LabError("name the room you propose")
     human = {"photo_class": photo_class, "room": room,
              "class_other": _clean(form.get("class_other"), 200) if photo_class == OTHER else "",
              "room_other": _clean(form.get("room_other"), 200) if room == OTHER else "",
              "answers": {}, "notes": {}, "description": _clean(form.get("description"), TEXT_MAX),
              "note": _clean(form.get("note"), TEXT_MAX), "new_question": _clean(form.get("new_question"), NOTE_MAX),
              "unsure": bool(form.get("unsure")), "unusable": bool(form.get("unusable"))}
-    asked = qa.applicable(photo_class, room) if photo_class in qa.CLASSES and room != OTHER else list(qa.QUESTION_ORDER)
+    asked = asked_questions(photo_class, room)
     for q in asked:
         val = (form.get("q_" + q) or "").strip()
         if not val:
@@ -253,6 +293,10 @@ def parse_form(item, form) -> dict:
         if val != SKIP and val not in qa.QUESTIONS[q][0]:
             raise LabError("not an answer to %s" % q)
         human["answers"][q] = val
+    human["unanswered"] = [q for q in asked if q not in human["answers"]]
+    # what the person actually clicked or edited (an untouched AI pre-selection is told apart, D24)
+    allowed = touch_names()
+    human["touched"] = sorted({t.strip() for t in str(form.get("touched") or "").split(",")} & allowed)
     for q in qa.QUESTION_ORDER:
         note = _clean(form.get("n_" + q))
         if note:
@@ -264,6 +308,30 @@ def parse_form(item, form) -> dict:
     return human
 
 
+def draft_from_form(form) -> dict:
+    """A refused or conflicting save re-shown as typed (never validated, never stored)."""
+    answers = {}
+    for q, (opts, _f) in qa.QUESTIONS.items():
+        val = (form.get("q_" + q) or "").strip()
+        if val == SKIP or val in opts:
+            answers[q] = val
+    notes = {}
+    for k in list(qa.QUESTION_ORDER) + ["class", "room", "description"]:
+        n = _clean(form.get("n_" + k))
+        if n:
+            notes[k] = n
+    return {"photo_class": (form.get("photo_class") or "").strip()[:40],
+            "room": (form.get("room") or "").strip()[:40],
+            "class_other": _clean(form.get("class_other"), 200), "room_other": _clean(form.get("room_other"), 200),
+            "answers": answers, "notes": notes, "description": _clean(form.get("description"), TEXT_MAX),
+            "note": _clean(form.get("note"), TEXT_MAX), "new_question": _clean(form.get("new_question"), NOTE_MAX),
+            "unsure": bool(form.get("unsure")), "unusable": bool(form.get("unusable"))}
+
+
+def _room(value):
+    return value or qa.NO_ROOM
+
+
 def diff(ai, human) -> list:
     """Where the Human's label differs from the pre-analysis: 'class', 'room', 'answer:<q>', 'description'."""
     if not ai:
@@ -271,7 +339,7 @@ def diff(ai, human) -> list:
     out = []
     if human["photo_class"] != ai.get("photo_class"):
         out.append("class")
-    if human["room"] != ai.get("room"):
+    if _room(human.get("room")) != _room(ai.get("room")):
         out.append("room")
     ai_answers = {q: (a or {}).get("answer") for q, a in (ai.get("answers") or {}).items()}
     for q in sorted(set(ai_answers) | set(human["answers"])):
@@ -317,8 +385,16 @@ def progress(items, labels) -> list:
         rec = labels.get(it["key"])
         if rec is not None:
             b["labeled"] += 1
-            b["changed"] += bool([d for d in rec.get("diff") or [] if d != "description"])
+            b["changed"] += differs(rec)
     return out
+
+
+def differs(rec) -> bool:
+    """Did the Human change the AI's class, room or an answer? (Not counted: the description, a photo
+    the AI never read, a photo marked unusable.)"""
+    if not rec or (rec.get("human") or {}).get("unusable"):
+        return False
+    return bool([d for d in rec.get("diff") or [] if d not in ("description", "no_reading")])
 
 
 def neighbour(items, labels, key, step=1, unlabeled_only=False, batch=None):
@@ -353,7 +429,11 @@ def agreement(items, labels) -> dict:
         if item is None or not human:
             continue
         out["labeled"] += 1
+        has_notes = bool(human.get("note") or human.get("notes") or human.get("new_question")
+                         or human.get("class_other") or human.get("room_other"))
         if human.get("unusable"):
+            if has_notes:
+                out["rows"].append(_row(key, rec, ai, human))
             continue
         if ai:
             out["class"][1] += 1
@@ -361,7 +441,7 @@ def agreement(items, labels) -> dict:
             if human.get("photo_class") == ai.get("photo_class") and human.get("photo_class") in ("unit_room",
                                                                                                 "common_area"):
                 out["room"][1] += 1
-                out["room"][0] += ai.get("room") == human.get("room")
+                out["room"][0] += _room(ai.get("room")) == _room(human.get("room"))
         for q, val in (human.get("answers") or {}).items():
             if val == SKIP:
                 continue
@@ -375,12 +455,18 @@ def agreement(items, labels) -> dict:
                 pair = "%s -> %s" % (a, val)
                 out["confusions"].setdefault(q, {}).setdefault(pair, 0)
                 out["confusions"][q][pair] += 1
-        if [d for d in rec.get("diff") or [] if d != "description"] or human.get("note"):
-            out["rows"].append({"key": key, "media_id": rec.get("media_id"), "diff": rec.get("diff"),
-                                "note": human.get("note"), "notes": human.get("notes"),
-                                "class": [ai.get("photo_class"), human.get("photo_class")],
-                                "room": [ai.get("room"), human.get("room")]})
+        if differs(rec) or has_notes:
+            out["rows"].append(_row(key, rec, ai, human))
     return out
+
+
+def _row(key, rec, ai, human):
+    return {"key": key, "media_id": rec.get("media_id"), "diff": rec.get("diff"), "note": human.get("note"),
+            "notes": human.get("notes"), "new_question": human.get("new_question"),
+            "class_other": human.get("class_other"), "room_other": human.get("room_other"),
+            "unusable": bool(human.get("unusable")),
+            "class": [ai.get("photo_class"), human.get("photo_class")],
+            "room": [_room(ai.get("room")), _room(human.get("room"))]}
 
 
 def form_spec() -> dict:

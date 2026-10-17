@@ -117,7 +117,7 @@ def test_the_routes_are_admin_and_serve_only_manifest_photos(repo, tmp_path, mon
         assert c.get("/develop/photo-lab/image", params={"key": key, "m": ids[1]}).status_code == 200
         assert c.get("/develop/photo-lab/image", params={"key": key, "m": 999999}).status_code == 404
         assert c.get("/develop/photo-lab/image", params={"key": "t:nope"}).status_code == 404
-        r = c.post("/develop/photo-lab/item", data={"key": key, **_form()}, follow_redirects=False)
+        r = c.post("/develop/photo-lab/item", data={"key": key, "base": "", **_form()}, follow_redirects=False)
         assert r.status_code == 303 and "saved=" in r.headers["location"]
         assert c.get("/develop/photo-lab/agreement").status_code == 200
         exported = c.get("/develop/photo-lab/export").json()
@@ -140,7 +140,7 @@ def test_rendering_the_lab_makes_no_provider_call_and_writes_no_database(repo, t
     with TestClient(app) as c:                         # after the app's own start-up passes
         before = snapshot()
         c.get("/develop/photo-lab/item", params={"key": items[0]["key"]})
-        c.post("/develop/photo-lab/item", data={"key": items[0]["key"], **_form()})
+        c.post("/develop/photo-lab/item", data={"key": items[0]["key"], "base": "", **_form()})
         assert snapshot() == before                    # no log entry, no listing change: the lab writes only its file
 
 
@@ -149,3 +149,67 @@ def test_without_a_lab_directory_the_page_says_so(repo, monkeypatch):
     monkeypatch.delenv(ll.ENV, raising=False)
     with TestClient(app) as c:
         assert "The lab is not set up" in c.get("/develop/photo-lab").text
+
+
+# --- the lab review (2026-10-17): nothing typed is ever saved wrong or lost ------------------------------
+def test_a_proposed_room_under_a_proposed_class_is_kept_and_both_must_be_named(repo, tmp_path, monkeypatch):
+    lid, ids, lab, items = _setup(repo, tmp_path, monkeypatch)
+    human = ll.parse_form(items[0], _form(photo_class="other", class_other="balcony", room="other",
+                                          room_other="terrace off the bedroom"))
+    assert human["room"] == "other" and human["room_other"] == "terrace off the bedroom"
+    for bad in (_form(photo_class="other", class_other=" "), _form(room="other", room_other="")):
+        with pytest.raises(ll.LabError):
+            ll.parse_form(items[0], bad)
+
+
+def test_an_agreeing_label_on_a_photo_without_rooms_is_not_a_difference(repo, tmp_path, monkeypatch):
+    lid, ids, lab, items = _setup(repo, tmp_path, monkeypatch)
+    item = dict(items[0], ai={**items[0]["ai"], "photo_class": "exterior", "room": "", "answers": {},
+                              "description": "x"})
+    rec = ll.save_label(lab, item, ll.parse_form(item, {"photo_class": "exterior", "description": "x"}))
+    assert rec["diff"] == [] and not ll.differs(rec)
+    agree = ll.agreement([item], ll.latest_labels(lab))
+    assert agree["rows"] == []
+
+
+def test_a_label_with_a_unicode_line_separator_is_read_back(repo, tmp_path, monkeypatch):
+    lid, ids, lab, items = _setup(repo, tmp_path, monkeypatch)
+    note = "first line second line third\u0085fourth"
+    ll.save_label(lab, items[0], ll.parse_form(items[0], _form(note=note)))
+    got = ll.latest_labels(lab)[items[0]["key"]]
+    assert got["human"]["note"] == note and ll.unreadable_lines(lab) == 0
+
+
+def test_notes_and_proposals_alone_reach_the_agreement_page(repo, tmp_path, monkeypatch):
+    lid, ids, lab, items = _setup(repo, tmp_path, monkeypatch)
+    agreeing = _form(q_dishwasher="present", description=items[0]["ai"]["description"],
+                     n_dishwasher="right answer, wrong cue: that is the oven", new_question="ask about a gas stove")
+    ll.save_label(lab, items[0], ll.parse_form(items[0], agreeing))
+    ll.save_label(lab, items[1], ll.parse_form(items[1], _form(unusable="1", note="blurry")))
+    rows = {r["media_id"]: r for r in ll.agreement(ll.load_items(lab), ll.latest_labels(lab))["rows"]}
+    assert rows[ids[0]]["new_question"] == "ask about a gas stove" and rows[ids[1]]["unusable"] is True
+
+
+def test_touched_and_unanswered_are_recorded(repo, tmp_path, monkeypatch):
+    lid, ids, lab, items = _setup(repo, tmp_path, monkeypatch)
+    human = ll.parse_form(items[0], _form(touched="q_dishwasher,description,evil"))
+    assert human["touched"] == ["description", "q_dishwasher"]
+    assert "residential_washer_or_dryer" in human["unanswered"] and "dishwasher" not in human["unanswered"]
+
+
+def test_a_refused_or_stale_save_stores_nothing_and_shows_what_was_typed(repo, tmp_path, monkeypatch):
+    from nest.web.app import app
+    lid, ids, lab, items = _setup(repo, tmp_path, monkeypatch)
+    key = items[0]["key"]
+    with TestClient(app) as c:
+        r = c.post("/develop/photo-lab/item", data={"key": key, "base": "", **_form(room="", note="typed note")})
+        assert r.status_code == 422 and "pick a room for this class" in r.text and "typed note" in r.text
+        assert ll.label_history(lab) == []
+        c.post("/develop/photo-lab/item", data={"key": key, "base": "", **_form(note="first tab")})
+        r = c.post("/develop/photo-lab/item", data={"key": key, "base": "", **_form(note="stale tab")})
+        assert r.status_code == 409 and "stale tab" in r.text and len(ll.label_history(lab)) == 1
+        newest = ll.latest_labels(lab)[key]["saved_at"]
+        r = c.post("/develop/photo-lab/item", data={"key": key, "base": newest, "go": "stay",
+                                                    **_form(note="second, on purpose")}, follow_redirects=False)
+    assert r.status_code == 303 and ("saved=" + key.replace(":", "%3A")) in r.headers["location"]
+    assert [h["human"]["note"] for h in ll.label_history(lab)] == ["first tab", "second, on purpose"]

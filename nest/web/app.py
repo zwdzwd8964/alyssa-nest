@@ -2731,36 +2731,52 @@ def photo_lab_index(request: Request, batch: str = "", show: str = ""):
     if show == "todo":
         items = [i for i in items if i["key"] not in labels]
     elif show == "changed":
-        items = [i for i in items if [x for x in (labels.get(i["key"]) or {}).get("diff") or [] if x != "description"]]
+        items = [i for i in items if _ll.differs(labels.get(i["key"]))]
     first = _ll.neighbour(items, labels, None, 1, unlabeled_only=True) if items else None
     return templates.TemplateResponse(request, "photo_lab.html", _ctx(
         request, mode="index", lab=str(d) if d else None, batches=batches, items=items, labels=labels,
-        batch=batch, show=show, first=first))
+        batch=batch, show=show, first=first, unreadable=_ll.unreadable_lines(d) if d else 0,
+        differs={k: _ll.differs(r) for k, r in labels.items()}))
+
+
+def _lab_item_page(request, d, items, labels, item, batch, *, saved="", err="", draft=None, base=None,
+                   status_code=200):
+    """The labeling page for ``item``: the newest label (or, after a refused or conflicting save, the
+    ``draft`` exactly as it was typed, so nothing typed is ever lost)."""
+    from ..vision import label_lab as _ll
+
+    key = item["key"]
+    scope = batch or None
+    in_scope = [i for i in items if scope is None or i["batch"] == scope]
+    newest = labels.get(key)
+    label = {"human": draft} if draft is not None else newest
+    return templates.TemplateResponse(request, "photo_lab.html", _ctx(
+        request, mode="item", lab=str(d), item=item, label=label, spec=_ll.form_spec(),
+        base=(newest or {}).get("saved_at", "") if base is None else base,
+        prev_key=_ll.neighbour(items, labels, key, -1, batch=scope),
+        next_key=_ll.neighbour(items, labels, key, 1, batch=scope),
+        next_todo=_ll.neighbour(items, labels, key, 1, unlabeled_only=True, batch=scope),
+        index=[i["key"] for i in in_scope].index(key) + 1 if item in in_scope else 0, total=len(in_scope),
+        done=sum(1 for i in in_scope if i["key"] in labels),
+        batch=batch, saved=saved, err=err, history=[r for r in _ll.label_history(d) if r["key"] == key]),
+        status_code=status_code)
 
 
 @app.get("/develop/photo-lab/item", response_class=HTMLResponse)
-def photo_lab_item(request: Request, key: str = "", batch: str = "", saved: str = "", err: str = ""):
+def photo_lab_item(request: Request, key: str = "", batch: str = "", saved: str = ""):
     """One photo to label: the photo, its listing's other photos, the pre-analysis and the form."""
-    from ..vision import label_lab as _ll
-
     d, items, labels = _lab()
     item = next((i for i in items if i["key"] == key), None)
     if d is None or item is None:
         return RedirectResponse("/develop/photo-lab", status_code=303)
-    scope = batch or None
-    return templates.TemplateResponse(request, "photo_lab.html", _ctx(
-        request, mode="item", lab=str(d), item=item, label=labels.get(key), spec=_ll.form_spec(),
-        prev_key=_ll.neighbour(items, labels, key, -1, batch=scope),
-        next_key=_ll.neighbour(items, labels, key, 1, batch=scope),
-        next_todo=_ll.neighbour(items, labels, key, 1, unlabeled_only=True, batch=scope),
-        index=[i["key"] for i in items].index(key) + 1, total=len(items), done=len(labels),
-        batch=batch, saved=saved, err=err, history=[r for r in _ll.label_history(d) if r["key"] == key]))
+    return _lab_item_page(request, d, items, labels, item, batch, saved=saved)
 
 
 @app.post("/develop/photo-lab/item")
 async def photo_lab_save(request: Request):
     """Save one label (a new line; earlier labels stay), then go on to the next unlabeled photo
-    (``go=stay`` keeps this one)."""
+    (``go=stay`` keeps this one). A refused save, or one made from a page loaded before a newer save of
+    the same photo (``base``: another tab), is NOT stored: the page comes back with everything as typed."""
     from ..vision import label_lab as _ll
 
     if not auth.same_origin(request):
@@ -2772,21 +2788,29 @@ async def photo_lab_save(request: Request):
     item = next((i for i in items if i["key"] == key), None)
     if d is None or item is None:
         return RedirectResponse("/develop/photo-lab", status_code=303)
-    back = "/develop/photo-lab/item?" + urlencode({"key": key, "batch": batch})
+    newest = (labels.get(key) or {}).get("saved_at", "")
+    if (form.get("base") or "") != newest:
+        return _lab_item_page(
+            request, d, items, labels, item, batch, draft=_ll.draft_from_form(form), base=newest,
+            err=("this photo was saved again (in another tab?) after you opened it — your version is below; "
+                 "save again to make it the label (the other one stays in the history)"), status_code=409)
     try:
         human = _ll.parse_form(item, form)
     except _ll.LabError as exc:
-        return RedirectResponse(back + "&" + urlencode({"err": str(exc)}), status_code=303)
+        return _lab_item_page(request, d, items, labels, item, batch, draft=_ll.draft_from_form(form),
+                              err=str(exc), status_code=422)
     try:
         seconds = float(form.get("seconds") or "")
     except ValueError:
         seconds = None
     _ll.save_label(d, item, human, seconds)
     labels[key] = True
-    nxt = None if form.get("go") == "stay" else _ll.neighbour(items, labels, key, 1, unlabeled_only=True,
-                                                              batch=batch or None)
+    back = "/develop/photo-lab/item?" + urlencode({"key": key, "batch": batch})
+    if form.get("go") == "stay":
+        return RedirectResponse(back + "&" + urlencode({"saved": key}), status_code=303)
+    nxt = _ll.neighbour(items, labels, key, 1, unlabeled_only=True, batch=batch or None)
     if nxt is None:
-        return RedirectResponse(back + "&saved=1", status_code=303)
+        return RedirectResponse(back + "&saved=all", status_code=303)
     return RedirectResponse("/develop/photo-lab/item?" + urlencode({"key": nxt, "batch": batch, "saved": key}),
                             status_code=303)
 
