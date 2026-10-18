@@ -114,6 +114,7 @@ Agreement is not accuracy here: the reference is itself a model reading descript
 | D22 | Where the lab lives | **A local maker page in this app**, run as its own instance on a scratch copy; photos and labels stay on this machine. |
 | D23 | Which photos, and what pre-analysis | **Both batches:** the 112 pilot photos (already read, $0) and a fresh ~100-photo sample of the active dataset (read first, the spend confirmed); each photo shows the class / room, every answer with its cue and confidence, and the reading's description, all editable, each with a note. |
 | D24 | What "learning the Human's labeling" produces | **A labeling handbook** distilled from the labels and notes (the Human reviews it), **the Human's examples in the reading prompt**, and **a before / after comparison** on labels held out (a small paid re-run, asked first). |
+| D25 | The lab's interface language (the Human labels; Chinese is faster and more precise for them, but the English pipeline must not be distorted) | **Side by side by default, switchable** (side by side / the Human's language / English). The translations live in a LOCAL file in the lab directory, never in the repo (I8 unchanged); the Human reviews them once on a strings page. Never translated: the stored codes (saved as they are whatever the display), the AI's own words (judging a translation would be judging the translator), and the Human's free text (saved verbatim with its language recorded; any translation happens at the learning step, beside the original). |
 | D20 | What approving a photo answer does | **The same as G18's Approve: a hand-set value.** The answer goes into its field as `{from: "human", via: "photos", …}`, outranks every writer and is undone by the same Undo. There is no separate "approved" rung (this settles O3). |
 
 ### INV-1 as amended by D2
@@ -374,7 +375,7 @@ answer pre-selected; "skip" when the photo cannot tell), rewrites the descriptio
 item or a new question. Labels are APPEND-ONLY lines in the lab directory (never under `data/`), newest per
 photo wins; an agreement page compares them with the pre-analysis. The lab runs only where
 `NEST_PHOTO_LAB_DIR` is set, makes no provider call and writes no database. The learning step (D24) comes
-after the labels: a handbook, examples in the prompt, and a held-out before / after comparison.
+after the labels: a handbook, examples in the prompt, and a held-out before / after comparison. The page reads side by side, in the Human's language or in English (D25): every interface string is its English original, looked up in the lab directory's local `ui_zh.json`.
 
 ---
 

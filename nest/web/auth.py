@@ -145,6 +145,7 @@ ROUTE_POLICY = {
     ("GET", "/develop/photo-lab/image"): ADMIN,          # only files / urls the lab manifest names
     ("GET", "/develop/photo-lab/agreement"): ADMIN,
     ("GET", "/develop/photo-lab/export"): ADMIN,
+    ("GET", "/develop/photo-lab/strings"): ADMIN,        # D25: the interface strings beside their translation
     ("GET", "/develop/costs"): ADMIN,
     ("POST", "/develop/costs/reprice"): ADMIN,
     # Harvest: starts a local process that drives the maker's Chrome — a maker tool, page included.

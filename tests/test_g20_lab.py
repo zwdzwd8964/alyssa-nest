@@ -213,3 +213,64 @@ def test_a_refused_or_stale_save_stores_nothing_and_shows_what_was_typed(repo, t
                                                     **_form(note="second, on purpose")}, follow_redirects=False)
     assert r.status_code == 303 and ("saved=" + key.replace(":", "%3A")) in r.headers["location"]
     assert [h["human"]["note"] for h in ll.label_history(lab)] == ["first tab", "second, on purpose"]
+
+
+# --- D25: the interface language (a local translation file; codes, AI words and notes never translated) --
+ZH_LEGEND = chr(0x8fd9) + chr(0x5f20) + chr(0x7167) + chr(0x7247)       # built here: no CJK in the repo (I8)
+ZH_CLASS = chr(0x6237) + chr(0x5185)
+ZH_NOTE = chr(0x6ca1) + chr(0x6709) + chr(0x6d17) + chr(0x7897) + chr(0x673a)
+
+
+def _locale(lab):
+    zh = {"What is this photo?": ZH_LEGEND, "cls:unit_room": ZH_CLASS}
+    (lab / ll.LOCALE_FILE).write_text(json.dumps({"strings": zh}, ensure_ascii=False), encoding="utf-8")
+
+
+def test_the_page_reads_side_by_side_chinese_or_english_and_saves_codes(repo, tmp_path, monkeypatch):
+    from nest.web.app import app
+    lid, ids, lab, items = _setup(repo, tmp_path, monkeypatch)
+    _locale(lab)
+    url, key = "/develop/photo-lab/item", items[0]["key"]
+    with TestClient(app) as c:
+        both = c.get(url, params={"key": key}).text            # side by side by default
+        assert ZH_LEGEND in both and "What is this photo?" in both and (ZH_CLASS + " &middot; unit_room") in both
+        c.cookies.set(ll.LANG_COOKIE, ll.LOCALE_LANG)
+        zh = c.get(url, params={"key": key}).text
+        assert ZH_LEGEND in zh and "What is this photo?" not in zh and (ZH_CLASS + " (unit_room)") in zh
+        assert "panel left of the sink" in zh                   # the AI's own words are never translated
+        c.cookies.set(ll.LANG_COOKIE, "en")
+        en = c.get(url, params={"key": key}).text
+        assert ZH_LEGEND not in en and "What is this photo?" in en
+        c.cookies.set(ll.LANG_COOKIE, ll.LOCALE_LANG)
+        c.post(url, data={"key": key, "base": "", **_form(note=ZH_NOTE, description="A galley kitchen.")})
+    rec = ll.latest_labels(lab)[key]
+    assert rec["human"]["photo_class"] == "unit_room" and rec["human"]["answers"]["dishwasher"] == "absent"
+    assert rec["human"]["note"] == ZH_NOTE                       # saved verbatim, never translated
+    assert rec["human"]["text_lang"]["note"] == "zh" and rec["human"]["text_lang"]["description"] == "en"
+
+
+def test_without_a_translation_file_the_page_is_english_only(repo, tmp_path, monkeypatch):
+    from nest.web.app import app
+    lid, ids, lab, items = _setup(repo, tmp_path, monkeypatch)
+    with TestClient(app) as c:
+        c.cookies.set(ll.LANG_COOKIE, ll.LOCALE_LANG)
+        page = c.get("/develop/photo-lab/item", params={"key": items[0]["key"]}).text
+    assert "What is this photo?" in page and "Side by side" not in page
+
+
+def test_the_strings_page_lists_every_string_and_what_is_missing(repo, tmp_path, monkeypatch):
+    from nest.web.app import app
+    lid, ids, lab, items = _setup(repo, tmp_path, monkeypatch)
+    _locale(lab)
+    keys = [k for k, _en in ll.ui_strings()]
+    assert "What is this photo?" in keys and "q:dishwasher" in keys and ll.STALE_SAVE in keys
+    assert auth.ROUTE_POLICY[("GET", "/develop/photo-lab/strings")] == auth.ADMIN
+    with TestClient(app) as c:
+        page = c.get("/develop/photo-lab/strings").text
+    assert ZH_LEGEND in page and ("%d without a translation" % (len(keys) - 2)) in page.replace("&middot;", "")
+
+
+def test_free_text_language_is_recorded_not_translated():
+    assert ll.text_lang("bright, two windows") == "en"
+    assert ll.text_lang(ZH_NOTE) == "zh" and ll.text_lang(ZH_NOTE + " dishwasher") == "mixed"
+    assert ll.text_lang("  ") == ""

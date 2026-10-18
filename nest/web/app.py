@@ -2709,6 +2709,59 @@ def photo_answers_status():
 # against the survivor's pre-analysis; the labels (append-only, in the lab directory) teach the reader.
 # Only when NEST_PHOTO_LAB_DIR is set (its own instance on a scratch copy); no provider call, no DB write.
 # ---------------------------------------------------------------------------
+def _lab_render(request, d, status_code=200, **ctx):
+    """Render the lab page with its interface language (D25): ``t`` (markup), ``tp`` (plain, for
+    attributes and the page script), ``tf`` (with %(name)s values) and ``tcode`` (a code / question,
+    whose code stays visible). The translations come from the lab directory's local file; the English
+    original is the key, and is shown alone when a string has no translation or the mode is English."""
+    from markupsafe import Markup, escape
+
+    from ..vision import label_lab as _ll
+
+    locale = _ll.load_locale(d)
+    mode = _ll.lang_mode(request.cookies.get(_ll.LANG_COOKIE, ""), locale)
+
+    def tp(en):
+        tr = locale.get(en)
+        if mode == "en" or not tr:
+            return en
+        return tr if mode == _ll.LOCALE_LANG else "%s / %s" % (tr, en)
+
+    def t(en):
+        tr = locale.get(en)
+        if mode == "en" or not tr:
+            return escape(en)
+        if mode == _ll.LOCALE_LANG:
+            return escape(tr)
+        return Markup('%s<span class="te">%s</span>') % (tr, en)
+
+    def tf(en, **kw):
+        tr = locale.get(en)
+        vals = {k: escape(str(v)) for k, v in kw.items()}
+        if mode == "en" or not tr:
+            return Markup(escape(en)) % vals
+        if mode == _ll.LOCALE_LANG:
+            return Markup(escape(tr)) % vals
+        return Markup('%s<span class="te">%s</span>') % (Markup(escape(tr)) % vals, Markup(escape(en)) % vals)
+
+    english = _ll.code_keys()
+
+    def tcode(key):
+        en = english.get(key, key.split(":", 1)[-1])
+        tr = locale.get(key)
+        sentence = key.split(":", 1)[0] in ("q", "help")
+        if mode == "en" or not tr:
+            return escape(en)
+        if sentence:
+            return escape(tr) if mode == _ll.LOCALE_LANG else Markup('%s<span class="te">%s</span>') % (tr, en)
+        return Markup("%s (%s)") % (tr, en) if mode == _ll.LOCALE_LANG else Markup("%s &middot; %s") % (tr, en)
+
+    ctx.update(t=t, tp=tp, tf=tf, tcode=tcode, lang_mode=mode, has_locale=bool(locale),
+               locale_lang=_ll.LOCALE_LANG, lang_cookie=_ll.LANG_COOKIE,
+               codes_html={k: str(tcode(k)) for k in english})
+    return templates.TemplateResponse(request, "photo_lab.html", _ctx(request, **ctx), status_code=status_code)
+
+
 def _lab():
     """(lab directory, items, latest labels), or (None, [], {}) when the lab is not set up."""
     from ..vision import label_lab as _ll
@@ -2733,10 +2786,10 @@ def photo_lab_index(request: Request, batch: str = "", show: str = ""):
     elif show == "changed":
         items = [i for i in items if _ll.differs(labels.get(i["key"]))]
     first = _ll.neighbour(items, labels, None, 1, unlabeled_only=True) if items else None
-    return templates.TemplateResponse(request, "photo_lab.html", _ctx(
-        request, mode="index", lab=str(d) if d else None, batches=batches, items=items, labels=labels,
+    return _lab_render(
+        request, d, mode="index", lab=str(d) if d else None, batches=batches, items=items, labels=labels,
         batch=batch, show=show, first=first, unreadable=_ll.unreadable_lines(d) if d else 0,
-        differs={k: _ll.differs(r) for k, r in labels.items()}))
+        differs={k: _ll.differs(r) for k, r in labels.items()})
 
 
 def _lab_item_page(request, d, items, labels, item, batch, *, saved="", err="", draft=None, base=None,
@@ -2750,16 +2803,15 @@ def _lab_item_page(request, d, items, labels, item, batch, *, saved="", err="", 
     in_scope = [i for i in items if scope is None or i["batch"] == scope]
     newest = labels.get(key)
     label = {"human": draft} if draft is not None else newest
-    return templates.TemplateResponse(request, "photo_lab.html", _ctx(
-        request, mode="item", lab=str(d), item=item, label=label, spec=_ll.form_spec(),
-        base=(newest or {}).get("saved_at", "") if base is None else base,
+    return _lab_render(
+        request, d, status_code=status_code, mode="item", lab=str(d), item=item, label=label,
+        spec=_ll.form_spec(), base=(newest or {}).get("saved_at", "") if base is None else base,
         prev_key=_ll.neighbour(items, labels, key, -1, batch=scope),
         next_key=_ll.neighbour(items, labels, key, 1, batch=scope),
         next_todo=_ll.neighbour(items, labels, key, 1, unlabeled_only=True, batch=scope),
         index=[i["key"] for i in in_scope].index(key) + 1 if item in in_scope else 0, total=len(in_scope),
         done=sum(1 for i in in_scope if i["key"] in labels),
-        batch=batch, saved=saved, err=err, history=[r for r in _ll.label_history(d) if r["key"] == key]),
-        status_code=status_code)
+        batch=batch, saved=saved, err=err, history=[r for r in _ll.label_history(d) if r["key"] == key])
 
 
 @app.get("/develop/photo-lab/item", response_class=HTMLResponse)
@@ -2792,8 +2844,7 @@ async def photo_lab_save(request: Request):
     if (form.get("base") or "") != newest:
         return _lab_item_page(
             request, d, items, labels, item, batch, draft=_ll.draft_from_form(form), base=newest,
-            err=("this photo was saved again (in another tab?) after you opened it — your version is below; "
-                 "save again to make it the label (the other one stays in the history)"), status_code=409)
+            err=_ll.STALE_SAVE, status_code=409)
     try:
         human = _ll.parse_form(item, form)
     except _ll.LabError as exc:
@@ -2842,9 +2893,20 @@ def photo_lab_agreement(request: Request):
     from ..vision import label_lab as _ll
 
     d, items, labels = _lab()
-    return templates.TemplateResponse(request, "photo_lab.html", _ctx(
-        request, mode="agreement", lab=str(d) if d else None, agree=_ll.agreement(items, labels),
-        batches=_ll.progress(items, labels)))
+    return _lab_render(request, d, mode="agreement", lab=str(d) if d else None,
+                       agree=_ll.agreement(items, labels), batches=_ll.progress(items, labels))
+
+
+@app.get("/develop/photo-lab/strings", response_class=HTMLResponse)
+def photo_lab_strings(request: Request):
+    """Every interface string of the lab beside its translation, for the Human's one-time review (D25)."""
+    from ..vision import label_lab as _ll
+
+    d, _items, _labels = _lab()
+    locale = _ll.load_locale(d)
+    rows = [{"key": k, "en": en, "tr": locale.get(k, ""), "missing": k not in locale}
+            for k, en in _ll.ui_strings()]
+    return _lab_render(request, d, mode="strings", lab=str(d) if d else None, strings=rows)
 
 
 @app.get("/develop/photo-lab/export")

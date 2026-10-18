@@ -3,7 +3,9 @@
 {% block content %}
 {# G20 — the photo labeling lab (temporary, maker-only; nest/vision/label_lab.py). The Human labels each
    photo against the survivor's pre-analysis; every save appends a line in the lab directory. No provider
-   call, no database write. #}
+   call, no database write. D25: every interface string below is the English original and goes through
+   t() / tp() (the local translation file in the lab directory, side by side by default); the stored
+   codes, the AI's own words and the Human's free text are never translated. #}
 <style>
  .lab-top{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;margin:4px 0 12px}
  .lab-top .sp{flex:1}
@@ -29,11 +31,13 @@
  .lab-form .opt .h{color:var(--muted,#6b6257);font-size:.78rem}
  .aibox{font-size:.82rem;color:#5b4a36;background:#fbf4ea;border-radius:8px;padding:5px 8px;margin:4px 0}
  .aibox b{color:#8a4b1f}
+ .aiwords{font-style:italic}
  .qrow{border-top:1px dashed var(--line,#e6ddd0);padding:8px 0 4px}
  .qrow:first-child{border-top:0}
  .qtitle{font-weight:600;font-size:.92rem}
- .qrow.changed .qtitle::after{content:"  · changed from AI";color:#b5652b;font-weight:500;font-size:.8rem}
- .qrow.unanswered .qtitle::after{content:"  · no answer yet";color:#9a3025;font-weight:500;font-size:.8rem}
+ .qrow .b-chg,.qrow .b-open{display:none;font-weight:500;font-size:.8rem;margin-left:6px}
+ .qrow.changed .b-chg{display:inline;color:#b5652b}
+ .qrow.unanswered .b-open{display:inline;color:#9a3025}
  .formmsg{color:#9a3025;font-weight:600;font-size:.9rem;margin:0 0 6px}
  .note{width:100%;min-height:34px;font:inherit;font-size:.86rem;margin-top:4px;border:1px solid var(--line,#e6ddd0);border-radius:8px;padding:5px 7px;box-sizing:border-box}
  textarea.desc{min-height:96px}
@@ -49,34 +53,71 @@
  table.agree td,table.agree th{padding:4px 8px;font-size:.86rem;text-align:left;vertical-align:top}
  details.small{font-size:.85rem;margin:6px 0}
  .muted{color:var(--muted,#6b6257)}
+ .te{color:var(--muted,#6b6257);font-size:.86em;font-weight:400;margin-left:.35em}
+ .btn .te,.lab-toast .te,legend .te{color:inherit;opacity:.8}
+ .langs{font-size:.85rem}
+ .langs a.on{font-weight:700;text-decoration:none;color:inherit}
+ table.strings td{padding:3px 8px;font-size:.86rem;vertical-align:top;border-top:1px solid var(--line,#e6ddd0)}
+ table.strings td.miss{color:#9a3025}
 </style>
 
 <div class="page-head">
-  <h1>Photo lab <small>&mdash; label photos; the photo reader learns from your labels</small></h1>
+  <h1>{{ t("Photo lab") }} <small>&mdash; {{ t("label photos; the photo reader learns from your labels") }}</small></h1>
+  {% if has_locale %}
+  <p class="langs">{{ t("Language") }}:
+    <a href="#" data-lang="both" class="{{ 'on' if lang_mode == 'both' }}">{{ t("Side by side") }}</a> &middot;
+    <a href="#" data-lang="{{ locale_lang }}" class="{{ 'on' if lang_mode == locale_lang }}">{{ t("Chinese") }}</a> &middot;
+    <a href="#" data-lang="en" class="{{ 'on' if lang_mode == 'en' }}">{{ t("English") }}</a>
+    &nbsp;<a href="/develop/photo-lab/strings">{{ t("Review the translations") }}</a></p>
+  <script>
+  (function () {
+    var links = document.querySelectorAll('.langs a[data-lang]');
+    for (var i = 0; i < links.length; i++) {
+      links[i].addEventListener('click', function (e) {
+        e.preventDefault();
+        document.cookie = '{{ lang_cookie }}=' + this.getAttribute('data-lang') + '; path=/develop/photo-lab; max-age=31536000; samesite=lax';
+        location.reload();
+      });
+    }
+  })();
+  </script>
+  {% endif %}
 </div>
 
 {% if not lab %}
 <section class="panel">
-  <p>The lab is not set up on this instance. It runs as its own local instance with
-  <span class="mono">NEST_PHOTO_LAB_DIR</span> pointing at a lab directory (built by
-  <span class="mono">scripts/g20_label_lab.py</span>).</p>
+  <p>{{ t("The lab is not set up on this instance. It runs as its own local instance with NEST_PHOTO_LAB_DIR pointing at a lab directory (built by scripts/g20_label_lab.py).") }}</p>
+</section>
+
+{% elif mode == 'strings' %}
+<section class="panel">
+  <h3>{{ t("Every interface string and its translation") }}</h3>
+  <p class="muted">{{ t("The translations live in a local file in the lab directory, never in the code. The codes you pick are saved as they are; the AI's words and your own notes are never translated.") }}
+    {{ tf("%(n)s string(s), %(m)s without a translation.", n=strings|length, m=strings|selectattr('missing')|list|length) }}</p>
+  <table class="strings">
+    <tr><th>{{ t("Key") }}</th><th>English</th><th>{{ t("Translation") }}</th></tr>
+    {% for s in strings %}
+    <tr><td class="muted">{{ s.key }}</td><td>{{ s.en }}</td><td class="{{ 'miss' if s.missing }}">{{ s.tr or t("(missing: English is shown)") }}</td></tr>
+    {% endfor %}
+  </table>
+  <p><a href="/develop/photo-lab">{{ t("Back to the lab") }}</a></p>
 </section>
 
 {% elif mode == 'index' %}
 <section class="panel">
-  <h3>Batches</h3>
+  <h3>{{ t("Batches") }}</h3>
   {% for b in batches %}
   <p><b>{{ b.batch }}</b> &nbsp;<span class="bar"><i style="width:{{ (100 * b.labeled / b.total)|round|int if b.total else 0 }}%"></i></span>
-     &nbsp;{{ b.labeled }} of {{ b.total }} labeled{% if b.labeled %} &middot; {{ b.changed }} differ from the AI{% endif %}
-     &nbsp;<a href="/develop/photo-lab?batch={{ b.batch }}">show</a></p>
-  {% else %}<p class="muted">No manifest in the lab directory yet.</p>{% endfor %}
-  {% if unreadable %}<p class="lab-toast err">{{ unreadable }} line(s) of the labels file could not be read and are not counted (the file is append-only; tell the maker).</p>{% endif %}
-  <p>{% if first %}<a class="btn" href="/develop/photo-lab/item?key={{ first|urlencode }}&amp;batch={{ batch|urlencode }}">Label the next unlabeled photo</a>{% else %}<span class="muted">Every photo here is labeled.</span>{% endif %}
-     &nbsp;<a href="/develop/photo-lab/agreement">How the AI agrees with you</a>
-     &nbsp;&middot;&nbsp;<a href="/develop/photo-lab/export">Download all labels (JSON)</a></p>
-  <p class="muted">Show: <a href="/develop/photo-lab?batch={{ batch|urlencode }}">all</a> &middot;
-     <a href="/develop/photo-lab?batch={{ batch|urlencode }}&amp;show=todo">not labeled</a> &middot;
-     <a href="/develop/photo-lab?batch={{ batch|urlencode }}&amp;show=changed">labeled differently from the AI</a></p>
+     &nbsp;{{ tf("%(done)s of %(total)s labeled", done=b.labeled, total=b.total) }}{% if b.labeled %} &middot; {{ tf("%(n)s differ from the AI", n=b.changed) }}{% endif %}
+     &nbsp;<a href="/develop/photo-lab?batch={{ b.batch }}">{{ t("show") }}</a></p>
+  {% else %}<p class="muted">{{ t("No manifest in the lab directory yet.") }}</p>{% endfor %}
+  {% if unreadable %}<p class="lab-toast err">{{ tf("%(n)s line(s) of the labels file could not be read and are not counted (the file is append-only; tell the maker).", n=unreadable) }}</p>{% endif %}
+  <p>{% if first %}<a class="btn" href="/develop/photo-lab/item?key={{ first|urlencode }}&amp;batch={{ batch|urlencode }}">{{ t("Label the next unlabeled photo") }}</a>{% else %}<span class="muted">{{ t("Every photo here is labeled.") }}</span>{% endif %}
+     &nbsp;<a href="/develop/photo-lab/agreement">{{ t("How the AI agrees with you") }}</a>
+     &nbsp;&middot;&nbsp;<a href="/develop/photo-lab/export">{{ t("Download all labels (JSON)") }}</a></p>
+  <p class="muted">{{ t("Show") }}: <a href="/develop/photo-lab?batch={{ batch|urlencode }}">{{ t("all") }}</a> &middot;
+     <a href="/develop/photo-lab?batch={{ batch|urlencode }}&amp;show=todo">{{ t("not labeled") }}</a> &middot;
+     <a href="/develop/photo-lab?batch={{ batch|urlencode }}&amp;show=changed">{{ t("labeled differently from the AI") }}</a></p>
 </section>
 <section class="panel">
   <div class="lab-tiles">
@@ -84,9 +125,9 @@
     {% set rec = labels.get(it.key) %}
     {% set chg = differs.get(it.key) %}
     <a class="lab-tile" href="/develop/photo-lab/item?key={{ it.key|urlencode }}&amp;batch={{ batch|urlencode }}">
-      <img src="/develop/photo-lab/image?key={{ it.key|urlencode }}" loading="lazy" alt="photo {{ it.media_id }}">
+      <img src="/develop/photo-lab/image?key={{ it.key|urlencode }}" loading="lazy" alt="m{{ it.media_id }}">
       #{{ it.listing_id }} &middot; m{{ it.media_id }}<br>
-      {% if not rec %}<span class="st todo">not labeled</span>{% elif chg %}<span class="st chg">differs from AI</span>{% else %}<span class="st done">agrees with AI</span>{% endif %}
+      {% if not rec %}<span class="st todo">{{ t("not labeled") }}</span>{% elif chg %}<span class="st chg">{{ t("differs from AI") }}</span>{% else %}<span class="st done">{{ t("agrees with AI") }}</span>{% endif %}
     </a>
   {% endfor %}
   </div>
@@ -94,34 +135,34 @@
 
 {% elif mode == 'agreement' %}
 <section class="panel">
-  <h3>How the AI's pre-analysis agrees with your labels</h3>
-  <p class="muted">Counted only where both of you gave an answer (a question you marked "skip" is left out).
-     {{ agree.labeled }} photo(s) labeled.</p>
+  <h3>{{ t("How the AI's pre-analysis agrees with your labels") }}</h3>
+  <p class="muted">{{ t("Counted only where both of you gave an answer (a question you marked skip is left out).") }}
+     {{ tf("%(n)s photo(s) labeled.", n=agree.labeled) }}</p>
   <table class="agree">
-    <tr><th>Item</th><th>Agree</th><th>Of</th><th>Most common AI &rarr; you</th></tr>
-    <tr><td>Photo class</td><td>{{ agree['class'][0] }}</td><td>{{ agree['class'][1] }}</td><td></td></tr>
-    <tr><td>Room (same class)</td><td>{{ agree.room[0] }}</td><td>{{ agree.room[1] }}</td><td></td></tr>
+    <tr><th>{{ t("Item") }}</th><th>{{ t("Agree") }}</th><th>{{ t("Of") }}</th><th>{{ t("Most common: AI -> you") }}</th></tr>
+    <tr><td>{{ t("Photo class") }}</td><td>{{ agree['class'][0] }}</td><td>{{ agree['class'][1] }}</td><td></td></tr>
+    <tr><td>{{ t("Room (same class)") }}</td><td>{{ agree.room[0] }}</td><td>{{ agree.room[1] }}</td><td></td></tr>
     {% for q, row in agree.questions|dictsort %}
-    <tr><td>{{ q }}</td><td>{{ row[0] }}</td><td>{{ row[1] }}</td>
+    <tr><td>{{ tcode("q:" + q) }} <span class="muted">({{ q }})</span></td><td>{{ row[0] }}</td><td>{{ row[1] }}</td>
         <td>{% for pair, n in (agree.confusions.get(q) or {})|dictsort(by='value', reverse=true) %}{{ pair }} ({{ n }}){{ '; ' if not loop.last }}{% endfor %}</td></tr>
     {% endfor %}
   </table>
 </section>
 <section class="panel">
-  <h3>Every photo where you differed, or left a note</h3>
+  <h3>{{ t("Every photo where you differed, or left a note") }}</h3>
   <ul>
   {% for r in agree.rows %}
     <li><a href="/develop/photo-lab/item?key={{ r.key|urlencode }}">m{{ r.media_id }}</a>
-      &mdash; {{ (r.diff or [])|join(', ') }}{% if r['class'][0] != r['class'][1] %} (class {{ r['class'][0] }} &rarr; {{ r['class'][1] }}){% endif %}
-      {% if r.unusable %}<br><span class="muted">Marked unusable.</span>{% endif %}
-      {% if r.class_other %}<br><span class="muted">Proposed category: {{ r.class_other }}</span>{% endif %}
-      {% if r.room_other %}<br><span class="muted">Proposed room: {{ r.room_other }}</span>{% endif %}
-      {% if r.new_question %}<br><span class="muted">Proposed question / distinction: {{ r.new_question }}</span>{% endif %}
-      {% if r.note %}<br><span class="muted">Note: {{ r.note }}</span>{% endif %}
+      &mdash; {{ (r.diff or [])|join(', ') }}{% if r['class'][0] != r['class'][1] %} ({{ r['class'][0] }} &rarr; {{ r['class'][1] }}){% endif %}
+      {% if r.unusable %}<br><span class="muted">{{ t("Marked unusable.") }}</span>{% endif %}
+      {% if r.class_other %}<br><span class="muted">{{ t("Proposed category") }}: {{ r.class_other }}</span>{% endif %}
+      {% if r.room_other %}<br><span class="muted">{{ t("Proposed room") }}: {{ r.room_other }}</span>{% endif %}
+      {% if r.new_question %}<br><span class="muted">{{ t("Proposed question / distinction") }}: {{ r.new_question }}</span>{% endif %}
+      {% if r.note %}<br><span class="muted">{{ t("Note") }}: {{ r.note }}</span>{% endif %}
       {% for k, v in (r.notes or {})|dictsort %}<br><span class="muted">{{ k }}: {{ v }}</span>{% endfor %}</li>
-  {% else %}<li class="muted">Nothing yet.</li>{% endfor %}
+  {% else %}<li class="muted">{{ t("Nothing yet.") }}</li>{% endfor %}
   </ul>
-  <p><a href="/develop/photo-lab">Back to the lab</a></p>
+  <p><a href="/develop/photo-lab">{{ t("Back to the lab") }}</a></p>
 </section>
 
 {% else %}
@@ -129,40 +170,40 @@
 {% set ai = item.ai or {} %}
 {% set cur = (label.human if label else none) %}
 <div class="lab-top">
-  <a href="/develop/photo-lab?batch={{ batch|urlencode }}">&larr; Lab</a>
-  <span><b>{{ item.batch }}</b> &middot; photo {{ index }} of {{ total }} &middot; {{ done }} labeled</span>
+  <a href="/develop/photo-lab?batch={{ batch|urlencode }}">&larr; {{ t("Lab") }}</a>
+  <span><b>{{ item.batch }}</b> &middot; {{ tf("photo %(i)s of %(n)s", i=index, n=total) }} &middot; {{ tf("%(n)s labeled", n=done) }}</span>
   <span class="sp"></span>
-  {% if prev_key %}<a id="prevlink" href="/develop/photo-lab/item?key={{ prev_key|urlencode }}&amp;batch={{ batch|urlencode }}">&#9664; previous</a>{% endif %}
-  {% if next_key %}<a id="nextlink" href="/develop/photo-lab/item?key={{ next_key|urlencode }}&amp;batch={{ batch|urlencode }}">next &#9654;</a>{% endif %}
-  {% if next_todo and next_todo != item.key %}<a href="/develop/photo-lab/item?key={{ next_todo|urlencode }}&amp;batch={{ batch|urlencode }}">next unlabeled</a>{% endif %}
+  {% if prev_key %}<a id="prevlink" href="/develop/photo-lab/item?key={{ prev_key|urlencode }}&amp;batch={{ batch|urlencode }}">&#9664; {{ t("previous") }}</a>{% endif %}
+  {% if next_key %}<a id="nextlink" href="/develop/photo-lab/item?key={{ next_key|urlencode }}&amp;batch={{ batch|urlencode }}">{{ t("next") }} &#9654;</a>{% endif %}
+  {% if next_todo and next_todo != item.key %}<a href="/develop/photo-lab/item?key={{ next_todo|urlencode }}&amp;batch={{ batch|urlencode }}">{{ t("next unlabeled") }}</a>{% endif %}
 </div>
-{% if saved == 'all' %}<div class="lab-toast">Saved. Every photo in this batch is labeled.</div>
-{% elif saved == item.key %}<div class="lab-toast">Saved.</div>
-{% elif saved %}<div class="lab-toast">Saved the previous photo ({{ saved }}).</div>{% endif %}
-{% if err %}<div class="lab-toast err">Not saved: {{ err }}.</div>{% endif %}
+{% if saved == 'all' %}<div class="lab-toast">{{ t("Saved. Every photo in this batch is labeled.") }}</div>
+{% elif saved == item.key %}<div class="lab-toast">{{ t("Saved.") }}</div>
+{% elif saved %}<div class="lab-toast">{{ tf("Saved the previous photo (%(key)s).", key=saved) }}</div>{% endif %}
+{% if err %}<div class="lab-toast err">{{ t("Not saved") }}: {{ t(err) }}.</div>{% endif %}
 
 <div class="lab-grid lab-wide">
   <div class="lab-photo">
-    <a href="/develop/photo-lab/image?key={{ item.key|urlencode }}" target="_blank" rel="noopener" title="Open the photo full size">
-      <img src="/develop/photo-lab/image?key={{ item.key|urlencode }}" alt="the photo to label"></a>
-    <p class="lab-ctx">Listing #{{ item.listing_id }} &middot; {{ item.listing.address or 'no address' }}{% if item.listing.neighborhood %}, {{ item.listing.neighborhood }}{% endif %}
-      {% if item.listing.bedrooms == 0 %} &middot; studio{% elif item.listing.bedrooms is not none %} &middot; {{ '%g'|format(item.listing.bedrooms) }} bd{% endif %}{% if item.listing.rent %} &middot; ${{ '%.0f'|format(item.listing.rent) }}{% endif %}
-      &middot; photo m{{ item.media_id }}{% if item.why %} &middot; in the pilot for: {{ item.why }}{% endif %}</p>
-    <div class="lab-strip" aria-label="The listing's other photos">
+    <a href="/develop/photo-lab/image?key={{ item.key|urlencode }}" target="_blank" rel="noopener" title="{{ tp('Open the photo full size') }}">
+      <img src="/develop/photo-lab/image?key={{ item.key|urlencode }}" alt="m{{ item.media_id }}"></a>
+    <p class="lab-ctx">{{ t("Listing") }} #{{ item.listing_id }} &middot; {{ item.listing.address or '-' }}{% if item.listing.neighborhood %}, {{ item.listing.neighborhood }}{% endif %}
+      {% if item.listing.bedrooms == 0 %} &middot; {{ t("studio") }}{% elif item.listing.bedrooms is not none %} &middot; {{ tf("%(n)s bd", n='%g'|format(item.listing.bedrooms)) }}{% endif %}{% if item.listing.rent %} &middot; ${{ '%.0f'|format(item.listing.rent) }}{% endif %}
+      &middot; m{{ item.media_id }}{% if item.why %} &middot; {{ t("in the pilot for") }}: {{ item.why }}{% endif %}</p>
+    <div class="lab-strip">
       {% for ph in item.listing.photos %}
       <a href="/develop/photo-lab/image?key={{ item.key|urlencode }}&amp;m={{ ph.media_id }}" target="_blank" rel="noopener"
-         class="{{ 'cur' if ph.media_id == item.media_id }}" title="m{{ ph.media_id }} (opens full size)">
+         class="{{ 'cur' if ph.media_id == item.media_id }}" title="m{{ ph.media_id }}">
         <img src="/develop/photo-lab/image?key={{ item.key|urlencode }}&amp;m={{ ph.media_id }}" loading="lazy" alt="m{{ ph.media_id }}"></a>
       {% endfor %}
     </div>
-    {% if item.listing.description %}<details class="small"><summary>The listing's description</summary><p>{{ item.listing.description }}</p></details>{% endif %}
-    {% if item.gold %}<details class="small"><summary>Earlier label by two agent labellers (for reference)</summary>
+    {% if item.listing.description %}<details class="small"><summary>{{ t("The listing's description") }}</summary><p>{{ item.listing.description }}</p></details>{% endif %}
+    {% if item.gold %}<details class="small"><summary>{{ t("Earlier label by two agent labellers (for reference)") }}</summary>
       <p>{{ item.gold.photo_class }}{% if item.gold.room %} / {{ item.gold.room }}{% endif %}
       {% for q, a in (item.gold.answers or {})|dictsort %}<br>{{ q }}: {{ a }}{% endfor %}
       {% if item.gold.note %}<br><span class="muted">{{ item.gold.note }}</span>{% endif %}</p></details>{% endif %}
-    {% if history|length > 1 %}<details class="small"><summary>{{ history|length }} saved versions of this label</summary>
-      <ul>{% for h in history %}<li>{{ h.saved_at }} &mdash; {{ h.human.photo_class }}/{{ h.human.room }}; differs: {{ (h.diff or [])|join(', ') or 'nothing' }}</li>{% endfor %}</ul></details>{% endif %}
-    {% if not item.ai %}<p class="lab-toast err">The AI has not read this photo yet: label it from scratch.</p>{% endif %}
+    {% if history|length > 1 %}<details class="small"><summary>{{ tf("%(n)s saved versions of this label", n=history|length) }}</summary>
+      <ul>{% for h in history %}<li>{{ h.saved_at }} &mdash; {{ h.human.photo_class }}/{{ h.human.room }}; {{ (h.diff or [])|join(', ') or '-' }}</li>{% endfor %}</ul></details>{% endif %}
+    {% if not item.ai %}<p class="lab-toast err">{{ t("The AI has not read this photo yet: label it from scratch.") }}</p>{% endif %}
   </div>
 
   <form method="post" action="/develop/photo-lab/item" class="lab-form" id="labform">
@@ -173,50 +214,50 @@
     <input type="hidden" name="base" value="{{ base }}">
 
     <fieldset>
-      <legend>What is this photo?</legend>
-      {% if ai %}<div class="aibox"><b>AI:</b> {{ ai.photo_class }}{% if ai.room and ai.room != spec.no_room %} / {{ ai.room }}{% endif %}</div>{% endif %}
+      <legend>{{ t("What is this photo?") }}</legend>
+      {% if ai %}<div class="aibox"><b>AI:</b> {{ tcode("cls:" + ai.photo_class) }}{% if ai.room and ai.room != spec.no_room %} / {{ tcode("room:" + ai.room) }}{% endif %}</div>{% endif %}
       <div class="opts" id="classopts">
         {% for c in spec.classes %}
-        <label class="opt{{ ' ai' if ai.photo_class == c }}" title="{{ spec.class_help[c] }}"><input type="radio" name="photo_class" value="{{ c }}"> {{ c }} <span class="h">{{ spec.class_help[c] }}</span></label>
+        <label class="opt{{ ' ai' if ai.photo_class == c }}" title="{{ spec.class_help[c] }}"><input type="radio" name="photo_class" value="{{ c }}"> {{ tcode("cls:" + c) }} <span class="h">{{ tcode("help:" + c) }}</span></label>
         {% endfor %}
-        <label class="opt"><input type="radio" name="photo_class" value="{{ spec.other }}"> other:</label>
-        <input name="class_other" id="class_other" placeholder="a category we lack" style="font-size:.86rem">
+        <label class="opt"><input type="radio" name="photo_class" value="{{ spec.other }}"> {{ tcode("opt:" + spec.other) }}:</label>
+        <input name="class_other" id="class_other" placeholder="{{ tp('a category we lack') }}" style="font-size:.86rem">
       </div>
-      <textarea class="note" name="n_class" placeholder="Note on the class (optional): why, or what the AI missed">{{ cur.notes.get('class', '') if cur else '' }}</textarea>
+      <textarea class="note" name="n_class" placeholder="{{ tp('Note on the class (optional): why, or what the AI missed') }}">{{ cur.notes.get('class', '') if cur else '' }}</textarea>
     </fieldset>
 
     <fieldset id="roombox">
-      <legend>Which room / which part of the building?</legend>
+      <legend>{{ t("Which room / which part of the building?") }}</legend>
       <div class="opts" id="roomopts"></div>
-      <input name="room_other" id="room_other" placeholder="a room or area we lack" style="font-size:.86rem;display:none">
-      <textarea class="note" name="n_room" placeholder="Note on the room (optional)">{{ cur.notes.get('room', '') if cur else '' }}</textarea>
+      <input name="room_other" id="room_other" placeholder="{{ tp('a room or area we lack') }}" style="font-size:.86rem;display:none">
+      <textarea class="note" name="n_room" placeholder="{{ tp('Note on the room (optional)') }}">{{ cur.notes.get('room', '') if cur else '' }}</textarea>
     </fieldset>
 
     <fieldset>
-      <legend>Questions for this kind of photo</legend>
-      <p class="muted" style="font-size:.8rem;margin:0 0 4px">The AI's answer is pre-selected and outlined. Change it if it is wrong; pick "skip" when this photo cannot answer it.</p>
+      <legend>{{ t("Questions for this kind of photo") }}</legend>
+      <p class="muted" style="font-size:.8rem;margin:0 0 4px">{{ t("The AI's answer is pre-selected and outlined. Change it if it is wrong; pick skip when this photo cannot answer it.") }}</p>
       <div id="questions"></div>
     </fieldset>
 
     <fieldset>
-      <legend>How would you describe this photo?</legend>
-      <textarea class="note desc" name="description" placeholder="Describe what matters in this photo, in your own words">{{ cur.description if cur else (ai.description or '') }}</textarea>
-      <div class="muted" style="font-size:.78rem">Pre-filled with the AI's description; rewrite it the way you would.</div>
+      <legend>{{ t("How would you describe this photo?") }}</legend>
+      <textarea class="note desc" name="description" placeholder="{{ tp('Describe what matters in this photo, in your own words') }}">{{ cur.description if cur else (ai.description or '') }}</textarea>
+      <div class="muted" style="font-size:.78rem">{{ t("Pre-filled with the AI's description (its own English words); rewrite it the way you would, in the language that is most precise for you.") }}</div>
     </fieldset>
 
     <fieldset>
-      <legend>Anything else</legend>
-      <textarea class="note" name="new_question" placeholder="A question this photo should answer, or a category / distinction we lack">{{ cur.new_question if cur else '' }}</textarea>
-      <textarea class="note" name="note" placeholder="General note: what the AI got wrong, how you decided">{{ cur.note if cur else '' }}</textarea>
-      <label class="opt"><input type="checkbox" name="unsure" value="1" {{ 'checked' if cur and cur.unsure }}> I am not sure</label>
-      <label class="opt"><input type="checkbox" name="unusable" value="1" {{ 'checked' if cur and cur.unusable }}> Unusable photo (leave it out)</label>
+      <legend>{{ t("Anything else") }}</legend>
+      <textarea class="note" name="new_question" placeholder="{{ tp('A question this photo should answer, or a category / distinction we lack') }}">{{ cur.new_question if cur else '' }}</textarea>
+      <textarea class="note" name="note" placeholder="{{ tp('General note: what the AI got wrong, how you decided') }}">{{ cur.note if cur else '' }}</textarea>
+      <label class="opt"><input type="checkbox" name="unsure" value="1" {{ 'checked' if cur and cur.unsure }}> {{ t("I am not sure") }}</label>
+      <label class="opt"><input type="checkbox" name="unusable" value="1" {{ 'checked' if cur and cur.unusable }}> {{ t("Unusable photo (leave it out)") }}</label>
     </fieldset>
 
     <div class="lab-actions">
       <p class="formmsg" id="formmsg" style="display:none"></p>
-      <button class="btn" type="submit" name="go" value="next">Save &amp; next unlabeled</button>
-      <button class="btn ghost" type="submit" name="go" value="stay">Save &amp; stay</button>
-      <span class="kbd">Ctrl+Enter save &amp; next &middot; Alt+&larr;/&rarr; previous / next</span>
+      <button class="btn" type="submit" name="go" value="next">{{ t("Save & next unlabeled") }}</button>
+      <button class="btn ghost" type="submit" name="go" value="stay">{{ t("Save & stay") }}</button>
+      <span class="kbd">{{ t("Ctrl+Enter save & next; Alt+Left / Alt+Right previous / next") }}</span>
     </div>
   </form>
 </div>
@@ -226,6 +267,23 @@
   var spec = {{ spec|tojson }};
   var ai = {{ (item.ai or {})|tojson }};
   var cur = {{ (label.human if label else none)|tojson }};
+  var CODES = {{ codes_html|tojson }};             // translated display of every code (server-side, escaped)
+  var MSG = {
+    pickClassFirst: {{ tp("Pick the class first.")|tojson }},
+    pickRoomFirst: {{ tp("Pick the room to see its questions.")|tojson }},
+    noQuestions: {{ tp("No questions for this kind of photo.")|tojson }},
+    aiDidNotAnswer: {{ tp("The AI did not answer this for this photo - please answer it (or skip).")|tojson }},
+    presenceOnly: {{ tp("In a studio main room only a seen object counts; absence is never proven there (D17).")|tojson }},
+    noteAnswer: {{ tp("Note on this answer (optional)")|tojson }},
+    changed: {{ tp("changed from AI")|tojson }},
+    open: {{ tp("no answer yet")|tojson }},
+    needClass: {{ tp("Pick the photo class first.")|tojson }},
+    needClassName: {{ tp("Name the category you propose (the box next to other).")|tojson }},
+    needRoom: {{ tp("Pick the room (or other, and name it).")|tojson }},
+    needRoomName: {{ tp("Name the room you propose.")|tojson }},
+    unanswered: {{ tp("%(n)s question(s) have no answer yet (answer them, or pick skip). Save anyway?")|tojson }},
+    leave: {{ tp("Leave this photo without saving your changes?")|tojson }}
+  };
   var t0 = Date.now();
   var form = document.getElementById('labform');
   var qbox = document.getElementById('questions');
@@ -236,6 +294,7 @@
   var touched = {};
   (cur && cur.touched || []).forEach(function (t) { touched[t] = true; });
   function esc(s) { var d = document.createElement('div'); d.textContent = (s == null ? '' : String(s)); return d.innerHTML; }
+  function code(key, fallback) { return CODES.hasOwnProperty(key) ? CODES[key] : esc(fallback); }
   function checked(name) { var el = form.querySelector('input[name="' + name + '"]:checked'); return el ? el.value : ''; }
   function setRadio(name, value) {
     var els = form.querySelectorAll('input[name="' + name + '"]');
@@ -264,9 +323,9 @@
     roombox.style.display = list.length || cls === spec.other ? '' : 'none';
     var html = '';
     list.forEach(function (r) {
-      html += '<label class="opt' + (ai.room === r && ai.photo_class === cls ? ' ai' : '') + '"><input type="radio" name="room" value="' + r + '"> ' + esc(r) + '</label>';
+      html += '<label class="opt' + (ai.room === r && ai.photo_class === cls ? ' ai' : '') + '"><input type="radio" name="room" value="' + r + '"> ' + code('room:' + r, r) + '</label>';
     });
-    if (list.length || cls === spec.other) { html += '<label class="opt"><input type="radio" name="room" value="' + spec.other + '"> other:</label>'; }
+    if (list.length || cls === spec.other) { html += '<label class="opt"><input type="radio" name="room" value="' + spec.other + '"> ' + code('opt:' + spec.other, spec.other) + ':</label>'; }
     roomopts.innerHTML = html;
     if (keep) { setRadio('room', keep); }
     document.getElementById('room_other').style.display = checked('room') === spec.other ? '' : 'none';
@@ -283,19 +342,21 @@
     remember();
     var qs = asked(), html = '', cls = checked('photo_class');
     if (!qs.length) {
-      html = '<p class="muted" style="font-size:.85rem">' + (!cls ? 'Pick the class first.' : (rooms(cls).length && !checked('room') ? 'Pick the room to see its questions.' : 'No questions for this kind of photo.')) + '</p>';
+      html = '<p class="muted" style="font-size:.85rem">' + esc(!cls ? MSG.pickClassFirst : (rooms(cls).length && !checked('room') ? MSG.pickRoomFirst : MSG.noQuestions)) + '</p>';
     }
     qs.forEach(function (q) {
       var a = aiAns[q], opts = spec.questions[q].concat([spec.skip]);
-      html += '<div class="qrow" data-q="' + q + '"><div class="qtitle">' + esc(spec.question_text[q] || q) + ' <span class="muted" style="font-weight:400">(' + q + ')</span></div>';
-      if (a) { html += '<div class="aibox"><b>AI:</b> ' + esc(a.answer) + ' &middot; ' + esc(a.confidence) + (a.cue ? ' &mdash; &ldquo;' + esc(a.cue) + '&rdquo;' : '') + '</div>'; }
-      else { html += '<div class="aibox">The AI did not answer this for this photo &mdash; please answer it (or skip).</div>'; }
-      if (spec.presence_only[q]) { html += '<div class="muted" style="font-size:.78rem">In a studio main room only a seen object counts; absence is never proven there (D17).</div>'; }
+      html += '<div class="qrow" data-q="' + q + '"><div class="qtitle">' + code('q:' + q, spec.question_text[q] || q) + ' <span class="muted" style="font-weight:400">(' + q + ')</span>'
+           + '<span class="b-chg">&middot; ' + esc(MSG.changed) + '</span><span class="b-open">&middot; ' + esc(MSG.open) + '</span></div>';
+      // the AI's own words are shown as it wrote them (never translated)
+      if (a) { html += '<div class="aibox"><b>AI:</b> ' + code('opt:' + a.answer, a.answer) + ' &middot; ' + esc(a.confidence) + (a.cue ? ' &mdash; <span class="aiwords">&ldquo;' + esc(a.cue) + '&rdquo;</span>' : '') + '</div>'; }
+      else { html += '<div class="aibox">' + esc(MSG.aiDidNotAnswer) + '</div>'; }
+      if (spec.presence_only[q]) { html += '<div class="muted" style="font-size:.78rem">' + esc(MSG.presenceOnly) + '</div>'; }
       html += '<div class="opts">';
       opts.forEach(function (o) {
-        html += '<label class="opt' + (a && a.answer === o ? ' ai' : '') + '"><input type="radio" name="q_' + q + '" value="' + o + '"> ' + esc(o === spec.skip ? "skip (can't tell)" : o) + '</label>';
+        html += '<label class="opt' + (a && a.answer === o ? ' ai' : '') + '"><input type="radio" name="q_' + q + '" value="' + o + '"> ' + code('opt:' + o, o) + '</label>';
       });
-      html += '</div><textarea class="note" name="n_' + q + '" placeholder="Note on this answer (optional)">' + esc(notes[q] || '') + '</textarea></div>';
+      html += '</div><textarea class="note" name="n_' + q + '" placeholder="' + esc(MSG.noteAnswer) + '">' + esc(notes[q] || '') + '</textarea></div>';
     });
     qbox.innerHTML = html;
     qs.forEach(function (q) {
@@ -352,12 +413,12 @@
   });
   form.addEventListener('submit', function (e) {
     var cls = checked('photo_class');
-    if (!cls) { e.preventDefault(); say('Pick the photo class first.'); return; }
-    if (cls === spec.other && !document.getElementById('class_other').value.trim()) { e.preventDefault(); say('Name the category you propose (the box next to "other").'); return; }
-    if (rooms(cls).length && !checked('room')) { e.preventDefault(); say('Pick the room (or "other" and name it).'); return; }
-    if (checked('room') === spec.other && !document.getElementById('room_other').value.trim()) { e.preventDefault(); say('Name the room you propose.'); return; }
+    if (!cls) { e.preventDefault(); say(MSG.needClass); return; }
+    if (cls === spec.other && !document.getElementById('class_other').value.trim()) { e.preventDefault(); say(MSG.needClassName); return; }
+    if (rooms(cls).length && !checked('room')) { e.preventDefault(); say(MSG.needRoom); return; }
+    if (checked('room') === spec.other && !document.getElementById('room_other').value.trim()) { e.preventDefault(); say(MSG.needRoomName); return; }
     var open = qbox.querySelectorAll('.qrow.unanswered');
-    if (open.length && !confirm(open.length + ' question(s) have no answer yet (answer them, or pick "skip"). Save anyway?')) { e.preventDefault(); return; }
+    if (open.length && !confirm(MSG.unanswered.replace(/%\(n\)s/g, String(open.length)))) { e.preventDefault(); return; }
     remember();
     // notes typed on a question a class / room change hid are kept
     Object.keys(notes).forEach(function (q) {
@@ -371,7 +432,7 @@
   });
   // leaving with unsaved edits asks first
   window.addEventListener('beforeunload', function (e) { if (dirty && !submitting) { e.preventDefault(); e.returnValue = ''; } });
-  function leave(href) { if (!dirty || confirm('Leave this photo without saving your changes?')) { submitting = true; location.href = href; } }
+  function leave(href) { if (!dirty || confirm(MSG.leave)) { submitting = true; location.href = href; } }
   document.addEventListener('keydown', function (e) {
     if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); form.requestSubmit(form.querySelector('button[value="next"]')); }
     if (e.altKey && e.key === 'ArrowLeft') { var p = document.getElementById('prevlink'); if (p) { e.preventDefault(); leave(p.href); } }

@@ -21,6 +21,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -60,6 +61,13 @@ CLASS_HELP = {
 
 class LabError(ValueError):
     """A save the lab refuses (an unknown item, a value outside the form)."""
+
+
+STALE_SAVE = ("this photo was saved again (in another tab?) after you opened it - your version is below; "
+              "save again to make it the label (the other one stays in the history)")
+# Every message a refused save can show (translated on the page like any other interface string).
+ERROR_STRINGS = ("pick a photo class", "pick a room for this class", "name the category you propose",
+                 "name the room you propose", "not an answer to this question", STALE_SAVE)
 
 
 def lab_dir():
@@ -291,7 +299,7 @@ def parse_form(item, form) -> dict:
         if not val:
             continue
         if val != SKIP and val not in qa.QUESTIONS[q][0]:
-            raise LabError("not an answer to %s" % q)
+            raise LabError("not an answer to this question")
         human["answers"][q] = val
     human["unanswered"] = [q for q in asked if q not in human["answers"]]
     # what the person actually clicked or edited (an untouched AI pre-selection is told apart, D24)
@@ -355,6 +363,9 @@ def save_label(directory, item, human, seconds=None) -> dict:
     directory = Path(directory)
     refuse_data_dir(directory)
     ai = item.get("ai")
+    langs = {f: text_lang(human.get(f)) for f in ("description", "note", "new_question", "class_other", "room_other")}
+    langs.update({"n_" + k: text_lang(v) for k, v in (human.get("notes") or {}).items()})
+    human = {**human, "text_lang": {k: v for k, v in langs.items() if v}}
     rec = {"key": item["key"], "batch": item.get("batch"), "media_id": item.get("media_id"),
            "listing_id": item.get("listing_id"), "saved_at": now_iso(), "labeler": "human",
            "human": human, "ai": ai, "ai_hash": _hash(ai), "diff": diff(ai, human)}
@@ -479,3 +490,87 @@ def form_spec() -> dict:
             "presence_only": {q: list(r) for q, r in qa.PRESENCE_ONLY_ROOMS.items()},
             "question_text": QUESTION_TEXT, "order": list(qa.QUESTION_ORDER),
             "skip": SKIP, "other": OTHER, "no_room": qa.NO_ROOM}
+
+
+# --------------------------------------------------------------------------- #
+#  The interface language (D25, the Human's pick 2026-10-17)                   #
+# --------------------------------------------------------------------------- #
+# The page can be read side by side (the Human's language above the English original), in the Human's
+# language alone, or in English alone. The repo holds ENGLISH ONLY (I8): every string here and in the
+# template is the English original, which is also the lookup key; the translations live in a LOCAL
+# file in the lab directory (``ui_<lang>.json``, never committed), which the Human reviews once on the
+# strings page. What is never translated: the stored values (answer / class / room CODES are saved as
+# they are, whatever the display language), the AI's own words (its cues and description are shown as it
+# wrote them — judging a translation would be judging the translator), and the Human's own free text
+# (saved verbatim, its language recorded; any translation happens later, at the learning step, beside
+# the original).
+LOCALE_LANG = "zh"
+LOCALE_FILE = "ui_%s.json" % LOCALE_LANG
+LANG_COOKIE = "photo_lab_lang"
+LANG_MODES = ("both", LOCALE_LANG, "en")
+CODE_KINDS = ("cls", "room", "opt", "q", "help")
+_CJK = re.compile(r"[\u3000-\u303f\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff00-\uffef]")
+_LATIN = re.compile("[A-Za-z]{2,}")
+
+
+def load_locale(directory) -> dict:
+    """{English original: translation} from the lab directory's local file ({} when there is none)."""
+    if directory is None:
+        return {}
+    path = Path(directory) / LOCALE_FILE
+    try:
+        data = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+    except (OSError, ValueError):
+        return {}
+    data = data.get("strings", data) if isinstance(data, dict) else {}
+    return {str(k): str(v) for k, v in data.items() if isinstance(v, str) and v.strip()}
+
+
+def lang_mode(requested, locale) -> str:
+    """The display mode: the requested one when valid, else side by side when a translation exists."""
+    if not locale:
+        return "en"
+    return requested if requested in LANG_MODES else "both"
+
+
+def code_keys() -> dict:
+    """{lookup key: English original} for every code the page shows (classes, rooms, answers, questions)."""
+    out = {}
+    for c in qa.CLASSES:
+        out["cls:" + c] = c
+        out["help:" + c] = CLASS_HELP[c]
+    for r in qa.UNIT_ROOMS + qa.COMMON_KINDS:
+        out["room:" + r] = r
+    for a in qa.ALL_ANSWERS + (SKIP, OTHER):
+        out["opt:" + a] = a
+    for q in qa.QUESTION_ORDER:
+        out["q:" + q] = QUESTION_TEXT[q]
+    return out
+
+
+def text_lang(text) -> str:
+    """The language of a free-text answer: 'zh', 'en', 'mixed' or '' (empty). Recorded, never translated."""
+    text = str(text or "")
+    zh, en = bool(_CJK.search(text)), bool(_LATIN.search(text))
+    return "mixed" if zh and en else "zh" if zh else "en" if en else ""
+
+
+_TEMPLATE = Path(__file__).resolve().parents[1] / "web" / "templates" / "photo_lab.html"
+_CALL = re.compile(r"""\b(?:t|tp|tf)\(\s*(?:"([^"]*)"|'([^']*)')""")
+
+
+def ui_strings() -> list:
+    """[(key, English)] — every interface string of the lab (the template's t / tp / tf calls, the refused-
+    save messages, then every code and question), for the translation review page."""
+    seen, out = set(), []
+    for m in _CALL.finditer(_TEMPLATE.read_text(encoding="utf-8")):
+        en = m.group(1) if m.group(1) is not None else m.group(2)
+        if en and en not in seen:
+            seen.add(en)
+            out.append((en, en))
+    for en in ERROR_STRINGS:
+        if en not in seen:
+            seen.add(en)
+            out.append((en, en))
+    out += sorted(code_keys().items())
+    return out
