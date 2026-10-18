@@ -274,3 +274,24 @@ def test_free_text_language_is_recorded_not_translated():
     assert ll.text_lang("bright, two windows") == "en"
     assert ll.text_lang(ZH_NOTE) == "zh" and ll.text_lang(ZH_NOTE + " dishwasher") == "mixed"
     assert ll.text_lang("  ") == ""
+
+
+# --- several rooms in one photo (2026-10-17) ----------------------------------------------------------
+def test_a_photo_may_show_several_rooms_and_asks_each_rooms_questions(repo, tmp_path, monkeypatch):
+    from nest.web.app import app
+    lid, ids, lab, items = _setup(repo, tmp_path, monkeypatch)
+    assert ll.asked_questions("unit_room", ["kitchen", "living_room"]) == [
+        q for q in qa.QUESTION_ORDER if q in set(qa.applicable("unit_room", "kitchen"))
+        | set(qa.applicable("unit_room", "living_room"))]
+    key = items[0]["key"]
+    with TestClient(app) as c:
+        c.post("/develop/photo-lab/item", data={"key": key, "base": "", **_form(
+            room=["living_room", "kitchen"], q_natural_light="bright", q_windows="2")})
+    rec = ll.latest_labels(lab)[key]
+    assert rec["human"]["rooms"] == ["kitchen", "living_room"] and rec["human"]["room"] == "kitchen"
+    assert rec["human"]["answers"]["natural_light"] == "bright" and rec["human"]["answers"]["dishwasher"] == "absent"
+    assert "room" in rec["diff"]                                  # more than the AI's one room: reviewed
+    agree = ll.agreement(ll.load_items(lab), ll.latest_labels(lab))
+    assert agree["room"] == [1, 1]                                # the AI's kitchen is among the Human's rooms
+    with pytest.raises(ll.LabError):
+        ll.parse_form(items[0], _form(room=["kitchen", "ballroom"]))

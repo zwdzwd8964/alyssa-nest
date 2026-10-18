@@ -141,7 +141,7 @@
   <table class="agree">
     <tr><th>{{ t("Item") }}</th><th>{{ t("Agree") }}</th><th>{{ t("Of") }}</th><th>{{ t("Most common: AI -> you") }}</th></tr>
     <tr><td>{{ t("Photo class") }}</td><td>{{ agree['class'][0] }}</td><td>{{ agree['class'][1] }}</td><td></td></tr>
-    <tr><td>{{ t("Room (same class)") }}</td><td>{{ agree.room[0] }}</td><td>{{ agree.room[1] }}</td><td></td></tr>
+    <tr><td>{{ t("Room (same class; the AI's room is among yours)") }}</td><td>{{ agree.room[0] }}</td><td>{{ agree.room[1] }}</td><td></td></tr>
     {% for q, row in agree.questions|dictsort %}
     <tr><td>{{ tcode("q:" + q) }} <span class="muted">({{ q }})</span></td><td>{{ row[0] }}</td><td>{{ row[1] }}</td>
         <td>{% for pair, n in (agree.confusions.get(q) or {})|dictsort(by='value', reverse=true) %}{{ pair }} ({{ n }}){{ '; ' if not loop.last }}{% endfor %}</td></tr>
@@ -202,7 +202,7 @@
       {% for q, a in (item.gold.answers or {})|dictsort %}<br>{{ q }}: {{ a }}{% endfor %}
       {% if item.gold.note %}<br><span class="muted">{{ item.gold.note }}</span>{% endif %}</p></details>{% endif %}
     {% if history|length > 1 %}<details class="small"><summary>{{ tf("%(n)s saved versions of this label", n=history|length) }}</summary>
-      <ul>{% for h in history %}<li>{{ h.saved_at }} &mdash; {{ h.human.photo_class }}/{{ h.human.room }}; {{ (h.diff or [])|join(', ') or '-' }}</li>{% endfor %}</ul></details>{% endif %}
+      <ul>{% for h in history %}<li>{{ h.saved_at }} &mdash; {{ h.human.photo_class }}/{{ (h.human.rooms or [h.human.room])|join('+') }}; {{ (h.diff or [])|join(', ') or '-' }}</li>{% endfor %}</ul></details>{% endif %}
     {% if not item.ai %}<p class="lab-toast err">{{ t("The AI has not read this photo yet: label it from scratch.") }}</p>{% endif %}
   </div>
 
@@ -227,7 +227,8 @@
     </fieldset>
 
     <fieldset id="roombox">
-      <legend>{{ t("Which room / which part of the building?") }}</legend>
+      <legend>{{ t("Which room(s) / which part of the building?") }}</legend>
+      <p class="muted" style="font-size:.8rem;margin:0 0 4px">{{ t("Tick every room this photo shows; the questions of each ticked room are asked.") }}</p>
       <div class="opts" id="roomopts"></div>
       <input name="room_other" id="room_other" placeholder="{{ tp('a room or area we lack') }}" style="font-size:.86rem;display:none">
       <textarea class="note" name="n_room" placeholder="{{ tp('Note on the room (optional)') }}">{{ cur.notes.get('room', '') if cur else '' }}</textarea>
@@ -279,7 +280,7 @@
     open: {{ tp("no answer yet")|tojson }},
     needClass: {{ tp("Pick the photo class first.")|tojson }},
     needClassName: {{ tp("Name the category you propose (the box next to other).")|tojson }},
-    needRoom: {{ tp("Pick the room (or other, and name it).")|tojson }},
+    needRoom: {{ tp("Tick at least one room (or other, and name it).")|tojson }},
     needRoomName: {{ tp("Name the room you propose.")|tojson }},
     unanswered: {{ tp("%(n)s question(s) have no answer yet (answer them, or pick skip). Save anyway?")|tojson }},
     leave: {{ tp("Leave this photo without saving your changes?")|tojson }}
@@ -296,6 +297,15 @@
   function esc(s) { var d = document.createElement('div'); d.textContent = (s == null ? '' : String(s)); return d.innerHTML; }
   function code(key, fallback) { return CODES.hasOwnProperty(key) ? CODES[key] : esc(fallback); }
   function checked(name) { var el = form.querySelector('input[name="' + name + '"]:checked'); return el ? el.value : ''; }
+  function checkedRooms() {
+    var out = [], els = form.querySelectorAll('input[name="room"]:checked');
+    for (var i = 0; i < els.length; i++) { out.push(els[i].value); }
+    return out;
+  }
+  function setRooms(values) {
+    var els = form.querySelectorAll('input[name="room"]');
+    for (var i = 0; i < els.length; i++) { els[i].checked = values.indexOf(els[i].value) >= 0; }
+  }
   function setRadio(name, value) {
     var els = form.querySelectorAll('input[name="' + name + '"]');
     for (var i = 0; i < els.length; i++) { els[i].checked = (els[i].value === value); }
@@ -307,7 +317,7 @@
   if (cur) {
     picked = Object.assign({}, cur.answers || {});
     notes = Object.assign({}, cur.notes || {});
-    if (cur.photo_class && cur.room) { pickedRoom[cur.photo_class] = cur.room; }
+    if (cur.photo_class) { pickedRoom[cur.photo_class] = (cur.rooms && cur.rooms.length) ? cur.rooms.slice() : (cur.room ? [cur.room] : []); }
   }
   function remember() {
     spec.order.forEach(function (q) {
@@ -319,30 +329,35 @@
   function renderRooms() {
     var cls = checked('photo_class');
     var list = rooms(cls);
-    var keep = pickedRoom[cls] || (cur && cur.photo_class === cls ? cur.room : '') || (ai.photo_class === cls ? ai.room : '');
+    var keep;                                       // what was ticked for this class, else the saved label, else the AI
+    if (pickedRoom.hasOwnProperty(cls)) { keep = pickedRoom[cls]; }
+    else if (cur && cur.photo_class === cls) { keep = (cur.rooms && cur.rooms.length) ? cur.rooms : (cur.room ? [cur.room] : []); }
+    else { keep = (ai.photo_class === cls && ai.room) ? [ai.room] : []; }
     roombox.style.display = list.length || cls === spec.other ? '' : 'none';
     var html = '';
     list.forEach(function (r) {
-      html += '<label class="opt' + (ai.room === r && ai.photo_class === cls ? ' ai' : '') + '"><input type="radio" name="room" value="' + r + '"> ' + code('room:' + r, r) + '</label>';
+      html += '<label class="opt' + (ai.room === r && ai.photo_class === cls ? ' ai' : '') + '"><input type="checkbox" name="room" value="' + r + '"> ' + code('room:' + r, r) + '</label>';
     });
-    if (list.length || cls === spec.other) { html += '<label class="opt"><input type="radio" name="room" value="' + spec.other + '"> ' + code('opt:' + spec.other, spec.other) + ':</label>'; }
+    if (list.length || cls === spec.other) { html += '<label class="opt"><input type="checkbox" name="room" value="' + spec.other + '"> ' + code('opt:' + spec.other, spec.other) + ':</label>'; }
     roomopts.innerHTML = html;
-    if (keep) { setRadio('room', keep); }
-    document.getElementById('room_other').style.display = checked('room') === spec.other ? '' : 'none';
+    setRooms(keep);
+    document.getElementById('room_other').style.display = checkedRooms().indexOf(spec.other) >= 0 ? '' : 'none';
   }
   function asked() {
-    var cls = checked('photo_class'), room = checked('room') || spec.no_room;
+    var cls = checked('photo_class'), sel = checkedRooms();
     if (!cls) { return []; }
-    if (cls === spec.other || room === spec.other) { return spec.order.slice(); }
-    if (rooms(cls).length && !checked('room')) { return []; }        // the questions follow the room
-    if (!rooms(cls).length) { room = spec.no_room; }
-    return spec.applicable[cls + '|' + room] || [];
+    if (cls === spec.other || sel.indexOf(spec.other) >= 0) { return spec.order.slice(); }
+    if (rooms(cls).length && !sel.length) { return []; }             // the questions follow the rooms
+    if (!rooms(cls).length) { sel = [spec.no_room]; }
+    var want = {};
+    sel.forEach(function (r) { (spec.applicable[cls + '|' + r] || []).forEach(function (q) { want[q] = true; }); });
+    return spec.order.filter(function (q) { return want[q]; });       // every ticked room's questions, once
   }
   function renderQuestions() {
     remember();
     var qs = asked(), html = '', cls = checked('photo_class');
     if (!qs.length) {
-      html = '<p class="muted" style="font-size:.85rem">' + esc(!cls ? MSG.pickClassFirst : (rooms(cls).length && !checked('room') ? MSG.pickRoomFirst : MSG.noQuestions)) + '</p>';
+      html = '<p class="muted" style="font-size:.85rem">' + esc(!cls ? MSG.pickClassFirst : (rooms(cls).length && !checkedRooms().length ? MSG.pickRoomFirst : MSG.noQuestions)) + '</p>';
     }
     qs.forEach(function (q) {
       var a = aiAns[q], opts = spec.questions[q].concat([spec.skip]);
@@ -379,9 +394,8 @@
   if (initClass) { setRadio('photo_class', initClass); }
   if (cur && cur.class_other) { document.getElementById('class_other').value = cur.class_other; }
   renderRooms();
-  if (cur && cur.room) { setRadio('room', cur.room); }
   if (cur && cur.room_other) { document.getElementById('room_other').value = cur.room_other; }
-  document.getElementById('room_other').style.display = checked('room') === spec.other ? '' : 'none';
+  document.getElementById('room_other').style.display = checkedRooms().indexOf(spec.other) >= 0 ? '' : 'none';
   renderQuestions();
   document.getElementById('classopts').addEventListener('change', function (e) {
     if (e.target && e.target.name === 'photo_class') { touched['class'] = true; }
@@ -392,12 +406,16 @@
     if (this.value.trim() && checked('photo_class') !== spec.other) { setRadio('photo_class', spec.other); touched['class'] = true; renderRooms(); renderQuestions(); }
   });
   document.getElementById('room_other').addEventListener('input', function () {
-    if (this.value.trim() && checked('room') !== spec.other) { setRadio('room', spec.other); touched['room'] = true; renderQuestions(); }
+    if (this.value.trim() && checkedRooms().indexOf(spec.other) < 0) {
+      var o = form.querySelector('input[name="room"][value="' + spec.other + '"]'); if (o) { o.checked = true; }
+      var cls = checked('photo_class'); if (cls) { pickedRoom[cls] = checkedRooms(); }
+      touched['room'] = true; renderQuestions();
+    }
   });
   roomopts.addEventListener('change', function () {
     touched['room'] = true;
-    var cls = checked('photo_class'); if (cls) { pickedRoom[cls] = checked('room'); }
-    document.getElementById('room_other').style.display = checked('room') === spec.other ? '' : 'none';
+    var cls = checked('photo_class'); if (cls) { pickedRoom[cls] = checkedRooms(); }
+    document.getElementById('room_other').style.display = checkedRooms().indexOf(spec.other) >= 0 ? '' : 'none';
     renderQuestions();
   });
   qbox.addEventListener('change', function (e) {
@@ -415,8 +433,8 @@
     var cls = checked('photo_class');
     if (!cls) { e.preventDefault(); say(MSG.needClass); return; }
     if (cls === spec.other && !document.getElementById('class_other').value.trim()) { e.preventDefault(); say(MSG.needClassName); return; }
-    if (rooms(cls).length && !checked('room')) { e.preventDefault(); say(MSG.needRoom); return; }
-    if (checked('room') === spec.other && !document.getElementById('room_other').value.trim()) { e.preventDefault(); say(MSG.needRoomName); return; }
+    if (rooms(cls).length && !checkedRooms().length) { e.preventDefault(); say(MSG.needRoom); return; }
+    if (checkedRooms().indexOf(spec.other) >= 0 && !document.getElementById('room_other').value.trim()) { e.preventDefault(); say(MSG.needRoomName); return; }
     var open = qbox.querySelectorAll('.qrow.unanswered');
     if (open.length && !confirm(MSG.unanswered.replace(/%\(n\)s/g, String(open.length)))) { e.preventDefault(); return; }
     remember();

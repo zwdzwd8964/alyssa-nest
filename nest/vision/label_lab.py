@@ -261,39 +261,61 @@ def touch_names():
     return {"class", "room", "description"} | {"q_" + q for q in qa.QUESTION_ORDER}
 
 
-def asked_questions(photo_class, room):
-    """The questions the form asks for this class and room (every question for a proposed class / room)."""
-    if photo_class == OTHER or room == OTHER:
+def asked_questions(photo_class, rooms):
+    """The questions the form asks for this class and these rooms — every question any of the rooms is
+    asked, in the questionnaire's order (every question for a proposed class / room)."""
+    rooms = [rooms] if isinstance(rooms, str) else list(rooms or [])
+    if photo_class == OTHER or OTHER in rooms:
         return list(qa.QUESTION_ORDER)
-    return qa.applicable(photo_class, room) if photo_class in qa.CLASSES else []
+    if photo_class not in qa.CLASSES:
+        return []
+    asked = set()
+    for r in rooms or [qa.NO_ROOM]:
+        asked.update(qa.applicable(photo_class, r))
+    return [q for q in qa.QUESTION_ORDER if q in asked]
+
+
+def _picked(form, name) -> list:
+    """Every value submitted for ``name`` (a form may repeat it: several rooms), stripped, de-duplicated."""
+    vals = form.getlist(name) if hasattr(form, "getlist") else form.get(name)
+    vals = vals if isinstance(vals, (list, tuple)) else [vals]
+    out = []
+    for v in vals:
+        v = str(v or "").strip()
+        if v and v not in out:
+            out.append(v)
+    return out
 
 
 def parse_form(item, form) -> dict:
-    """The Human's label from a submitted form, validated against the questionnaire. Raises LabError."""
+    """The Human's label from a submitted form, validated against the questionnaire. Raises LabError.
+    A photo may show SEVERAL rooms (``rooms``, in the questionnaire's order, 'other' last); ``room`` is the
+    first of them (kept for readers of one room)."""
     photo_class = (form.get("photo_class") or "").strip()
     if photo_class not in qa.CLASSES and photo_class != OTHER:
         raise LabError("pick a photo class")
-    picked_room = (form.get("room") or "").strip()
-    rooms = _rooms(photo_class)
+    picked = _picked(form, "room")
+    allowed_rooms = _rooms(photo_class)
     if photo_class == OTHER:
-        room = OTHER if picked_room == OTHER else qa.NO_ROOM
-    elif rooms:
-        if picked_room not in rooms + (OTHER,):
+        rooms = [OTHER] if OTHER in picked else []
+    elif allowed_rooms:
+        if not picked or [r for r in picked if r not in allowed_rooms + (OTHER,)]:
             raise LabError("pick a room for this class")
-        room = picked_room
+        rooms = [r for r in allowed_rooms if r in picked] + ([OTHER] if OTHER in picked else [])
     else:
-        room = qa.NO_ROOM
+        rooms = []
+    room = rooms[0] if rooms else qa.NO_ROOM
     if photo_class == OTHER and not _clean(form.get("class_other"), 200):
         raise LabError("name the category you propose")
-    if room == OTHER and not _clean(form.get("room_other"), 200):
+    if OTHER in rooms and not _clean(form.get("room_other"), 200):
         raise LabError("name the room you propose")
-    human = {"photo_class": photo_class, "room": room,
+    human = {"photo_class": photo_class, "room": room, "rooms": rooms,
              "class_other": _clean(form.get("class_other"), 200) if photo_class == OTHER else "",
-             "room_other": _clean(form.get("room_other"), 200) if room == OTHER else "",
+             "room_other": _clean(form.get("room_other"), 200) if OTHER in rooms else "",
              "answers": {}, "notes": {}, "description": _clean(form.get("description"), TEXT_MAX),
              "note": _clean(form.get("note"), TEXT_MAX), "new_question": _clean(form.get("new_question"), NOTE_MAX),
              "unsure": bool(form.get("unsure")), "unusable": bool(form.get("unusable"))}
-    asked = asked_questions(photo_class, room)
+    asked = asked_questions(photo_class, rooms)
     for q in asked:
         val = (form.get("q_" + q) or "").strip()
         if not val:
@@ -328,8 +350,9 @@ def draft_from_form(form) -> dict:
         n = _clean(form.get("n_" + k))
         if n:
             notes[k] = n
+    rooms = [r[:40] for r in _picked(form, "room")]
     return {"photo_class": (form.get("photo_class") or "").strip()[:40],
-            "room": (form.get("room") or "").strip()[:40],
+            "room": rooms[0] if rooms else "", "rooms": rooms,
             "class_other": _clean(form.get("class_other"), 200), "room_other": _clean(form.get("room_other"), 200),
             "answers": answers, "notes": notes, "description": _clean(form.get("description"), TEXT_MAX),
             "note": _clean(form.get("note"), TEXT_MAX), "new_question": _clean(form.get("new_question"), NOTE_MAX),
@@ -340,6 +363,12 @@ def _room(value):
     return value or qa.NO_ROOM
 
 
+def human_rooms(human) -> list:
+    """The rooms of a label (several for a photo that shows several; older labels hold one ``room``)."""
+    rooms = [r for r in (human.get("rooms") or []) if r]
+    return rooms or [_room(human.get("room"))]
+
+
 def diff(ai, human) -> list:
     """Where the Human's label differs from the pre-analysis: 'class', 'room', 'answer:<q>', 'description'."""
     if not ai:
@@ -347,8 +376,8 @@ def diff(ai, human) -> list:
     out = []
     if human["photo_class"] != ai.get("photo_class"):
         out.append("class")
-    if _room(human.get("room")) != _room(ai.get("room")):
-        out.append("room")
+    if set(human_rooms(human)) != {_room(ai.get("room"))}:
+        out.append("room")                    # another room, or more than the AI's one
     ai_answers = {q: (a or {}).get("answer") for q, a in (ai.get("answers") or {}).items()}
     for q in sorted(set(ai_answers) | set(human["answers"])):
         if human["answers"].get(q) != ai_answers.get(q):
@@ -452,7 +481,7 @@ def agreement(items, labels) -> dict:
             if human.get("photo_class") == ai.get("photo_class") and human.get("photo_class") in ("unit_room",
                                                                                                 "common_area"):
                 out["room"][1] += 1
-                out["room"][0] += _room(ai.get("room")) == _room(human.get("room"))
+                out["room"][0] += _room(ai.get("room")) in human_rooms(human)   # the AI's room is among yours
         for q, val in (human.get("answers") or {}).items():
             if val == SKIP:
                 continue
@@ -477,7 +506,7 @@ def _row(key, rec, ai, human):
             "class_other": human.get("class_other"), "room_other": human.get("room_other"),
             "unusable": bool(human.get("unusable")),
             "class": [ai.get("photo_class"), human.get("photo_class")],
-            "room": [_room(ai.get("room")), _room(human.get("room"))]}
+            "room": [_room(ai.get("room")), ", ".join(human_rooms(human))]}
 
 
 def form_spec() -> dict:
