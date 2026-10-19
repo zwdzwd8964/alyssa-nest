@@ -32,8 +32,13 @@ TOOL = BASE_DIR / "tools" / "link-opener" / "open_links.py"
 TOOL_DISPLAY = "tools/link-opener/open_links.py"
 
 FIVE_BOROUGHS = ["manhattan", "brooklyn", "queens", "bronx", "staten island"]
-BOROUGHS = [("all", "All five boroughs"), ("queens", "Queens"), ("brooklyn", "Brooklyn"),
-            ("manhattan", "Manhattan"), ("bronx", "Bronx"), ("staten island", "Staten Island")]
+# StreetEasy's own "New Jersey" area (its nav links /for-rent/new-jersey): everything it lists in NJ,
+# mostly Hudson County — Jersey City, Hoboken, Weehawken, Union City, West New York, North Bergen.
+NEW_JERSEY = "new jersey"
+BOROUGHS = [("all", "All five boroughs"), ("nyc+nj", "Five boroughs + New Jersey"),
+            ("queens", "Queens"), ("brooklyn", "Brooklyn"), ("manhattan", "Manhattan"),
+            ("bronx", "Bronx"), ("staten island", "Staten Island"),
+            (NEW_JERSEY, "New Jersey (all of StreetEasy's NJ)")]
 BEDS_CHOICES = [("0", "Studio only"), ("1", "Studio or 1 bedroom"), ("2", "Up to 2 bedrooms"),
                 ("3", "Up to 3 bedrooms"), ("", "Any size")]
 DEFAULTS = {"borough": "queens", "neighborhoods": "", "min_rent": None, "max_rent": 2000,
@@ -144,6 +149,8 @@ def areas_of(s: dict) -> list[str]:
         return hoods
     if s.get("borough") == "all":
         return list(FIVE_BOROUGHS)
+    if s.get("borough") == "nyc+nj":
+        return FIVE_BOROUGHS + [NEW_JERSEY]
     return [s["borough"]] if s.get("borough") else []
 
 

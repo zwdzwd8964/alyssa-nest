@@ -24,7 +24,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.concurrency import run_in_threadpool
 
-from .. import databases, db, harvest, services, suggestions
+from .. import capture_archive, databases, db, harvest, services, suggestions
 from ..config import APP_NAME, BASE_DIR, DATA_DIR, STATIC_DIR, TEMPLATES_DIR, get_secret
 from ..feedback import REASON_MAX_CHARS, apply_feedback
 from ..models import FEEDBACK_KINDS, PREFERENCE_TIERS, SUGGESTION_TAGS, Listing, utcnow_iso
@@ -1368,6 +1368,9 @@ async def capture(request: Request):
         repo(), url, data.get("title", ""),
         data.get("kind", "auto"), data.get("html", ""),
     )
+    # Opt-in (NEST_CAPTURE_ARCHIVE_DIR): keep the page whole, so it can be replayed elsewhere.
+    capture_archive.save(url, data.get("title", ""), data.get("kind", "auto"), data.get("html", ""),
+                         databases.current_label())
     resp = JSONResponse({
         "ok": True, "added": result["added"], "enriched": result["enriched"],
         "total": result["total"], "parsed": result["parsed"],

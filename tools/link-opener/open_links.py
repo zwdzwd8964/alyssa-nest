@@ -9,6 +9,7 @@ files read-only. Commands:
     harvest   StreetEasy search results page by page, then every matching listing's own page,
               each step checked against the Nest database; a batch of pages per click
     profiles  the Chrome profiles that have the Nest capture extension (JSON)
+    replay    send archived captures (NEST_CAPTURE_ARCHIVE_DIR) to another Nest's /capture
 
 Examples:
 
@@ -43,7 +44,10 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.error
+import urllib.request
 import webbrowser
+from html import escape as html_escape
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -1050,6 +1054,105 @@ def cmd_harvest(args) -> int:
     return 0
 
 
+# ---------- replay: archived captures -> another Nest's /capture ----------
+#
+# A local Nest started with NEST_CAPTURE_ARCHIVE_DIR keeps every captured page whole. Replaying
+# those pages through another Nest's own /capture (the hub) lets that Nest ingest them with its own
+# code and ids -- no database file is copied or merged. This sends nothing to StreetEasy.
+
+def archived_pages(folder: Path) -> dict:
+    """The newest archived capture per page URL (query and trailing slash stripped)."""
+    latest = {}
+    for f in sorted(folder.glob("*.json")):          # names start with a UTC timestamp: oldest first
+        try:
+            d = json.loads(f.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        u = (d.get("url") or "").split("?")[0].rstrip("/")
+        if u and d.get("html"):
+            latest[u] = d
+    return latest
+
+
+def _hub_shows_dataset(capture_url: str, label: str, token: str) -> bool:
+    """Whether the receiving Nest's home page names this dataset (its nav chip) before anything is sent."""
+    parts = urlsplit(capture_url)
+    home = urlunsplit((parts.scheme, parts.netloc, "/", "", ""))
+    req = urllib.request.Request(home, headers={"X-Nest-Token": token, "User-Agent": "nest-link-opener-replay"})
+    with urllib.request.urlopen(req, timeout=60) as r:
+        page = r.read().decode("utf-8", "replace")
+    return html_escape(label, quote=False) in page or label in page
+
+
+def cmd_replay(args) -> int:
+    folder = Path(args.archive)
+    if not folder.exists():
+        print(f"No archive at {folder}.")
+        return 1
+    pages = archived_pages(folder)
+    if args.from_list:
+        wanted = [u.split("?")[0].rstrip("/") for u, _ in parse_list(Path(args.from_list))]
+        chosen = [(u, pages[u]) for u in wanted if u in pages]
+        missing = [u for u in wanted if u not in pages]
+    else:
+        chosen = [(u, d) for u, d in pages.items() if is_listing_url(u)]
+        missing = []
+    print(f"{len(chosen)} archived listing pages to send to {args.to}"
+          + (f"; {len(missing)} listed pages have no archived copy" if missing else "") + ".", flush=True)
+    if args.dry_run or not chosen:
+        for u, _ in chosen[:10]:
+            print("  ", u)
+        return 0
+    token = (os.environ.get(args.token_env) or "").strip()
+    if not token:
+        print(f"No token in the environment variable {args.token_env}.")
+        return 1
+    if args.expect_dataset:
+        try:
+            if not _hub_shows_dataset(args.to, args.expect_dataset, token):
+                print(f"  ! The receiving Nest is not showing the dataset '{args.expect_dataset}'; nothing sent.")
+                return 1
+        except (urllib.error.URLError, TimeoutError) as exc:
+            print(f"  ! Could not check the receiving Nest's dataset ({exc}); nothing sent.")
+            return 1
+    pace = max(0.6, args.pace)                         # a Nest takes 120 captures a minute per address
+    sent = added = enriched = failed = 0
+    for k, (u, d) in enumerate(chosen, 1):
+        body = json.dumps({"url": d["url"], "title": d.get("title", ""), "kind": d.get("kind", "auto"),
+                           "html": d["html"]}).encode("utf-8")
+        req = urllib.request.Request(args.to, data=body, method="POST", headers={
+            "Content-Type": "application/json", "X-Nest-Token": token, "User-Agent": "nest-link-opener-replay"})
+        try:
+            with urllib.request.urlopen(req, timeout=90) as r:
+                j = json.loads(r.read() or b"{}")
+            sent += 1
+            added += int(j.get("added") or 0)
+            enriched += int(j.get("enriched") or 0)
+            if args.expect_dataset and j.get("database") and j.get("database") != args.expect_dataset:
+                print(f"  ! It went into '{j.get('database')}', not '{args.expect_dataset}'; stopping.")
+                failed += 1
+                break
+            print(f"[{k}/{len(chosen)}] ok, {j.get('added', 0)} added, {j.get('enriched', 0)} enriched  {u}",
+                  flush=True)
+        except urllib.error.HTTPError as exc:
+            failed += 1
+            print(f"[{k}/{len(chosen)}] HTTP {exc.code}  {u}", flush=True)
+            if exc.code in (401, 403):
+                print("  ! The receiving Nest refused the token; stopping.")
+                break
+            if exc.code == 429:
+                time.sleep(30)
+        except (urllib.error.URLError, TimeoutError, ValueError) as exc:
+            failed += 1
+            print(f"[{k}/{len(chosen)}] failed ({exc})  {u}", flush=True)
+        if failed >= 5 and sent == 0:
+            print("  ! Nothing is getting through; stopping.")
+            break
+        time.sleep(pace)
+    print(f"Sent {sent}, failed {failed}: the receiving Nest added {added} and enriched {enriched} listings.")
+    return 0 if failed == 0 else 1
+
+
 def main() -> int:
     for stream in (sys.stdout, sys.stderr):
         stream.reconfigure(encoding="utf-8", errors="replace")
@@ -1105,6 +1208,16 @@ def main() -> int:
 
     pr = sub.add_parser("profiles", help="Chrome profiles that have the Nest capture extension (JSON)")
     pr.set_defaults(func=cmd_profiles)
+
+    rp = sub.add_parser("replay", help="send archived captures to another Nest's /capture")
+    rp.add_argument("archive", help="the NEST_CAPTURE_ARCHIVE_DIR folder of the Nest that captured them")
+    rp.add_argument("--to", required=True, help="the receiving Nest's capture endpoint, e.g. https://…/capture")
+    rp.add_argument("--from-list", help="only the pages on this URL list (e.g. a harvest's matching list)")
+    rp.add_argument("--token-env", default="NEST_HUB_TOKEN", help="environment variable holding its access token")
+    rp.add_argument("--expect-dataset", help="refuse unless the receiving Nest shows this dataset")
+    rp.add_argument("--pace", type=float, default=1.0, help="seconds between pages (at least 0.6)")
+    rp.add_argument("--dry-run", action="store_true", help="say what would be sent, send nothing")
+    rp.set_defaults(func=cmd_replay)
 
     args = ap.parse_args()
     return args.func(args)

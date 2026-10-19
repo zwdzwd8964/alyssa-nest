@@ -294,3 +294,102 @@ def test_the_queue_is_the_default_and_reaches_the_command(client, monkeypatch, t
     off = client.get("/harvest/preview", params={"borough": "queens", "max_rent": "2000"}).json()
     assert "--queue" in on["command"] and "--queue" not in off["command"]
     assert "--dwell 5" in on["command"]
+
+
+def test_new_jersey_and_five_boroughs_plus_new_jersey(client):
+    j = client.get("/harvest/preview", params={"borough": "nyc+nj", "max_rent": "2000", "max_beds": "1"}).json()
+    assert [u.split("/for-rent/")[1].split("/")[0] for u in j["urls"]] == \
+        ["manhattan", "brooklyn", "queens", "bronx", "staten-island", "new-jersey"]
+    j = client.get("/harvest/preview", params={"borough": "new jersey", "max_rent": "2000", "max_beds": "1"}).json()
+    assert j["urls"] == ["https://streeteasy.com/for-rent/new-jersey/price:-2000%7Cbeds%3C=1"]
+    page = client.get("/harvest").text
+    assert 'value="nyc+nj"' in page and 'value="new jersey"' in page
+
+
+def _fake_hub(dataset="NYC + NJ under $2000 · Oct 2026", token="tok"):
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    got = []
+
+    class Hub(BaseHTTPRequestHandler):
+        def _ok(self, body, ctype):
+            self.send_response(200)
+            self.send_header("Content-Type", ctype)
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_GET(self):
+            self._ok(f"<span class=chip>DATASET {dataset}</span>".encode("utf-8"), "text/html; charset=utf-8")
+
+        def do_POST(self):
+            if self.headers.get("X-Nest-Token") != token:
+                self.send_response(401)
+                self.end_headers()
+                return
+            got.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
+            self._ok(json.dumps({"ok": True, "added": 1, "enriched": 0, "database": dataset}).encode(),
+                     "application/json")
+
+        def log_message(self, *a):
+            pass
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), Hub)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return srv, got
+
+
+def _archive(tmp_path):
+    arch = tmp_path / "archive"
+    arch.mkdir()
+    pages = [("20261019-100000-a", "https://streeteasy.com/building/a/1", "old"),
+             ("20261019-100500-b", "https://streeteasy.com/building/a/1", "new"),
+             ("20261019-101000-c", "https://streeteasy.com/rental/77", "x"),
+             ("20261019-101500-d", "https://streeteasy.com/for-rent/new-jersey/price:-2000", "a search page")]
+    for name, url, html in pages:
+        (arch / f"{name}.json").write_text(json.dumps({"url": url, "title": "", "kind": "auto", "html": html}),
+                                           encoding="utf-8")
+    return arch
+
+
+def _replay(*argv):
+    import sys
+    real = sys.argv
+    sys.argv = ["open_links.py", "replay", *argv]
+    try:
+        return tool.main()
+    finally:
+        sys.argv = real
+
+
+def test_replay_sends_the_newest_listing_pages_with_the_token(tmp_path, monkeypatch):
+    srv, got = _fake_hub()
+    arch = _archive(tmp_path)
+    monkeypatch.setattr(tool, "time", type("T", (), {"sleep": staticmethod(lambda s: None)}))
+    monkeypatch.setenv("HUBTOK", "tok")
+    url = f"http://127.0.0.1:{srv.server_address[1]}/capture"
+    assert _replay(str(arch), "--to", url, "--token-env", "HUBTOK", "--dry-run") == 0 and got == []
+    assert _replay(str(arch), "--to", url, "--token-env", "HUBTOK",
+                   "--expect-dataset", "NYC + NJ under $2000 · Oct 2026") == 0
+    assert sorted((g["url"], g["html"]) for g in got) == [
+        ("https://streeteasy.com/building/a/1", "new"),          # the newest copy, search pages left out
+        ("https://streeteasy.com/rental/77", "x")]
+    srv.shutdown()
+
+
+def test_replay_refuses_a_wrong_dataset_or_token_and_honours_a_list(tmp_path, monkeypatch):
+    srv, got = _fake_hub(dataset="Archive · Jul–Oct 2026")
+    arch = _archive(tmp_path)
+    monkeypatch.setattr(tool, "time", type("T", (), {"sleep": staticmethod(lambda s: None)}))
+    url = f"http://127.0.0.1:{srv.server_address[1]}/capture"
+    monkeypatch.setenv("HUBTOK", "tok")
+    assert _replay(str(arch), "--to", url, "--token-env", "HUBTOK",
+                   "--expect-dataset", "NYC + NJ under $2000 · Oct 2026") == 1 and got == []
+    monkeypatch.setenv("HUBTOK", "wrong")
+    assert _replay(str(arch), "--to", url, "--token-env", "HUBTOK") == 1 and got == []
+    monkeypatch.setenv("HUBTOK", "tok")
+    lst = tmp_path / "list.txt"
+    lst.write_text("https://streeteasy.com/rental/77\tsome label\nhttps://streeteasy.com/building/zz/9\n",
+                   encoding="utf-8")
+    assert _replay(str(arch), "--to", url, "--token-env", "HUBTOK", "--from-list", str(lst)) == 0
+    assert [g["url"] for g in got] == ["https://streeteasy.com/rental/77"]
+    srv.shutdown()
