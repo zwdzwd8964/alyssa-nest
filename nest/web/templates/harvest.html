@@ -71,6 +71,9 @@
         <label>Skip listings captured in the last &hellip; days
           <input type="number" name="skip_days" min="0" step="1" value="{{ hv_settings.skip_days|int }}"></label>
       </div>
+      <label class="hv-gap">Skip these neighborhoods &mdash; comma-separated; their listing pages are not opened
+        <input name="skip_neighborhoods" list="hvHoods" value="{{ hv_settings.skip_neighborhoods or '' }}"
+               placeholder="e.g. Bayonne, Fort Lee"></label>
       <p class="hint">The rent and bedroom limits also filter a pasted search&rsquo;s results before any
         listing page is opened.</p>
     </details>

@@ -4,7 +4,7 @@ The script (``tools/link-opener/open_links.py``) does the work in the maker's ow
 capture extension records every page into the active dataset, exactly as if it had been opened by
 hand. Pacing follows DATA_COLLECTION_NORTH_STAR §6: a click per batch of at most 5 pages, or (as
 amended by the maker on 2026-10-14) a timed queue the maker starts with one click — a page every
-few seconds, slower by itself when captures fail, stopping after 3 failures or 200 pages. This module only turns the form into
+few seconds, slower by itself when captures fail, stopping after 3 failures or 600 pages. This module only turns the form into
 a request, starts the script as a local child process (one run at a time), and reads its status
 file back for the page. Nothing here fetches StreetEasy.
 
@@ -43,7 +43,8 @@ BEDS_CHOICES = [("0", "Studio only"), ("1", "Studio or 1 bedroom"), ("2", "Up to
                 ("3", "Up to 3 bedrooms"), ("", "Any size")]
 DEFAULTS = {"borough": "queens", "neighborhoods": "", "min_rent": None, "max_rent": 2000,
             "max_beds": 1, "search_urls": [], "profile": "auto", "dwell": 5.0, "batch": 5, "queue": True,
-            "skip_days": 7.0, "mode": "full"}
+            "skip_days": 7.0, "mode": "full",
+            "skip_neighborhoods": ""}
 MODES = [("full", "Search, then each listing's own page"),
          ("search", "Search pages only \u2014 record every result now, open the listing pages later"),
          ("listings", "Listing pages only \u2014 for the listings already in this dataset (no search)")]
@@ -115,6 +116,8 @@ def settings_from(form) -> tuple[dict, list[str]]:
         "skip_days": _number(get("skip_days")),
         "mode": (get("mode") or "").strip().lower(),
         "queue": str(get("queue") or "").lower() in ("1", "on", "true", "yes"),
+        "skip_neighborhoods": ", ".join(n.strip() for n in (get("skip_neighborhoods") or "").split(",")
+                                        if n.strip()),
     }
     if s["mode"] not in dict(MODES):
         # an older form (or a hand-written query) says search_only=1
@@ -182,6 +185,8 @@ def command(s: dict, *, status_file=None, out=None, db_path=None, python=None) -
         cmd += ["--search-only"]
     if s.get("queue"):
         cmd += ["--queue"]
+    if s.get("skip_neighborhoods"):
+        cmd += ["--skip-neighborhoods", s["skip_neighborhoods"]]
     if db_path:
         cmd += ["--db-path", str(db_path)]
     if status_file:
@@ -358,6 +363,6 @@ def page_context() -> dict:
         "hv_unavailable": unavailable_reason(), "hv_status": status(), "hv_history": history(),
         "hv_urls": search_urls(s) if t else [], "hv_command": command_text(s) if t else "",
         "hv_min_dwell": t.MIN_DWELL if t else 5, "hv_max_batch": t.MAX_BATCH if t else 5,
-        "hv_queue_cap": t.QUEUE_CAP if t else 200,
+        "hv_queue_cap": t.QUEUE_CAP if t else 600,
         "hv_dataset": databases.current_label(),
     }

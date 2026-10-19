@@ -27,7 +27,8 @@ are exactly two ways to pace a run:
 - **Timed queue** (`--queue`, the default on the Harvest page). One press starts it; then a page goes
   into the viewer tab every few seconds — at least 5 s (`MIN_DWELL`), and it moves on only once the
   page's capture is confirmed. A failed capture doubles the pace (up to 60 s, `MAX_PACE`; it never
-  speeds back up within a run); 3 failures in a row stop it; 200 pages per run at most (`QUEUE_CAP`).
+  speeds back up within a run); 3 failures in a row stop it; 600 pages per run at most (`QUEUE_CAP`;
+  200 until the maker raised it on 2026-10-19). `--skip-neighborhoods` leaves listing pages out by place.
   The controller tab shows a countdown, Pause and Stop. A test pins these limits.
 
 In both modes:

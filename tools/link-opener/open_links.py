@@ -24,8 +24,8 @@ stopped, or the command line dies. Two ways to pace it (DATA_COLLECTION_NORTH_ST
     batch mode (default)  each click on the page's button opens the next <= 5 pages
     --queue               one click starts a timed queue: a page every --dwell seconds (>= 5),
                           slowing down by itself when captures fail, stopping after 3 failures in
-                          a row or 200 pages, with Pause and Stop on the page (§6 as amended by the
-                          maker on 2026-10-14)
+                          a row or 600 pages, with Pause and Stop on the page (§6 as amended by the
+                          maker on 2026-10-14 and 2026-10-19)
 
 It never solves or bypasses a verification page, rotates profiles, or randomizes its timing.
 The method and its lessons: docs/HARVEST.md.
@@ -36,6 +36,7 @@ Blank lines and lines starting with '#' are ignored.
 from __future__ import annotations
 
 import argparse
+import http.client
 import json
 import os
 import re
@@ -61,7 +62,7 @@ TEMPLATE = HERE / "template.html"
 RUNNER = HERE / "runner.html"
 
 MAX_BATCH = 5         # batch mode: one click opens at most 5 pages (DATA_COLLECTION_NORTH_STAR §6)
-QUEUE_CAP = 200       # queue mode: pages per run (§6 as amended by the maker, 2026-10-14)
+QUEUE_CAP = 600       # queue mode: pages per run (§6 as amended by the maker: 200 on 2026-10-14, 600 on 2026-10-19)
 MIN_DWELL = 5.0       # seconds on each page, at least (the maker's choice, 2026-10-14)
 DEFAULT_DWELL = 5.0
 MAX_PACE = 60.0       # a failed capture doubles the pace, up to this; a run never speeds back up
@@ -804,6 +805,17 @@ def within(row: dict, min_rent=None, max_rent=None, max_beds=None) -> bool:
     return beds is not None and beds <= max_beds
 
 
+def split_names(value) -> set:
+    return {n.strip().lower() for n in str(value or "").split(",") if n.strip()}
+
+
+def skip_by_neighborhood(rows: list, names) -> tuple:
+    """(kept, skipped): rows whose neighborhood is one of `names` (any case) are left out."""
+    names = split_names(names) if not isinstance(names, set) else names
+    kept = [r for r in rows if (r.get("neighborhood") or "").strip().lower() not in names]
+    return kept, len(rows) - len(kept)
+
+
 def with_page(url: str, n: int) -> str:
     if n == 1:
         return url
@@ -978,7 +990,10 @@ def cmd_harvest(args) -> int:
                        + "".join(f"{r['url']}\t{row_label(r)}\n" for r in matches), encoding="utf-8")
         recent = detail_captured_since(db["path"], [r["listing_id"] for r in matches],
                                        utc_stamp(-args.skip_days * 86400))
-        todo = [r for r in matches if r["listing_id"] not in recent]
+        todo, skipped = skip_by_neighborhood([r for r in matches if r["listing_id"] not in recent],
+                                             args.skip_neighborhoods)
+        if skipped:
+            print(f"Leaving out {skipped} listings in: {args.skip_neighborhoods}.", flush=True)
         print(f"\n{len(found)} listings found, {len(matches)} within the limits; {len(recent)} already "
               f"captured in the last {args.skip_days:g} days, {len(todo)} listing pages to open. "
               f"List: {out}", flush=True)
@@ -1112,8 +1127,8 @@ def cmd_replay(args) -> int:
             if not _hub_shows_dataset(args.to, args.expect_dataset, token):
                 print(f"  ! The receiving Nest is not showing the dataset '{args.expect_dataset}'; nothing sent.")
                 return 1
-        except (urllib.error.URLError, TimeoutError) as exc:
-            print(f"  ! Could not check the receiving Nest's dataset ({exc}); nothing sent.")
+        except (urllib.error.URLError, OSError, http.client.HTTPException) as exc:
+            print(f"  ! Could not check the receiving Nest's dataset ({exc!r}); nothing sent.")
             return 1
     pace = max(0.6, args.pace)                         # a Nest takes 120 captures a minute per address
     sent = added = enriched = failed = 0
@@ -1142,9 +1157,9 @@ def cmd_replay(args) -> int:
                 break
             if exc.code == 429:
                 time.sleep(30)
-        except (urllib.error.URLError, TimeoutError, ValueError) as exc:
-            failed += 1
-            print(f"[{k}/{len(chosen)}] failed ({exc})  {u}", flush=True)
+        except (urllib.error.URLError, OSError, http.client.HTTPException, ValueError) as exc:
+            failed += 1                                # also a dropped or reset connection
+            print(f"[{k}/{len(chosen)}] failed ({exc!r})  {u}", flush=True)
         if failed >= 5 and sent == 0:
             print("  ! Nothing is getting through; stopping.")
             break
@@ -1196,6 +1211,8 @@ def main() -> int:
     h.add_argument("--max-beds", type=float, help="0 = studio only, 1 = studio or 1 bedroom, ...")
     h.add_argument("--max-pages", type=int, default=63, help="search pages per search")
     h.add_argument("--skip-days", type=float, default=7, help="skip listings captured this recently")
+    h.add_argument("--skip-neighborhoods", default="",
+                   help="comma-separated neighborhoods whose listing pages are not opened (e.g. 'Bayonne, Fort Lee')")
     h.add_argument("--search-only", action="store_true", help="stop after the search pages")
     h.add_argument("--listings-only", action="store_true",
                    help="skip the search: open the listing pages of listings already in the database")

@@ -161,7 +161,8 @@ Screenshots: only as fallback when an asset is not URL-addressable (e.g., canvas
   a time. Its limits are fixed in code: at least 5 s per page (the maker's chosen pace), moving on only
   once the page's capture is confirmed; after a failed capture the pace doubles (never above 60 s, and
   it never speeds back up within a run); 3 failed captures in a row stop it (usually a verification page,
-  which the maker handles by hand); at most 200 pages per run; a visible countdown with Pause and Stop.
+  which the maker handles by hand); at most 600 pages per run (200 at first; raised to 600 by the maker on
+  2026-10-19 for a 546-page NYC + New Jersey run); a visible countdown with Pause and Stop.
   Implemented by `tools/link-opener/open_links.py --queue` and Add → Harvest (`docs/HARVEST.md`).
 
 ### Forbidden (hard boundary — do not implement even if asked casually)

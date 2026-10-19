@@ -69,9 +69,10 @@ def test_batches_are_capped_at_five_and_pages_get_a_minimum_dwell():
 
 
 def test_the_timed_queue_is_bounded_and_there_is_no_other_unattended_mode():
-    """DATA_COLLECTION_NORTH_STAR §6 as amended 2026-10-14: a queue the maker starts, >= 5 s a page,
-    at most 200 pages a run, slowing down (never speeding up) on failures. Nothing else runs alone."""
-    assert tool.QUEUE_CAP == 200 and tool.MIN_DWELL == 5 and tool.MAX_PACE == 60
+    """DATA_COLLECTION_NORTH_STAR §6 as amended 2026-10-14 (and the cap on 2026-10-19): a queue the
+    maker starts, >= 5 s a page, at most 600 pages a run, slowing down (never speeding up) on failures.
+    Nothing else runs alone."""
+    assert tool.QUEUE_CAP == 600 and tool.MIN_DWELL == 5 and tool.MAX_PACE == 60
     import sys
     real = sys.argv
     try:
@@ -322,11 +323,13 @@ def _fake_hub(dataset="NYC + NJ under $2000 · Oct 2026", token="tok"):
             self._ok(f"<span class=chip>DATASET {dataset}</span>".encode("utf-8"), "text/html; charset=utf-8")
 
         def do_POST(self):
+            body = self.rfile.read(int(self.headers["Content-Length"]))   # read first: no reset race
             if self.headers.get("X-Nest-Token") != token:
                 self.send_response(401)
+                self.send_header("Content-Length", "0")
                 self.end_headers()
                 return
-            got.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
+            got.append(json.loads(body))
             self._ok(json.dumps({"ok": True, "added": 1, "enriched": 0, "database": dataset}).encode(),
                      "application/json")
 
@@ -393,3 +396,16 @@ def test_replay_refuses_a_wrong_dataset_or_token_and_honours_a_list(tmp_path, mo
     assert _replay(str(arch), "--to", url, "--token-env", "HUBTOK", "--from-list", str(lst)) == 0
     assert [g["url"] for g in got] == ["https://streeteasy.com/rental/77"]
     srv.shutdown()
+
+
+def test_skipping_neighborhoods(client):
+    rows = [{"neighborhood": "Bayonne"}, {"neighborhood": "fort lee"}, {"neighborhood": "Union City"},
+            {"neighborhood": None}]
+    kept, skipped = tool.skip_by_neighborhood(rows, "Bayonne, Fort Lee")
+    assert skipped == 2 and [r["neighborhood"] for r in kept] == ["Union City", None]
+    assert tool.skip_by_neighborhood(rows, "")[1] == 0
+    j = client.get("/harvest/preview", params={"mode": "listings", "max_rent": "2000",
+                                                "skip_neighborhoods": " Bayonne ,Fort Lee,, "}).json()
+    assert '--skip-neighborhoods "Bayonne, Fort Lee"' in j["command"] or \
+        "--skip-neighborhoods 'Bayonne, Fort Lee'" in j["command"]
+    assert 'name="skip_neighborhoods"' in client.get("/harvest").text
