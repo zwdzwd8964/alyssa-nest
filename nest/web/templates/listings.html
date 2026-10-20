@@ -135,7 +135,7 @@
       {% set l = row.listing %}{% set s = row.score %}
       {% set ba = l.attributes.get('baths') %}
       {% set ptype = l.attributes.get('property_type') %}
-      <article class="lcard {{ 'blocked' if s and s.blocked else '' }} {{ 'fossil' if l.status == 'rejected' else '' }}">
+      <article class="lcard {{ 'blocked' if s and s.blocked else '' }} {{ 'fossil' if l.status in ('rejected', 'off_market', 'replaced') else '' }}">
         <div class="lmedia">
           {% if row.photos %}
           <div class="carousel" data-n="{{ row.photos|length }}" data-preview="v2">
@@ -165,6 +165,7 @@
           {% if l.attributes.get('featured') %}<span class="lbadge feat">Featured</span>{% endif %}
           {% if l.is_no_fee is true %}<span class="lbadge nofee">No&nbsp;fee</span>{% endif %}
           {% if row.fold %}<span class="lbadge fold">&#9636;&nbsp;{{ row.fold.n }}</span>{% endif %}
+          {% if l.status in ('off_market', 'replaced') %}<span class="lbadge shelf">{{ 'Off market' if l.status == 'off_market' else 'Listed again' }}</span>{% endif %}
           <span class="lfit">{{ m.fit_pill(s) }}</span>
         </div>
         <div class="lbody">

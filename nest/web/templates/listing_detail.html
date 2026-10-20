@@ -39,6 +39,21 @@
       <div class="detail-score">{{ m.fit_pill(score, 'detail') }}</div>
     </div>
   </header>
+  {% if shelved %}{% set mv = shelved.move %}
+  {# Tidy: why this listing rests on the Off market shelf; nothing was deleted. #}
+  <div class="banner shelved">
+    On the <a href="/off-market">Off market</a> shelf{% if mv %}: {{ mv.why }}{% if mv.kind == 'replaced' and mv.keeper_id %}
+      <a href="/listings/{{ mv.keeper_id }}">See the newer listing #{{ mv.keeper_id }}</a>.{% endif %}
+      <span class="fine">Moved {{ (mv.at or '')[:10] }}, {{ 'automatically' if mv.by == 'sweep' else 'by the maker' }}.</span>{% else %}.{% endif %}
+    It no longer shows in the list, the map or Top Picks; nothing about it was deleted.
+    {% if is_admin %}
+    <form method="post" action="/duplicates/restore" class="inline-form">
+      <input type="hidden" name="listing" value="{{ listing.id }}"><input type="hidden" name="next" value="/listings/{{ listing.id }}">
+      <button class="btn tiny ghost" type="submit">Put back on the list</button>
+    </form>
+    {% endif %}
+  </div>
+  {% endif %}
 
   {% if photos %}
   <section class="gallery" data-n="{{ photos|length }}" tabindex="0" aria-label="Listing photos">

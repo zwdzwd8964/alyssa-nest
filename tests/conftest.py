@@ -68,6 +68,12 @@ from nest.enrichment import note_jobs  # noqa: E402
 
 note_jobs.AUTO_START = False
 
+# Tidy: no scheduler thread in a test (the app's lifespan would start one); tests call
+# ``tidy.sweep`` / ``tidy.tick`` themselves.
+from nest import tidy  # noqa: E402
+
+tidy.AUTO_START = False
+
 
 @pytest.fixture(autouse=True)
 def _no_note_job_left_running():

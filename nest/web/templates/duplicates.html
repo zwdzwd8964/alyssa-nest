@@ -1,58 +1,196 @@
 {% extends "base.html" %}
 {% import "_macros.html" as m %}
-{% block title %}Duplicates{% endblock %}
+{% block title %}Duplicates &amp; off market{% endblock %}
 {% block content %}
-{# G16: the evidence a person weighs before merging or dismissing — one row per listing. #}
-{% macro evidence_table(rows) %}
+{# Tidy (2026-10-20): the duplicate review and the off-market sweep on one page. The sweep moves the
+   strong cases by itself; what waits for the maker is one form of tick boxes with two buttons. #}
+{% macro evidence_table(rows, labels=none) %}
 <table class="dupevidence">
-  <thead><tr><th>Listing</th><th>Unit</th><th>Rent</th><th>Beds</th><th>Baths</th><th>Sq ft</th><th>Broker</th><th>Seen</th><th>StreetEasy ID</th></tr></thead>
+  <thead><tr>{% if labels %}<th></th>{% endif %}<th>Listing</th><th>Unit</th><th>Rent</th><th>Beds</th><th>Baths</th><th>Sq ft</th><th>Photos</th><th>Description</th><th>Broker</th><th>Posted</th><th>Seen</th><th>StreetEasy ID</th></tr></thead>
   <tbody>
   {% for r in rows %}{% set e = r.evidence %}
-    <tr><td><a href="/listings/{{ r.listing.id }}">#{{ r.listing.id }}</a></td><td>{{ e.unit }}</td>
+    <tr>{% if labels %}<th>{{ labels[loop.index0] }}</th>{% endif %}<td><a href="/listings/{{ r.listing.id }}">#{{ r.listing.id }}</a></td><td>{{ e.unit }}</td>
       <td>{{ e.rent|money if e.rent and e.rent > 0 else '?' }}</td><td>{{ '%g'|format(e.beds) if e.beds is not none else '?' }}</td>
       <td>{{ '%g'|format(e.baths) if e.baths is not none else '?' }}</td><td>{{ e.sqft or '?' }}</td>
-      <td>{{ e.broker or '?' }}</td><td>{{ e.seen or '?' }}</td><td>{{ e.se_id or '?' }}</td></tr>
+      <td>{{ e.photos }}</td><td>{{ 'yes' if e.described else 'none' }}</td>
+      <td>{{ e.broker or '?' }}</td><td class="nowrap">{{ e.posted or '?' }}</td><td>{{ e.seen or '?' }}</td><td>{{ e.se_id or '?' }}</td></tr>
   {% endfor %}
   </tbody>
 </table>
 {% endmacro %}
+{% macro lref(l) -%}
+<a href="/listings/{{ l.id }}">{{ l.address or l.title or ('listing ' ~ l.id) }}</a> <span class="muted">#{{ l.id }}</span>
+{%- if l.rent and l.rent > 0 %} · {{ l.rent|money }}{% endif %}
+{%- if l.neighborhood %} · {{ l.neighborhood }}{% endif %}
+{%- if l.url %} · <a href="{{ l.url }}" target="_blank" rel="noopener">StreetEasy &#8599;</a>{% endif %}
+{%- endmacro %}
+{% macro when(ts) %}{{ (ts or '')[:16]|replace('T', ' ') }} UTC{% endmacro %}
+{# A one-line fit for the proposal rows (the full pill is on the listing page). #}
+{% macro mini_fit(score) -%}
+{%- if score is none %}<span class="tfit none">not scored</span>
+{%- else %}{% set tier = 'blocked' if score.blocked else score.metrics.get('confidence', 'thin') %}
+<span class="tfit fit-{{ tier }}" title="{{ score.total }} fit · {{ score.metrics.get('known_dims', 0) }} of {{ score.metrics.get('active_dims', 9) or 9 }} factors known">{{ score.total }}{% if score.blocked %} · deal-breaker{% elif tier == 'thin' %} · thin{% endif %}</span>
+{%- endif %}
+{%- endmacro %}
 
 <section class="page-head">
-  <h1>Duplicate review</h1>
-  <p class="sub">Detection is deliberately loose (better to over-flag than miss one); what we dare to <em>collapse</em> is
-    confidence-gated. Only two things fold on their own: two rows with the same StreetEasy listing ID (one ad),
-    and the same unit number in one building (one apartment — the newest listing leads, older values become
-    its history). Everything else is only flagged, with the evidence side by side, and a person decides.
-    Nothing is ever hidden, and a known fee or red flag is never dropped. Over {{ n_active }} active listings.</p>
-  {# G15.3: confirm / split / merge / dismiss are the maker's calls (their POSTs are locked).
-     A logged-out viewer still sees every group, member, conflict and pair — only the buttons
-     are replaced by this one quiet line. #}
+  <h1>Duplicates &amp; off market</h1>
+  <p class="sub">Nest tidies the list by itself after every Harvest run and once a day. It reads only this
+    database and never opens StreetEasy. Two things move a listing to the <a href="/off-market">Off market</a>
+    shelf: StreetEasy's own history says it left the market, or the apartment was listed again (a newer listing
+    of it, and the two were never on the market at the same time). Two ads of one apartment that are live
+    together stay one folded card on the list. Strong cases move by themselves. Everything else waits here for you: anything Alyssa liked, saved or
+    marked undecided, and any older listing that still holds something the newer one lacks. Nothing is
+    deleted, every move is written to <a href="/memory">Memory</a>, and anything can be put back.</p>
   {% if not is_admin %}
-  <p class="fine"><a href="{{ login_href }}">Log in</a> to confirm, split, merge or dismiss these.</p>
+  <p class="fine"><a href="{{ login_href }}">Log in</a> to confirm, split, merge or dismiss these, and to sweep,
+    apply, keep or put listings back.</p>
+  {% endif %}
+</section>
+
+{% if busy %}<div class="banner blocked">Another sweep or batch was running, so nothing was done. Try again in a moment.</div>{% endif %}
+{% if undone %}<div class="banner ok">Sweep undone: {{ done.restored or 0 }} put back on the list{% if done.reshelved %}, {{ done.reshelved }} back on the Off market shelf{% endif %}.</div>
+{% elif done.restored is not none %}<div class="banner ok">{{ done.restored }} put back on the list.</div>{% endif %}
+{% if done.applied is not none %}<div class="banner ok">{{ done.applied }} applied.</div>{% endif %}
+{% if done.kept is not none %}<div class="banner ok">{{ done.kept }} kept as they are; the same evidence will not ask again.</div>{% endif %}
+{% if done.skipped %}<div class="banner warnb">{{ done.skipped }} skipped: they changed since the page was loaded.</div>{% endif %}
+{% if swept_row %}<div class="banner ok">{{ swept_row.summary }}</div>{% endif %}
+
+<section class="panel tidyhead">
+  <div class="tidystats">
+    <div class="tstat{% if v.n_proposals %} hot{% endif %}"><b>{{ v.n_proposals }}</b><span>wait for you</span></div>
+    <div class="tstat"><b>{{ v.upcoming|length + v.upcoming_back|length }}</b><span>for the next sweep</span></div>
+    <div class="tstat"><b><a href="/off-market">{{ v.n_shelf }}</a></b><span>on the Off market shelf</span></div>
+    <div class="tstat"><b>{{ v.folds|length }}</b><span>folded groups</span></div>
+    <div class="tstat"><b>{{ v.n_active }}</b><span>listings on the list</span></div>
+  </div>
+  <div class="tidysched">
+    {% set last = v.sweeps[0] if v.sweeps else none %}
+    {% if last %}
+      <p>Last sweep {{ when(last.at) }}: {{ last.summary }}</p>
+    {% else %}<p>No sweep has run on this dataset yet.</p>{% endif %}
+    <p class="fine">{% if v.scheduler %}The schedule is on: a sweep follows every Harvest run that ends{% if v.next_daily_at %}, and the next daily sweep is due around {{ when(v.next_daily_at) }}{% else %}, and the first daily sweep is due within minutes{% endif %}.
+      {% else %}The schedule is not running in this server, so sweeps happen only when someone presses the button.{% endif %}</p>
+    {% if is_admin %}
+    <form method="post" action="/duplicates/sweep" class="inline-form">
+      <input type="hidden" name="next" value="/duplicates">
+      <button class="btn" type="submit">Sweep now</button>
+    </form>
+    {% endif %}
+  </div>
+</section>
+
+{% if v.upcoming or v.upcoming_back %}
+<section class="panel">
+  <h3>The next sweep will do this <small>— strong evidence; nothing has moved yet</small></h3>
+  <ul class="tidylist plain">
+    {% for mv in v.upcoming %}
+    <li><span class="tag {{ 'off' if mv.kind == 'off_market' else 'rep' }}">{{ 'left the market' if mv.kind == 'off_market' else 'listed again' }}</span>
+      <a href="/listings/{{ mv.listing_id }}">#{{ mv.listing_id }}</a> — {{ mv.why }}</li>
+    {% endfor %}
+    {% for mv in v.upcoming_back %}
+    <li><span class="tag back">back on the market</span> <a href="/listings/{{ mv.listing_id }}">#{{ mv.listing_id }}</a> — {{ mv.why }}</li>
+    {% endfor %}
+  </ul>
+  <p class="hint">At the next sweep each of these goes to the Off market shelf (or back to the list), is written to Memory, and can be put back.{% if is_admin %} Press <b>Sweep now</b> above to do it now.{% endif %}</p>
+</section>
+{% endif %}
+
+{% set groups = [
+  ('off_market', 'Left the market, but Alyssa reacted to it', 'StreetEasy says it left the market. She marked it, so a person decides.', 'Apply: moves to Off market', 'Keep: stays listed'),
+  ('replaced', 'Listed again, but the older listing waits', 'One apartment listed again. The older listing has something the newer one lacks, or Nest cannot tell whether the two were live together.', 'Apply: the older one moves to Off market (still readable there)', 'Keep: both stay listed'),
+  ('duplicate', 'Possible duplicates', 'Maybe one apartment, maybe twin units. Flagged, never folded on its own.', 'Apply: the same place, merged (the newer leads)', 'Keep: not the same, kept apart for good'),
+  ('back', 'Back on the market?', 'Moved to the shelf by hand, and the evidence is gone now.', 'Apply: back on the list', 'Keep: stays on the shelf'),
+] %}
+{# Tick boxes and the two batch buttons join ONE empty form through form="tidybatch", so each row
+   can also carry its own one-click forms (never nested). Only the maker gets any form here. #}
+{% macro quick(key, do, label, cls='link') -%}
+<form method="post" action="/duplicates/batch" class="inline-form quick">
+  <input type="hidden" name="p" value="{{ key }}"><input type="hidden" name="do" value="{{ do }}">
+  <input type="hidden" name="next" value="/duplicates"><button class="{{ cls }}" type="submit">{{ label }}</button>
+</form>
+{%- endmacro %}
+{% macro pair_forms(a, b) -%}
+<form method="post" action="/duplicates/merge" class="inline-form quick">
+  <input type="hidden" name="a" value="{{ a }}"><input type="hidden" name="b" value="{{ b }}">
+  <input type="hidden" name="next" value="/duplicates"><button class="btn tiny ghost" type="submit">merge — same place</button>
+</form>
+<form method="post" action="/duplicates/dismiss" class="inline-form quick">
+  <input type="hidden" name="a" value="{{ a }}"><input type="hidden" name="b" value="{{ b }}">
+  <input type="hidden" name="next" value="/duplicates"><button class="link" type="submit">dismiss — not the same</button>
+</form>
+{%- endmacro %}
+<section class="panel">
+  <h3>Waiting for you <small>— {{ v.n_proposals }}; tick them, then apply or keep</small></h3>
+  {% if not v.n_proposals %}
+    <p class="hint">Nothing waits for a person right now.</p>
+  {% else %}
+    {% if is_admin %}
+    <form id="tidybatch" method="post" action="/duplicates/batch"><input type="hidden" name="next" value="/duplicates"></form>
+    {% endif %}
+    {% for kind, title, note, apply_means, keep_means in groups %}{% set items = v.proposals[kind] %}
+    {% if items %}
+    <div class="tidygroup" data-kind="{{ kind }}">
+      <h4>{% if is_admin %}<label class="selall"><input type="checkbox" data-all="{{ kind }}"> {% endif %}{{ title }} <small>({{ items|length }})</small>{% if is_admin %}</label>{% endif %}</h4>
+      <p class="hint">{{ note }} <b>{{ apply_means }}</b> · <b>{{ keep_means }}</b></p>
+      <ul class="tidylist">
+        {% for it in items %}
+        <li class="tidyitem">
+          {% if is_admin %}<input type="checkbox" name="p" value="{{ it.key }}" form="tidybatch" data-kind="{{ kind }}" aria-label="select #{{ it.listing_id }}">{% endif %}
+          <div class="tbody">
+            {% if kind == 'replaced' %}
+              <div>{{ mini_fit(it.a.score) }} {{ lref(it.a.listing) }} <span class="muted">(older)</span></div>
+              <div class="vsline">listed again as {{ mini_fit(it.b.score) }} {{ lref(it.b.listing) }} <span class="muted">(newer)</span></div>
+            {% elif kind == 'duplicate' %}
+              <div>{{ mini_fit(it.a.score) }} {{ lref(it.a.listing) }}</div>
+              <div class="vsline">↔ {{ mini_fit(it.b.score) }} {{ lref(it.b.listing) }}</div>
+            {% else %}
+              <div>{{ mini_fit(it.a.score) }} {{ lref(it.a.listing) }}
+                <span class="status s-{{ it.a.listing.status }}">{{ it.a.listing.status }}</span></div>
+            {% endif %}
+            <div class="reason">{{ it.why }}</div>
+            {% if it.guards %}<div class="waits">Waits because: {{ it.guards|join('; ') }}.</div>{% endif %}
+            {% if kind == 'replaced' %}{{ evidence_table([it.b, it.a], ['newer', 'older']) }}
+            {% elif kind == 'duplicate' %}{{ evidence_table([it.a, it.b]) }}{% endif %}
+            {% if is_admin %}
+            <div class="dupctl">
+              {% if kind == 'duplicate' %}{{ pair_forms(it.pair[0], it.pair[1]) }}
+              {% else %}{{ quick(it.key, 'apply', apply_means.split(': ', 1)[1], 'btn tiny ghost') }} {{ quick(it.key, 'keep', keep_means.split(': ', 1)[1]) }}{% endif %}
+            </div>
+            {% endif %}
+          </div>
+        </li>
+        {% endfor %}
+      </ul>
+    </div>
+    {% endif %}
+    {% endfor %}
+    {% if is_admin %}
+    <div class="tidybar">
+      <button class="btn" type="submit" form="tidybatch" name="do" value="apply">Apply the ticked ones</button>
+      <button class="btn ghost" type="submit" form="tidybatch" name="do" value="keep">Keep the ticked ones as they are</button>
+      <span class="hint">Every choice is written to Memory and can be undone.</span>
+    </div>
+    {% endif %}
   {% endif %}
 </section>
 
 <section class="panel">
   <h3>Folded groups <small>— one ad (same listing ID) or one apartment (same unit number); newest first</small></h3>
-  {% if not groups %}
+  {% if not v.folds %}
     <p class="hint">No folded groups. (That's the honest outcome when the data is thin or units differ —
       a fold needs the same listing ID or a positive unit match.)</p>
   {% else %}
   <ul class="dupgroups">
-    {% for g in groups %}
+    {% for g in v.folds %}
     <li class="dupgroup">
       <div class="dghead">&#9636; {{ g.members|length }} listings folded into one card{% if g.reasons %} — {{ g.reasons[0] }}{% endif %}</div>
+      {% for mv in g.upcoming %}<div class="tidynote">The next sweep moves #{{ mv.listing_id }} to Off market: {{ mv.why }}</div>{% endfor %}
+      {% for mv in g.waiting %}<div class="tidynote">#{{ mv.listing_id }} waits for you above: {{ mv.guards|join('; ') }}.</div>{% endfor %}
       {% for c in g.conflicts %}{{ m.dup_note(c) }}{% endfor %}
       {{ evidence_table(g.members) }}
       <ul class="dupmembers">
-        {% for mm in g.members %}
-        <li>{{ m.fit_pill(mm.score) }}
-          <a href="/listings/{{ mm.listing.id }}">{{ mm.listing.address or mm.listing.title or ('listing ' ~ mm.listing.id) }}</a>
-          {% if mm.listing.rent and mm.listing.rent > 0 %} · {{ mm.listing.rent|money }}{% endif %}
-          {% if mm.listing.neighborhood %} · {{ mm.listing.neighborhood }}{% endif %}
-          {% if mm.listing.url %} · <a href="{{ mm.listing.url }}" target="_blank" rel="noopener">source &#8599;</a>{% endif %}
-        </li>
-        {% endfor %}
+        {% for mm in g.members %}<li>{{ mini_fit(mm.score) }} {{ lref(mm.listing) }}</li>{% endfor %}
       </ul>
       {% if is_admin %}
       <div class="dupctl">
@@ -72,41 +210,95 @@
   {% endif %}
 </section>
 
-{% macro suggestion_list(items, title, note, is_admin) %}
-<section class="panel">
-  <h3>{{ title }} <small>— {{ note }}</small></h3>
-  {% if not items %}
+<details class="panel tidyfold"{% if v.weak and v.weak|length <= 5 %} open{% endif %}>
+  <summary><h3>Weak matches <small>— {{ v.weak|length }}; the same building and size, little else. Kept separate.</small></h3></summary>
+  {% if not v.weak %}
     <p class="hint">None.</p>
   {% else %}
-  <ul class="dupsuggestions">
-    {% for s in items %}
-    <li class="dupsuggestion">
-      <div class="reason">{{ s.reasons|join('; ') }}</div>
-      <div class="pair">
-        <span>{{ m.fit_pill(s.a.score) }} <a href="/listings/{{ s.a.listing.id }}">{{ s.a.listing.address or ('listing ' ~ s.a.listing.id) }}</a>{% if s.a.listing.rent and s.a.listing.rent > 0 %} · {{ s.a.listing.rent|money }}{% endif %}</span>
-        <span class="vs">↔</span>
-        <span>{{ m.fit_pill(s.b.score) }} <a href="/listings/{{ s.b.listing.id }}">{{ s.b.listing.address or ('listing ' ~ s.b.listing.id) }}</a>{% if s.b.listing.rent and s.b.listing.rent > 0 %} · {{ s.b.listing.rent|money }}{% endif %}</span>
+  {% if is_admin %}
+  <form id="tidyweak" method="post" action="/duplicates/batch"><input type="hidden" name="next" value="/duplicates"></form>
+  {% endif %}
+  <ul class="tidylist">
+    {% for w in v.weak %}
+    <li class="tidyitem">
+      {% if is_admin %}<input type="checkbox" name="p" value="{{ w.key }}" form="tidyweak" data-kind="weak" aria-label="select pair">{% endif %}
+      <div class="tbody">
+        <div>{{ lref(w.a.listing) }} <span class="vs">↔</span> {{ lref(w.b.listing) }}</div>
+        <div class="reason">{{ w.reasons|join('; ') }}</div>
+        {% if is_admin %}<div class="dupctl">{{ pair_forms(w.a.listing.id, w.b.listing.id) }}</div>{% endif %}
       </div>
-      {{ evidence_table([s.a, s.b]) }}
-      {% if is_admin %}
-      <div class="dupctl">
-        <form method="post" action="/duplicates/merge" style="display:inline">
-          <input type="hidden" name="a" value="{{ s.a.listing.id }}"><input type="hidden" name="b" value="{{ s.b.listing.id }}">
-          <button class="btn ghost" type="submit">merge — same place</button>
-        </form>
-        <form method="post" action="/duplicates/dismiss" style="display:inline">
-          <input type="hidden" name="a" value="{{ s.a.listing.id }}"><input type="hidden" name="b" value="{{ s.b.listing.id }}">
-          <button class="link" type="submit">dismiss — not the same</button>
-        </form>
-      </div>
-      {% endif %}
     </li>
+    {% endfor %}
+  </ul>
+  {% if is_admin %}
+  <div class="tidybar">
+    <label class="selall"><input type="checkbox" data-all="weak"> all</label>
+    <button class="btn ghost" type="submit" form="tidyweak" name="do" value="keep">Not the same — keep the ticked pairs apart</button>
+  </div>
+  {% endif %}
+  {% endif %}
+</details>
+
+<details class="panel tidyfold">
+  <summary><h3>Checked and judged different <small>— {{ v.different|length }}; a different unit, size or place. Nothing to do.</small></h3></summary>
+  {% if not v.different %}<p class="hint">None.</p>{% else %}
+  <ul class="tidylist plain compact">
+    {% for d in v.different %}
+    <li><a href="/listings/{{ d.a.id }}">#{{ d.a.id }}</a> {{ d.a.address or '' }} <span class="vs">↔</span>
+      <a href="/listings/{{ d.b.id }}">#{{ d.b.id }}</a> <span class="muted">— {{ d.reasons|join('; ') }}</span></li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+</details>
+
+<section class="panel">
+  <h3>Recent moves <small>— the latest {{ v.recent|length }}; all of them are in Memory</small></h3>
+  {% if not v.recent %}
+    <p class="hint">Nothing has moved yet.</p>
+  {% else %}
+  <table class="tidytable">
+    <thead><tr><th>When</th><th>Listing</th><th>What happened</th><th>By</th><th></th></tr></thead>
+    <tbody>
+    {% for mv in v.recent %}
+      <tr><td class="nowrap">{{ when(mv.at) }}</td>
+        <td><a href="/listings/{{ mv.listing_id }}">#{{ mv.listing_id }}</a> {{ mv.listing.address or '' }}</td>
+        <td>{% if mv.action == 'retire' %}To Off market{% if mv.kind == 'replaced' %} (listed again as <a href="/listings/{{ mv.keeper_id }}">#{{ mv.keeper_id }}</a>){% endif %}: {{ mv.why }}
+          {% else %}Back on the list: {{ mv.why }}{% endif %}</td>
+        <td>{{ 'automatic' if mv.by == 'sweep' else 'the maker' }}</td>
+        <td>{% if is_admin and mv.on_shelf %}
+          <form method="post" action="/duplicates/restore" class="inline-form">
+            <input type="hidden" name="listing" value="{{ mv.listing_id }}"><input type="hidden" name="next" value="/duplicates">
+            <button class="link" type="submit">put back</button>
+          </form>{% endif %}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+  {% if v.sweeps %}
+  <h4 class="tidysub">Sweeps</h4>
+  <ul class="tidylist plain compact">
+    {% for s in v.sweeps %}
+    <li>{{ when(s.at) }} · {{ s.summary }}
+      {% if is_admin and s.undoable %}
+      <form method="post" action="/duplicates/undo" class="inline-form">
+        <input type="hidden" name="sweep" value="{{ s.sweep_id }}"><input type="hidden" name="next" value="/duplicates">
+        <button class="link" type="submit">undo this sweep ({{ s.undoable }} of its moves still stand)</button>
+      </form>{% endif %}</li>
     {% endfor %}
   </ul>
   {% endif %}
 </section>
-{% endmacro %}
 
-{{ suggestion_list(medium, "Possible duplicates", "maybe twin units, a cross-post or a relist — flagged, never folded; you decide", is_admin) }}
-{{ suggestion_list(low, "Weak matches", "a different fact, different rents at the same time, or same building + beds only — kept separate", is_admin) }}
+<script>
+/* Tidy: a group's "select all" box ticks every box of that group. */
+(function () {
+  document.querySelectorAll('input[data-all]').forEach(function (all) {
+    all.addEventListener('change', function () {
+      document.querySelectorAll('input[name="p"][data-kind="' + all.getAttribute('data-all') + '"]').forEach(function (b) {
+        b.checked = all.checked;
+      });
+    });
+  });
+})();
+</script>
 {% endblock %}

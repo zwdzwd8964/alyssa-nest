@@ -156,7 +156,7 @@ def compute_dedup(repo: Repository) -> dict:
     res = dedup.cluster(active, dismissed_pairs=repo.dismissed_pairs(),
                         confirmed_pairs=repo.confirmed_pairs(), facts=facts)
     return {"active": active, "folds": res["folds"], "suggestions": res["suggestions"],
-            "facts": facts}
+            "distinct": res.get("distinct", []), "facts": facts}
 
 
 def ranked_grouped(repo: Repository, statuses=None, filters=None) -> list:

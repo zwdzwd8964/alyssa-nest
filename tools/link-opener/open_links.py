@@ -756,12 +756,16 @@ def observed_after(db_path: Path, mark: int, kind: str) -> list[dict]:
 
 def stored_listings(db_path: Path) -> list[dict]:
     """Every listing already in the database that has its own StreetEasy page and was not
-    rejected, oldest first (the candidates of a --listings-only run)."""
+    rejected or moved to the Off market shelf (left the market, or replaced by a newer listing
+    of the same apartment), oldest first (the candidates of a --listings-only run). A listing that
+    left the market and comes back shows up in a search run, and Nest's next tidy sweep puts it back
+    (or asks the maker); one shelved as listed again comes back only by the maker's hand."""
     con = _ro(db_path)
     con.row_factory = sqlite3.Row
     try:
         cols = {r[1] for r in con.execute("PRAGMA table_info(listings)")}
-        not_rejected = " AND COALESCE(status, '') <> 'rejected'" if "status" in cols else ""
+        not_rejected = (" AND COALESCE(status, '') NOT IN ('rejected', 'off_market', 'replaced')"
+                        if "status" in cols else "")
         rows = con.execute(
             "SELECT id AS listing_id, url, address, neighborhood, unit_type, bedrooms, rent FROM listings "
             "WHERE url LIKE 'http%'" + not_rejected + " ORDER BY id").fetchall()

@@ -359,7 +359,8 @@ def cluster(listings, dismissed_pairs=(), confirmed_pairs=(), facts=None):
     """Bucket ``listings`` by signature, judge every in-bucket pair, and return::
 
         {"folds": [[id, ...], ...],                    # fold connected components
-         "suggestions": [(id_a, id_b, level, reasons)]}  # medium/low, flag-only
+         "suggestions": [(id_a, id_b, level, reasons)],  # medium/low, flag-only
+         "distinct": [(id_a, id_b), ...]}               # low pairs judged known-different
 
     A pair in ``dismissed_pairs`` (frozenset({id_a, id_b})) is skipped entirely — a
     rejected pair is never re-suggested or re-folded (I7). A pair in
@@ -480,7 +481,10 @@ def cluster(listings, dismissed_pairs=(), confirmed_pairs=(), facts=None):
         if lst.id in parent:
             groups.setdefault(find(lst.id), []).append(lst.id)
     folds = [sorted(gids) for gids in groups.values() if len(gids) > 1]
-    return {"folds": folds, "suggestions": suggestions}
+    # Tidy: the pairs judged known-different (a different unit, size, place) — the review page
+    # lists them apart from the weak matches, since nothing about them waits for a person.
+    return {"folds": folds, "suggestions": suggestions,
+            "distinct": sorted(tuple(sorted(p)) for p in distinct)}
 
 
 # --- union (generalizes services._merge_enrich across a cluster) --------------

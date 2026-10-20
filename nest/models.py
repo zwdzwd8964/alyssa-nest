@@ -15,7 +15,10 @@ from typing import Any, Optional
 # ---------------------------------------------------------------------------
 # A rejected listing becomes a "fossil" (status == "rejected") but is never
 # deleted, because conditions change and a place may become relevant again.
-LISTING_STATUSES = ("active", "liked", "saved", "undecided", "rejected")
+LISTING_STATUSES = ("active", "liked", "saved", "undecided", "rejected", "off_market", "replaced")
+# Tidy (2026-10-20): a listing that left the market, or that a newer listing of the same apartment
+# replaced, rests on the Off market shelf. A status, never a delete (I6); nest/tidy.py moves it.
+RETIRED_STATUSES = ("off_market", "replaced")
 FEEDBACK_KINDS = ("like", "save", "undecided", "reject")
 PREFERENCE_TIERS = ("must", "nice", "deal_breaker")
 # G6 Alyssa->maker suggestion triage. 'archived' is a STATUS, never a delete (I6).

@@ -77,6 +77,8 @@ PER_DATABASE_SETTINGS = frozenset({
     "note_evidence_daily_cap", "note_evidence_auto_count",
     "dataset_uid", "sync_not_before", "sync_hub_dataset_uid", "sync_hub_dataset_label",
     "sync_hub_paused", "sync_cursors",
+    # Tidy: this database's own sweep times (when it was last swept, which Harvest run it followed).
+    "tidy_state",
 })
 # Tables whose ids appear in page URLs and forms (listings, notes to the maker, photos):
 # their sequences are kept disjoint across datasets (``align_sequences``).
@@ -449,8 +451,9 @@ def stats(path) -> dict:
         conn = open_readonly(p)
         try:
             out["listings"] = conn.execute("SELECT COUNT(*) FROM listings").fetchone()[0]
-            out["active_listings"] = conn.execute(
-                "SELECT COUNT(*) FROM listings WHERE status <> 'rejected'").fetchone()[0]
+            out["active_listings"] = conn.execute(       # rejected and shelved (Tidy) are not on the list
+                "SELECT COUNT(*) FROM listings WHERE status NOT IN ('rejected', 'off_market', 'replaced')"
+            ).fetchone()[0]
             cols = {r[1] for r in conn.execute("PRAGMA table_info(listings)")}
             seen = "COALESCE(last_seen_at, created_at)" if "last_seen_at" in cols else "created_at"
             first = "COALESCE(first_seen_at, created_at)" if "first_seen_at" in cols else "created_at"

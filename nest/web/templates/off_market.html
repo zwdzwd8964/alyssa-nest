@@ -1,0 +1,56 @@
+{% extends "base.html" %}
+{% import "_macros.html" as m %}
+{% block title %}Off market{% endblock %}
+{% block content %}
+{# Tidy (2026-10-20): the shelf. Everyone can read it; putting a listing back is the maker's. #}
+{% macro when(ts) %}{{ (ts or '')[:10] }}{% endmacro %}
+{% macro shelf_cards(rows, empty) %}
+  {% if not rows %}
+    <p class="empty">{{ empty }}</p>
+  {% else %}
+  <div class="cards">
+  {% for row in rows %}{% set l = row.listing %}{% set mv = row.move %}
+    <article class="card fossil shelfcard">
+      <div class="card-top">{{ m.fit_pill(row.score) }}</div>
+      <h2><a href="/listings/{{ l.id }}">{{ l.title or l.address or ('listing ' ~ l.id) }}</a></h2>
+      <p class="meta">{{ l.neighborhood }}{% if l.rent and l.rent > 0 %} · {{ l.rent|money }}/mo{% endif %}</p>
+      {% if mv %}
+        <p class="fossil-why">{{ mv.why }}{% if mv.kind == 'replaced' and mv.keeper_id %}
+          <a href="/listings/{{ mv.keeper_id }}">See the newer listing</a>.{% endif %}</p>
+        <p class="fine">Moved {{ when(mv.at) }}, {{ 'automatically' if mv.by == 'sweep' else 'by the maker' }}{% if mv.prior_status and mv.prior_status != 'active' %} · was {{ mv.prior_status }}{% endif %}</p>
+      {% else %}
+        <p class="fossil-why">Moved here before the reasons were recorded.</p>
+      {% endif %}
+      {% if l.url %}<p class="fine"><a href="{{ l.url }}" target="_blank" rel="noopener">StreetEasy &#8599;</a></p>{% endif %}
+      {% if is_admin %}
+      <form method="post" action="/duplicates/restore">
+        <input type="hidden" name="listing" value="{{ l.id }}"><input type="hidden" name="next" value="/off-market">
+        <button class="btn ghost" type="submit">Put back on the list</button>
+      </form>
+      {% endif %}
+    </article>
+  {% endfor %}
+  </div>
+  {% endif %}
+{% endmacro %}
+
+<section class="page-head">
+  <h1>Off market</h1>
+  <p class="sub">Places that left the market, or older listings of an apartment that was listed again. They
+    stay here with the reason. Nothing is deleted, but they no longer show in the list, the map or Top Picks.
+    <a href="/?status=all">All places</a> still shows everything.</p>
+  {% if restored is not none %}<div class="banner ok">{{ restored }} put back on the list.</div>{% endif %}
+  {% if not is_admin %}<p class="fine"><a href="{{ login_href }}">Log in</a> to put a place back.</p>{% endif %}
+</section>
+
+<section class="shelfsection">
+  <h3>Left the market <small>— {{ shelf.off_market|length }}; StreetEasy's own history says so. If StreetEasy
+    shows one on the market again, the next sweep puts it back (or asks the maker, if the maker moved it).</small></h3>
+  {{ shelf_cards(shelf.off_market, "None yet. Places StreetEasy shows as rented or gone will rest here.") }}
+</section>
+<section class="shelfsection">
+  <h3>Listed again <small>— {{ shelf.replaced|length }}; an older listing of an apartment that is listed again
+    under a newer one. These come back only when the maker puts them back.</small></h3>
+  {{ shelf_cards(shelf.replaced, "None yet. Older listings of an apartment that was listed again rest here.") }}
+</section>
+{% endblock %}

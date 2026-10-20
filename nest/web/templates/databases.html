@@ -57,7 +57,7 @@
           </div>
           {% endif %}
         </td>
-        <td>{% if not d.exists %}<span class="dsmissing">missing</span>{% elif d.unreadable %}<span class="dsmissing">unreadable</span>{% else %}{{ d.active_listings }}{% if d.listings != d.active_listings %} <span class="fine">({{ d.listings }} with rejected)</span>{% endif %}{% endif %}</td>
+        <td>{% if not d.exists %}<span class="dsmissing">missing</span>{% elif d.unreadable %}<span class="dsmissing">unreadable</span>{% else %}{{ d.active_listings }}{% if d.listings != d.active_listings %} <span class="fine">({{ d.listings }} with rejected and off market)</span>{% endif %}{% endif %}</td>
         <td class="dsopt">{{ (d.last_seen or '')[:10] or '—' }}</td>
         <td class="dsopt">{{ (d.created_at or '')[:10] or '—' }}</td>
         <td class="dsopt">{{ (d.size_mb ~ ' MB') if d.size_mb is not none else '—' }}</td>

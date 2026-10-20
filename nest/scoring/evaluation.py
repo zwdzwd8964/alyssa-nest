@@ -28,11 +28,20 @@ NEGATIVE_STATUSES = ("rejected",)
 
 
 def _labelled(repo):
+    from .. import tidy
+
     pos, neg = [], []
-    for listing in repo.list_listings():
-        if listing.status in POSITIVE_STATUSES:
+    listings = repo.list_listings()
+    # Tidy: a listing on the Off market shelf keeps the reaction it had before it was moved.
+    moved = tidy.last_moves(repo, [l.id for l in listings if l.status in tidy.RETIRED])
+    for listing in listings:
+        status = listing.status
+        if status in tidy.RETIRED:
+            mv = moved.get(listing.id) or {}
+            status = mv.get("prior_status") if mv.get("action") == "retire" else status
+        if status in POSITIVE_STATUSES:
             pos.append(listing)
-        elif listing.status in NEGATIVE_STATUSES:
+        elif status in NEGATIVE_STATUSES:
             neg.append(listing)
     return pos, neg
 

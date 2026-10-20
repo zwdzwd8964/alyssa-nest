@@ -2,8 +2,8 @@
 
 The Human's decision (2026-09-29): Nest is public on Railway, so lock ONLY the maker's
 tools (everything under /develop and /dev, the hub /export feed, the capture ingest and
-its endpoint setting, the search API keys, paid discovery, the dedup actions, and the Harvest
-runner under /harvest) behind
+its endpoint setting, the search API keys, paid discovery, the dedup and tidy actions, and the
+Harvest runner under /harvest) behind
 ONE shared token. Alyssa's everyday pages stay login-free: the list, map, top picks,
 compare, a listing and its feedback, intake, preferences, "Tell the maker", Fossils and
 Memory (I3 — she must always be able to audit what Nest sent out).
@@ -92,6 +92,7 @@ ROUTE_POLICY = {
     ("GET", "/suggestions/new"): PUBLIC,
     ("POST", "/suggestions"): PUBLIC,
     ("GET", "/duplicates"): PUBLIC,              # the review page; the actions are locked below
+    ("GET", "/off-market"): PUBLIC,              # Tidy: the Off market shelf (putting one back is locked)
     ("GET", "/fossils"): PUBLIC,
     ("GET", "/memory"): PUBLIC,                  # I3: Alyssa can always audit outbound calls
     ("POST", "/develop/inbox/{sid}/ack"): PUBLIC,   # her "got it" on the shipped ribbon on /
@@ -113,6 +114,11 @@ ROUTE_POLICY = {
     ("POST", "/duplicates/merge"): ADMIN,
     ("POST", "/duplicates/split"): ADMIN,
     ("POST", "/duplicates/confirm"): ADMIN,
+    # Tidy: the sweep, the batch apply / keep, putting listings back, undoing a sweep.
+    ("POST", "/duplicates/sweep"): ADMIN,
+    ("POST", "/duplicates/batch"): ADMIN,
+    ("POST", "/duplicates/restore"): ADMIN,
+    ("POST", "/duplicates/undo"): ADMIN,
     ("GET", "/develop/inbox"): ADMIN,
     ("POST", "/develop/inbox/{sid}/status"): ADMIN,
     ("POST", "/develop/inbox/{sid}/ship"): ADMIN,
@@ -178,6 +184,8 @@ def classify(method: str, path: str) -> str:
     if _under(path, "/dev") or _under(path, "/harvest"):
         return ADMIN
     if path in ("/export", "/search/keys", "/capture/endpoint") or path in _DUP_ACTIONS or path in _API_DOCS:
+        return ADMIN
+    if m == "POST" and _under(path, "/duplicates"):   # Tidy: every duplicate / shelf action
         return ADMIN
     if path in _DATASET_ADMIN:
         return ADMIN

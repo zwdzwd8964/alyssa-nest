@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import secrets
 import sqlite3
 import time
@@ -63,7 +64,15 @@ async def lifespan(app: FastAPI):
         logging.getLogger("nest").exception("G18 startup step failed")
     # G17: the active dataset's identity, and its ids kept above every other dataset's.
     databases.startup()
+    # Tidy: the sweep after each Harvest run and once a day (local reads only, never StreetEasy).
+    from .. import tidy
+    try:
+        tidy.start_scheduler()
+    except Exception:
+        import logging
+        logging.getLogger("nest").exception("tidy scheduler failed to start")
     yield
+    tidy.stop_scheduler()
 
 
 app = FastAPI(title=f"{APP_NAME} — apartment finder for Alyssa", lifespan=lifespan)
@@ -346,7 +355,7 @@ _GROUP_PREFIXES = [
     ("develop", ("/duplicates", "/fossils", "/memory", "/develop")),
     ("add", ("/capture", "/search", "/import", "/intake", "/harvest")),
     ("preferences", ("/preferences",)),
-    ("places", ("/", "/map", "/compare", "/listings")),
+    ("places", ("/", "/map", "/compare", "/listings", "/off-market")),
 ]
 
 
@@ -373,12 +382,21 @@ def _nav_context(request: Request) -> dict:
             inbox_new = repo().count_suggestions("new")
         except Exception:
             inbox_new = 0
+    shelf_n = None                                   # Tidy: the Off market tab's count (Places only)
+    if group == "places":
+        try:
+            from .. import tidy
+            shelf_n = tidy.retired_count(repo())
+        except Exception:
+            shelf_n = None
     qs = request.url.query
     return {
         "nav_groups": NAV_GROUPS,
         "active_group": group,
         "active_page": ("list" if path == "/" else "map" if path.startswith("/map")
-                        else "top" if path.startswith("/top-picks") else ""),
+                        else "top" if path.startswith("/top-picks")
+                        else "shelf" if path.startswith("/off-market") else ""),
+        "shelf_n": shelf_n,
         "lens_qs": ("?" + qs) if qs else "",
         "tell_from": path,
         "inbox_new": inbox_new,
@@ -756,54 +774,104 @@ def _int(value):
 
 
 # ---------------------------------------------------------------------------
-# Deduplication review (G4 Track A)
+# Duplicates & off market (G4 Track A review; Tidy 2026-10-20: the sweep, proposals, the shelf)
 # ---------------------------------------------------------------------------
+_HEX12 = re.compile(r"^[0-9a-f]{12}$")
+_PROPOSAL_KEY = re.compile(r"^(off:\d+:[0-9A-Za-z_\-]*:[a-z_]+|rep:\d+>\d+|dup:\d+-\d+|weak:\d+-\d+|back:\d+:\d+:\d*)$")
+
+
+def _keys(form):
+    return [k for k in (str(x) for x in form.getlist("p")) if _PROPOSAL_KEY.match(k)][:500]
+
+
+def _tidy_back(form, **counts):
+    """Back to the page with what happened (numbers and a sweep id only, never free text)."""
+    q = urlencode({k: v for k, v in counts.items() if v not in (None, "")})
+    nxt = auth.safe_next(form.get("next"), "/duplicates")
+    return RedirectResponse(nxt + (("&" if "?" in nxt else "?") + q if q else ""), status_code=303)
+
+
 @app.get("/duplicates", response_class=HTMLResponse)
 def duplicates(request: Request):
-    from ..domain import dedup
+    from .. import tidy
 
     r = repo()
-    info = services.compute_dedup(r)
-    by_id = {l.id: l for l in info["active"]}
-    scores = {l.id: r.latest_score(l.id) for l in info["active"]}
-    facts = info.get("facts") or {}
-
-    def evidence(l):
-        """G16: the facts a person compares before merging or dismissing a pair."""
-        f = facts.get(l.id) or {}
-        attrs = l.attributes or {}
-        unit = dedup.unit_token(l) or ("" if f.get("provisional") else (f.get("unit_number") or ""))
-        first, last = (f.get("first_seen") or "")[:10], (f.get("last_seen") or "")[:10]
-        return {"unit": unit or "none", "rent": l.rent, "beds": l.bedrooms, "baths": attrs.get("baths"),
-                "sqft": l.sqft, "broker": attrs.get("listed_by") or "", "se_id": f.get("se_id") or "",
-                "seen": first if first == last else f"{first} to {last}", "locality": f.get("locality") or ""}
-
-    groups = []
-    for fold in info["folds"]:
-        present = sorted((by_id[i] for i in fold if i in by_id),
-                         key=lambda x: services.recency_key(facts, x), reverse=True)
-        if len(present) < 2:
-            continue
-        _, conflicts = dedup.union_view(present)
-        reasons = dedup.dup_confidence(present[0], present[1], fa=facts.get(present[0].id),
-                                       fb=facts.get(present[1].id))[1]
-        groups.append({
-            "group_id": f"dg-{min(x.id for x in present)}",
-            "members": [{"listing": x, "score": scores.get(x.id), "evidence": evidence(x)} for x in present],
-            "conflicts": conflicts, "reasons": reasons,
-        })
-
-    buckets = {"medium": [], "low": []}
-    for a, b, level, reasons in info["suggestions"]:
-        if a in by_id and b in by_id:
-            buckets.setdefault(level, []).append({
-                "a": {"listing": by_id[a], "score": scores.get(a), "evidence": evidence(by_id[a])},
-                "b": {"listing": by_id[b], "score": scores.get(b), "evidence": evidence(by_id[b])},
-                "reasons": reasons,
-            })
+    view = tidy.review(r)
+    qp = request.query_params
+    swept = qp.get("swept") or ""
+    swept_row = None
+    if _HEX12.match(swept):
+        swept_row = next((s for s in view["sweeps"] if s.get("sweep_id") == swept), None)
+    done = {k: _int(qp.get(k)) for k in ("applied", "kept", "restored", "reshelved", "skipped")}
     return templates.TemplateResponse(request, "duplicates.html", _ctx(
-        request, groups=groups, medium=buckets["medium"], low=buckets["low"],
-        n_active=len(info["active"]),
+        request, v=view, swept_row=swept_row, done=done, busy=qp.get("busy") == "1",
+        undone=qp.get("undone") == "1",
+    ))
+
+
+@app.post("/duplicates/sweep")
+async def dup_sweep(request: Request):
+    from .. import tidy
+    form = await request.form()
+    res = await run_in_threadpool(tidy.sweep, repo(), "the maker's button")
+    if res is None:
+        return _tidy_back(form, busy=1)
+    return _tidy_back(form, swept=res["sweep_id"])
+
+
+@app.post("/duplicates/batch")
+async def dup_batch(request: Request):
+    """The ticked proposals: ``do=apply`` (move, merge, put back) or ``do=keep`` (leave as is).
+    One form with two buttons named ``do``: a ``formaction`` would skip the page's dataset stamp."""
+    from .. import tidy
+    form = await request.form()
+    keys = _keys(form)
+    if form.get("do") == "keep":
+        res = await run_in_threadpool(tidy.keep, repo(), keys)
+        if res is None:
+            return _tidy_back(form, busy=1)
+        return _tidy_back(form, kept=res["kept"], skipped=res["skipped"] or None)
+    res = await run_in_threadpool(tidy.apply, repo(), keys)
+    if res is None:
+        return _tidy_back(form, busy=1)
+    return _tidy_back(form, applied=res["applied"], skipped=res["skipped"] or None,
+                      swept=res["sweep"]["sweep_id"])
+
+
+@app.post("/duplicates/restore")
+async def dup_restore(request: Request):
+    from .. import tidy
+    form = await request.form()
+    ids = [i for i in (_int(x) for x in form.getlist("listing")) if i][:500]
+    res = await run_in_threadpool(tidy.restore, repo(), ids)
+    if res is None:
+        return _tidy_back(form, busy=1)
+    return _tidy_back(form, restored=res["restored"], skipped=res["skipped"] or None)
+
+
+@app.post("/duplicates/undo")
+async def dup_undo(request: Request):
+    from .. import tidy
+    form = await request.form()
+    sid = str(form.get("sweep") or "")
+    if not _HEX12.match(sid):
+        return _tidy_back(form)
+    res = await run_in_threadpool(tidy.undo_sweep, repo(), sid)
+    if res is None:
+        return _tidy_back(form, busy=1)
+    return _tidy_back(form, restored=res["restored"], reshelved=res["reshelved"] or None, undone=1)
+
+
+@app.get("/off-market", response_class=HTMLResponse)
+def off_market(request: Request):
+    """Tidy: the Off market shelf — listings that left the market or that a newer listing of the
+    same apartment replaced. Readable by everyone; putting one back is the maker's (locked)."""
+    from .. import tidy
+
+    r = repo()
+    return templates.TemplateResponse(request, "off_market.html", _ctx(
+        request, shelf=tidy.shelf(r), restored=_int(request.query_params.get("restored")),
+        labels=tidy.OFF_EVENTS,
     ))
 
 
@@ -822,6 +890,10 @@ async def dup_merge(request: Request):
     a, b = _int(form.get("a")), _int(form.get("b"))
     if a and b:
         services.dedup_action(repo(), "merge", pair=(a, b))
+        # Tidy: a merge is followed by a sweep, exactly as the page's batch Apply does, so an older
+        # listing of an apartment listed again leaves the list in the same click.
+        from .. import tidy
+        await run_in_threadpool(tidy.sweep, repo(), "after the maker's changes")
     return RedirectResponse(auth.safe_next(form.get("next"), "/duplicates"), status_code=303)
 
 
@@ -1102,7 +1174,17 @@ def listing_detail(request: Request, listing_id: int, fb: str = "", fx: str = ""
         view=view if view in DETAIL_VIEWS else DETAIL_VIEWS[0],   # G19: the initial view
         fee_tags=_chips.fee_tags(listing, score),                 # G19 (Q11): a fee's quiet source tag
         geo=services.detail_map(settings, listing),               # G19 (§3.2): "Where it is" (no log here)
+        shelved=_shelved(r, listing),                             # Tidy: why it is on the Off market shelf
     ))
+
+
+def _shelved(r, listing):
+    """Tidy: the move that put this listing on the Off market shelf (None when it is not there)."""
+    from .. import tidy
+    if listing.status not in tidy.RETIRED:
+        return None
+    mv = tidy.last_moves(r, [listing.id]).get(listing.id)
+    return {"status": listing.status, "move": mv if (mv or {}).get("action") == "retire" else None}
 
 
 @app.post("/listings/{listing_id}/map-session")

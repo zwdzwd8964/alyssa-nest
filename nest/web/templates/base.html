@@ -55,6 +55,11 @@
           <span class="lensdot">·</span>
           <a class="lensbtn{% if active_page == 'top' %} on{% endif %}" href="/top-picks">
             <span aria-hidden="true">&#11088;</span> Top Picks</a>
+          <span class="lensdot">·</span>
+          {# Tidy: the Off market shelf — listings that left the market or were listed again. #}
+          <a class="lensbtn{% if active_page == 'shelf' %} on{% endif %}" href="/off-market"
+             title="Places that left the market, or that a newer listing of the same apartment replaced">
+            Off market{% if shelf_n %} <b>{{ shelf_n }}</b>{% endif %}</a>
         </div>
         <button id="cmpAction" class="compareact" type="submit" form="cmp" disabled>Compare</button>
       {% elif active_group == 'add' %}
