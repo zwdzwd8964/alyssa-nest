@@ -280,9 +280,12 @@ class Repository:
                             "last_seen": r["last_seen_at"]}
         return out
 
-    def update_listing(self, listing: Listing) -> None:
+    def update_listing(self, listing: Listing, write_status: bool = True) -> None:
         """Overwrite a stored listing's columns by id (used to persist an
-        enrichment merge). Tri-state fee columns store NULL for unknown."""
+        enrichment merge). Tri-state fee columns store NULL for unknown.
+
+        ``write_status=False`` leaves the status column alone: an enrichment write holds a copy
+        read earlier, and must not undo a status that changed meanwhile (her like, a tidy move)."""
         conn = self._conn()
         try:
             conn.execute(
@@ -292,7 +295,7 @@ class Repository:
                     is_no_fee=?, tenant_broker_fee=?, tenant_hired_broker=?, is_rent_stabilized=?,
                     floor=?, walkup_or_elevator=?, laundry=?, nearest_subway=?, subway_lines=?,
                     security_deposit=?, application_fee=?, utilities_included=?, lease_length_months=?,
-                    source=?, url=?, notes=?, attributes=?, status=?
+                    source=?, url=?, notes=?, attributes=?, status=COALESCE(?, status)
                 WHERE id=?
                 """,
                 (
@@ -304,7 +307,7 @@ class Repository:
                     listing.nearest_subway, listing.subway_lines, listing.security_deposit,
                     listing.application_fee, listing.utilities_included, listing.lease_length_months,
                     listing.source, listing.url, listing.notes,
-                    json.dumps(listing.attributes), listing.status, listing.id,
+                    json.dumps(listing.attributes), listing.status if write_status else None, listing.id,
                 ),
             )
             conn.commit()

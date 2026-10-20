@@ -465,7 +465,7 @@ def ingest_capture(repo: Repository, url, title, kind, html) -> dict:
             merged, changed, changes, _ = _merge_capture(
                 existing, fields, newest_wins=not own, rent_locked=locked)
             if changed:
-                repo.update_listing(merged)
+                repo.update_listing(merged, write_status=False)   # a capture never moves the status
                 score_and_store(repo, merged, config=config, log=False)
                 enriched += 1
             lid, held = existing.id, merged.rent
@@ -1099,7 +1099,7 @@ def enrich_listing_llm(repo, listing, settings=None, force=False) -> dict:
     attrs["llm_features"] = bundle                            # inspectable provenance (I5)
     attrs["_llm_text_hash"] = thash
     listing.attributes = attrs
-    repo.update_listing(listing)
+    repo.update_listing(listing, write_status=False)
     return {"status": "extracted", "extracted": len(features)}
 
 
@@ -1140,7 +1140,7 @@ def backfill_rentstab(repo) -> dict:
             continue
         attrs["rentstab_building_signal"] = sig
         listing.attributes = attrs
-        repo.update_listing(listing)
+        repo.update_listing(listing, write_status=False)
         tally["matched"] += 1
     return tally
 
