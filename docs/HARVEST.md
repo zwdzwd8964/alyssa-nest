@@ -91,6 +91,28 @@ click-through page `links.html`) and `open` (walk any URL list, a batch per clic
 **Prerequisites:** local Nest running (`docs/OPERATIONS.md`), the capture extension installed in a
 Chrome profile with its endpoint set to the local Nest (`http://127.0.0.1:8964/capture`).
 
+### Into the hub: replaying a local harvest
+
+A harvest runs on the maker's computer (it needs Chrome), but Alyssa uses the Railway hub. To get a
+local harvest there without copying or merging database files:
+
+1. Start the local Nest with `NEST_CAPTURE_ARCHIVE_DIR=<repo>/data/link-opener/capture-archive`
+   *before* the harvest: every captured page is then also kept whole (`nest/capture_archive.py`).
+2. Harvest as usual. Make a list of the listing pages to send (e.g. those detail-captured in this
+   run, minus places you left out).
+3. Back up the hub's active dataset (`railway volume … files download`, then `PRAGMA
+   integrity_check` — downloads have come back truncated before).
+4. Replay through the hub's own `/capture`:
+   `open_links.py replay <archive> --to https://<hub>/capture --from-list <list> --token-env
+   NEST_HUB_TOKEN --expect-dataset "<hub dataset label>"`. It refuses unless the hub shows that
+   dataset, stops if a page lands elsewhere, and paces itself under the hub's rate limit. The hub
+   ingests each page with its own code and ids, so its users' feedback is never touched.
+5. Check the hub (counts, integrity of a fresh download, a few pages).
+
+2026-10-19: NYC + New Jersey riverside, 415 listing pages replayed, 0 failed — the hub went from
+139 to 553 listings. Reading the archive is slow on Windows (the antivirus scans each ~1.5 MB file
+when it is opened), so the index reads only each file's first bytes.
+
 ## 5. Lessons that cost something
 
 - **Chrome profile.** `chrome.exe <url>` opens in the *last-used* profile, which may not have the

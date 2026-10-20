@@ -1075,18 +1075,37 @@ def cmd_harvest(args) -> int:
 # those pages through another Nest's own /capture (the hub) lets that Nest ingest them with its own
 # code and ids -- no database file is copied or merged. This sends nothing to StreetEasy.
 
+_ARCHIVE_URL = re.compile(r'^\{"url":\s*"((?:[^"\\]|\\.)*)"')
+
+
+def _archived_url(f: Path) -> str:
+    """The page URL of one archived capture, read from the file's first bytes (the archive writes
+    "url" first), so indexing never loads the page bodies."""
+    try:
+        with f.open("r", encoding="utf-8") as fh:
+            head = fh.read(4096)
+    except OSError:
+        return ""
+    m = _ARCHIVE_URL.match(head)
+    return json.loads(f'"{m.group(1)}"') if m else ""
+
+
 def archived_pages(folder: Path) -> dict:
-    """The newest archived capture per page URL (query and trailing slash stripped)."""
+    """The newest archived capture file per page URL (query and trailing slash stripped)."""
     latest = {}
     for f in sorted(folder.glob("*.json")):          # names start with a UTC timestamp: oldest first
-        try:
-            d = json.loads(f.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            continue
-        u = (d.get("url") or "").split("?")[0].rstrip("/")
-        if u and d.get("html"):
-            latest[u] = d
+        u = _archived_url(f).split("?")[0].rstrip("/")
+        if u:
+            latest[u] = f
     return latest
+
+
+def _load_capture(f: Path):
+    try:
+        d = json.loads(f.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return d if d.get("url") and d.get("html") else None
 
 
 def _hub_shows_dataset(capture_url: str, label: str, token: str) -> bool:
@@ -1132,7 +1151,12 @@ def cmd_replay(args) -> int:
             return 1
     pace = max(0.6, args.pace)                         # a Nest takes 120 captures a minute per address
     sent = added = enriched = failed = 0
-    for k, (u, d) in enumerate(chosen, 1):
+    for k, (u, f) in enumerate(chosen, 1):
+        d = _load_capture(f)
+        if d is None:
+            failed += 1
+            print(f"[{k}/{len(chosen)}] unreadable archive file {f.name}  {u}", flush=True)
+            continue
         body = json.dumps({"url": d["url"], "title": d.get("title", ""), "kind": d.get("kind", "auto"),
                            "html": d["html"]}).encode("utf-8")
         req = urllib.request.Request(args.to, data=body, method="POST", headers={
