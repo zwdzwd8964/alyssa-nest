@@ -76,7 +76,7 @@ def cmd_build_pilot(a):
                                       "ORDER BY position, id", (int(lid),)):
                 media.append((int(lid), int(mid)))
         contexts = {mid: why.get(lid, "") for lid, mid in media}
-        items = ll.build_items(con, media, "pilot", SURVIVOR, image_dirs=[a.images], gold=_gold(a.gold),
+        items = ll.build_items(con, media, "pilot", SURVIVOR, image_dirs=a.images, gold=_gold(a.gold),
                                contexts=contexts)
     finally:
         con.close()
@@ -201,7 +201,7 @@ def cmd_build_sample(a):
     media = _sample(a.sample)
     con = _ro(a.db)
     try:
-        items = ll.build_items(con, media, "active", SURVIVOR)
+        items = ll.build_items(con, media, "active", SURVIVOR, image_dirs=a.images or [])
     finally:
         con.close()
     path = ll.write_manifest(a.out, "active", items)
@@ -248,7 +248,8 @@ def main(argv=None):
     s = sub.add_parser("build-pilot")
     s.add_argument("--db", required=True)
     s.add_argument("--pilot", required=True)
-    s.add_argument("--images", required=True)
+    s.add_argument("--images", required=True, action="append",
+                   help="a folder of m<media_id>.webp files; repeat it, the first folder holding a photo wins")
     s.add_argument("--gold")
     s.add_argument("--out", required=True)
     s.set_defaults(fn=cmd_build_pilot)
@@ -266,6 +267,7 @@ def main(argv=None):
     s.add_argument("--confirm", action="store_true")
     s.set_defaults(fn=cmd_read_sample)
     s = sub.add_parser("build-sample")
+    s.add_argument("--images", action="append", help="as for build-pilot (e.g. the high-resolution folder first)")
     s.add_argument("--db", required=True)
     s.add_argument("--sample", required=True)
     s.add_argument("--out", required=True)
