@@ -2937,7 +2937,13 @@ async def photo_lab_save(request: Request):
         seconds = float(form.get("seconds") or "")
     except ValueError:
         seconds = None
-    _ll.save_label(d, item, human, seconds, shown=_ll.shown_label(item, _ll.latest_claude(d).get(key)))
+    # record as 'shown' the pre-fill this page displayed, not a newer one written while it was open (r3 C4)
+    shown_at = (form.get("shown_at") or "").strip()
+    claude_rec = next((r for r in reversed(_ll.claude_history(d)) if r["key"] == key and r.get("labeled_at") == shown_at),
+                      None) if shown_at else None
+    if claude_rec is None and not shown_at:
+        claude_rec = None if (form.get("shown_none") or "") == "1" else _ll.latest_claude(d).get(key)
+    _ll.save_label(d, item, human, seconds, shown=_ll.shown_label(item, claude_rec))
     labels[key] = True
     back = "/develop/photo-lab/item?" + urlencode({"key": key, "batch": batch})
     if form.get("go") == "stay":
@@ -2982,7 +2988,9 @@ def photo_lab_agreement(request: Request):
     if d is not None and _dr.latest_readings(d):
         view = _dr.View(d)
         truth = _dr.truth_agreement(d, view)
-        deep = {"tally": _dr.tally(d, view), "revealed": _dr.revealed(d), "truth_hidden": truth.pop("hidden", 0),
+        counts = {k: truth.pop(k, 0) for k in ("hidden", "not_compared", "over_prefill")}
+        deep = {"tally": _dr.tally(d, view), "revealed": _dr.revealed(d), "truth_hidden": counts["hidden"],
+                "truth_not_compared": counts["not_compared"], "truth_over_prefill": counts["over_prefill"],
                 "truth": truth, "spend": _dr.spend(d), "photos": len(view.readings),
                 "hidden": _dr.unrevealed_pairs(d, view)}
     return _lab_render(request, d, mode="agreement", lab=str(d) if d else None,

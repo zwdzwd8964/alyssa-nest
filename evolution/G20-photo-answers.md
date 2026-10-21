@@ -430,8 +430,10 @@ marks a class or rooms they kept from the pre-fill as such; labels with judgment
 listing the Human labeled is read without the handbook's worked readings (section 5 paraphrases their labels).
 
 The spending cap counts what it cannot see: a call that fails without an answer is charged its worst case (a
-request the API refuses, 4xx, costs nothing), the clients never retry on their own, a listing starts only with
-room for two turns, the next input is estimated with the previous output, and a resumed run starts from what
+request the API refuses, or one never sent, costs nothing), the clients never retry on their own, a zoom round
+is paid only with room for the submission after it (otherwise the round submits at once: GPT is forced to;
+Claude, which cannot be forced, is told to and needs room for one more call), the next input is estimated with
+the previous output, every submission is logged the moment it arrives, and a resumed run starts from what
 it already cost. The spending table shows the known estimate and, apart, the worst case of calls whose cost is
 unknown. A submission is kept whatever ends the conversation (the best one seen, with what it lacks: status
 `kept_incomplete`), a cut-off one is sent back as cut off, and the raw submission is written first.
@@ -627,6 +629,16 @@ and why; git history keeps every earlier wording (I6). This section records the 
   reading; a reveal names a pair any of whose readings was shown named, and a pair written after it is shuffled
   anew; reading ids are opaque; the agreement table names no model on photos still hidden and uses one cut-off
   per photo; a refused save keeps what the Human had touched.
+
+- **Review round 3 of the deep reader** (Workflow, 3 lenses, 3 skeptics per finding, 57 agents): **18 findings
+  confirmed, all rated low by the skeptics; all fixed** with tests (deep reader 61 tests; all G20 + access suites
+  231 pass). A read-only audit of the real import found every label under the photo its pack showed, all 631
+  zooms on the right photo, era codes kept and no failing reading imported; its one loss, long bases and cues cut
+  at 500 characters, is fixed (2000) and the 47 readings are imported again whole. Also: a reading alone at a
+  reveal is blind once its pair forms; the agreement compares only photos both models finished in a revealed
+  pair and leaves out labels made over one model's own pre-fill (they count against that model only); a save
+  records the pre-fill the page showed; every submission is logged on arrival (a killed run loses nothing);
+  stamps are strictly increasing (the Windows clock ticks every ~15 ms); a re-pack moves old readings aside.
 
 ### Fossil record (NORTH_STAR §6)
 

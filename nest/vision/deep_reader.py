@@ -112,8 +112,11 @@ def handbook_text(worked=True) -> str:
     if not worked:
         cut = text.find("## 5.")
         text = text[:cut] if cut >= 0 else text
-        # sections 2 and 4 quote the Human's descriptions as examples (in parentheses, in quotes): left out too
-        text = re.sub(r'\s*\([^()]*"[^()]*\)', "", text)
+        # section 4 quotes the Human's descriptions as examples (in parentheses, in quotes) and section 2 one of
+        # their photos: left out too. Only there: section 1's rule "(only presence counts as "present"; ...)" stays
+        four = text.find("## 4.")
+        if four >= 0:
+            text = text[:four] + re.sub(r'\s*\([^()]*"[^()]*\)', "", text[four:])
         text = text.replace(" (a bathroom squeezed into two parts)", "")
     return "THE LABELING HANDBOOK\n\n" + text.strip() + "\n"
 
@@ -416,6 +419,10 @@ class AnthropicReader:
             import anthropic
 
             key = os.environ.get("NEST_ANTHROPIC_API_KEY", "").strip()
+            if not (key or os.environ.get("ANTHROPIC_API_KEY", "").strip()
+                    or os.environ.get("ANTHROPIC_AUTH_TOKEN", "").strip()):
+                # the SDK would only fail when the request is built, inside send(): stop before any send line
+                raise RuntimeError("no Anthropic credentials (NEST_ANTHROPIC_API_KEY or ANTHROPIC_API_KEY)")
             # without a Nest key the SDK resolves its own credentials (ANTHROPIC_API_KEY): the Human's choice
             # max_retries=0: an SDK retry would be a second billed attempt the cap never saw (review C3)
             self.client = anthropic.Anthropic(api_key=key, timeout=1800.0, max_retries=0) if key else \
@@ -605,10 +612,8 @@ class Budget:
 
 
 def stamp() -> str:
-    """A UTC time to the microsecond: a reveal and a reading written in the same second must still be ordered."""
-    from datetime import datetime, timezone
-
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+    """A UTC time to the microsecond, strictly increasing: a reveal and a reading are always ordered."""
+    return ll.now_stamp()
 
 
 def _append(directory, name, rec):
@@ -655,7 +660,7 @@ def to_label(item, p) -> dict:
                          "verdict": p.get("verdict"), "verdict_zh": p.get("verdict_zh")},
            "panels": p.get("panels") or [], "note": p.get("note")}
     label = ll.clean_claude_label(item, raw)
-    label["cues"] = {a.get("question"): ll._clean(a.get("cue"), 500) for a in p.get("answers") or []
+    label["cues"] = {a.get("question"): ll._clean(a.get("cue"), ll.NOTE_TEXT_MAX) for a in p.get("answers") or []
                      if isinstance(a, dict) and a.get("question") in label["answers"]}
     return label
 
@@ -666,7 +671,7 @@ def to_summary(raw) -> dict:
     out = ll.clean_listing_summary({"total_area_m2": raw.get("total_area_m2"), "area_basis": raw.get("area_basis"),
                                     "building_era": era, "finish": raw.get("finish"), "light": raw.get("light"),
                                     "verdict": raw.get("verdict"), "verdict_zh": raw.get("verdict_zh")})
-    out["era_text"] = ll._clean(raw.get("era_cue"), 500)
+    out["era_text"] = ll._clean(raw.get("era_cue"), ll.NOTE_TEXT_MAX)
     return out
 
 
@@ -726,6 +731,98 @@ def incomplete(submission, n_photos) -> list:
     return out
 
 
+def _vocab(out, where, value, allowed):
+    if isinstance(value, (list, dict)) or value not in allowed:
+        out.append("%s: %r is not one of %s" % (where, value, ", ".join(map(str, allowed))))
+
+
+def _strings(out, where, value):
+    if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+        out.append("%s must be a list of strings" % where)
+        return []
+    return value
+
+
+def _area_ok(out, where, value):
+    ok = isinstance(value, list) and (value == [] or (len(value) == 2 and all(
+        isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0 for v in value) and value[0] <= value[1]))
+    if not ok:
+        out.append("%s: area_m2 must be [] or [low, high] in square metres" % where)
+
+
+def _text_ok(out, where, value):
+    if not isinstance(value, str) or not value.strip():
+        out.append("%s is empty" % where)
+
+
+def _photo_extra(p, n) -> list:
+    """One photo's problems beyond ``photo_problems``: every value the cleaning would drop or change."""
+    out = []
+    where = "PHOTO %d" % n
+    cls = p.get("photo_class")
+    allowed = ll._rooms(cls) if isinstance(cls, str) and cls in qa.CLASSES else ()
+    rooms = _strings(out, where + " rooms", p.get("rooms"))
+    if allowed:
+        if not rooms:
+            out.append("%s: a %s photo names its room(s), one or more of %s" % (where, cls, ", ".join(allowed)))
+        for r in rooms:
+            _vocab(out, where + " room", r, allowed)
+    elif rooms:
+        out.append("%s: a %s photo has no rooms: rooms must be []" % (where, cls))
+    asked = set(ll.asked_questions(cls, [r for r in rooms if r in allowed])) if allowed or cls in qa.CLASSES else set()
+    answers = p.get("answers")
+    if not isinstance(answers, list):
+        out.append(where + ": answers must be a list")
+        answers = []
+    for a_ in answers:
+        if not isinstance(a_, dict):
+            out.append(where + ": an answer is not an object")
+            continue
+        q, v = a_.get("question"), a_.get("value")
+        if not isinstance(q, str) or q not in qa.QUESTIONS:
+            out.append("%s: %r is not a question" % (where, q))
+        elif q not in asked:
+            out.append("%s: %s is not asked for this class and these rooms: leave it out" % (where, q))
+        elif not isinstance(v, str) or (v != ll.SKIP and v not in qa.QUESTIONS[q][0]):
+            out.append("%s: %r is not an answer to %s (one of %s, or skip)" % (where, v, q, ", ".join(qa.QUESTIONS[q][0])))
+    sc = p.get("scores")
+    for dim, s_ in (sc.items() if isinstance(sc, dict) else ()):
+        _vocab(out, where + " score dimension", dim, tuple(ll.SCORE_DIMS))
+        if isinstance(s_, dict) and (isinstance(s_.get("score"), bool) or s_.get("score") not in (0, 1, 2, 3, 4, 5)):
+            out.append("%s %s: score must be an integer 0-5" % (where, dim))
+    _vocab(out, where + " era", p.get("era"), ll.ERAS)
+    _vocab(out, where + " evidence", p.get("evidence"), ll.EVIDENCE)
+    for f in _strings(out, where + " flags", p.get("flags")):
+        _vocab(out, where + " flag", f, ll.FLAGS)
+    _area_ok(out, where, p.get("area_m2"))
+    panels = p.get("panels")
+    if not isinstance(panels, list):
+        out.append(where + ": panels must be a list")
+        panels = []
+    for k, pn in enumerate(panels, 1):
+        pw = "%s panel %d" % (where, k)
+        if not isinstance(pn, dict):
+            out.append(pw + " is not an object")
+            continue
+        pc = pn.get("photo_class")
+        _vocab(out, pw + " class", pc, qa.CLASSES)
+        proom = ll._rooms(pc) if isinstance(pc, str) and pc in qa.CLASSES else ()
+        for r in _strings(out, pw + " rooms", pn.get("rooms")):
+            if r not in proom:
+                out.append("%s: %r is not a room of %s" % (pw, r, pc))
+        _area_ok(out, pw, pn.get("area_m2"))
+    for field in ("description_zh", "verdict", "verdict_zh"):
+        _text_ok(out, "%s %s" % (where, field), p.get(field))
+    return out
+
+
+def photo_check(p, n) -> list:
+    """Everything wrong with one photo's reading ([] when it can be saved exactly as written)."""
+    if not isinstance(p, dict):
+        return ["PHOTO %d is not an object" % n]
+    return photo_problems(p, n) + _photo_extra(p, n)
+
+
 def check_submission(submission, n_photos) -> list:
     """Every way a submission breaks the submit_reading schema or the lab's own rules ([] when it is clean): what
     ``incomplete`` finds, plus every value the cleaning would drop or change: a class without its rooms, a room
@@ -735,92 +832,17 @@ def check_submission(submission, n_photos) -> list:
     if not isinstance(submission, dict):
         return out
     by_n, _dupes, _bad = _photo_map(submission, n_photos)
-
-    def vocab(where, value, allowed):
-        if value not in allowed:
-            out.append("%s: %r is not one of %s" % (where, value, ", ".join(map(str, allowed))))
-
-    def strings(where, value):
-        if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
-            out.append("%s must be a list of strings" % where)
-            return []
-        return value
-
-    def area(where, value):
-        ok = isinstance(value, list) and (value == [] or (len(value) == 2 and all(
-            isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0 for v in value) and value[0] <= value[1]))
-        if not ok:
-            out.append("%s: area_m2 must be [] or [low, high] in square metres" % where)
-
-    def text(where, value):
-        if not isinstance(value, str) or not value.strip():
-            out.append("%s is empty" % where)
-
     for n, p in sorted(by_n.items()):
-        where = "PHOTO %d" % n
-        cls = p.get("photo_class")
-        allowed = ll._rooms(cls) if cls in qa.CLASSES else ()
-        rooms = strings(where + " rooms", p.get("rooms"))
-        if allowed:
-            if not rooms:
-                out.append("%s: a %s photo names its room(s), one or more of %s" % (where, cls, ", ".join(allowed)))
-            for r in rooms:
-                vocab(where + " room", r, allowed)
-        elif rooms:
-            out.append("%s: a %s photo has no rooms: rooms must be []" % (where, cls))
-        asked = set(ll.asked_questions(cls, [r for r in rooms if r in allowed])) if cls in qa.CLASSES else set()
-        answers = p.get("answers")
-        if not isinstance(answers, list):
-            out.append(where + ": answers must be a list")
-            answers = []
-        for a in answers:
-            if not isinstance(a, dict):
-                out.append(where + ": an answer is not an object")
-                continue
-            q, v = a.get("question"), a.get("value")
-            if q not in qa.QUESTIONS:
-                out.append("%s: %r is not a question" % (where, q))
-            elif q not in asked:
-                out.append("%s: %s is not asked for this class and these rooms: leave it out" % (where, q))
-            elif v != ll.SKIP and v not in qa.QUESTIONS[q][0]:
-                out.append("%s: %r is not an answer to %s (one of %s, or skip)"
-                           % (where, v, q, ", ".join(qa.QUESTIONS[q][0])))
-        sc = p.get("scores")
-        for dim, s_ in (sc.items() if isinstance(sc, dict) else ()):
-            vocab(where + " score dimension", dim, tuple(ll.SCORE_DIMS))
-            if isinstance(s_, dict) and (isinstance(s_.get("score"), bool) or s_.get("score") not in (0, 1, 2, 3, 4, 5)):
-                out.append("%s %s: score must be an integer 0-5" % (where, dim))
-        vocab(where + " era", p.get("era"), ll.ERAS)
-        vocab(where + " evidence", p.get("evidence"), ll.EVIDENCE)
-        for f in strings(where + " flags", p.get("flags")):
-            vocab(where + " flag", f, ll.FLAGS)
-        area(where, p.get("area_m2"))
-        panels = p.get("panels")
-        if not isinstance(panels, list):
-            out.append(where + ": panels must be a list")
-            panels = []
-        for k, pn in enumerate(panels, 1):
-            pw = "%s panel %d" % (where, k)
-            if not isinstance(pn, dict):
-                out.append(pw + " is not an object")
-                continue
-            vocab(pw + " class", pn.get("photo_class"), qa.CLASSES)
-            proom = ll._rooms(pn.get("photo_class")) if pn.get("photo_class") in qa.CLASSES else ()
-            for r in strings(pw + " rooms", pn.get("rooms")):
-                if r not in proom:
-                    out.append("%s: %r is not a room of %s" % (pw, r, pn.get("photo_class")))
-            area(pw, pn.get("area_m2"))
-        for field in ("description_zh", "verdict", "verdict_zh"):
-            text("%s %s" % (where, field), p.get(field))
+        out += _photo_extra(p, n)
     lst = submission.get("listing")
     if isinstance(lst, dict):
-        vocab("listing building_era", lst.get("building_era"), ll.ERAS)
-        area("listing total", lst.get("total_area_m2"))
+        _vocab(out, "listing building_era", lst.get("building_era"), ll.ERAS)
+        _area_ok(out, "listing total", lst.get("total_area_m2"))
         for k in ("finish", "light"):
             if isinstance(lst.get(k), bool) or lst.get(k) not in (0, 1, 2, 3, 4, 5):
                 out.append("listing %s must be an integer 0-5" % k)
         for k in ("verdict", "verdict_zh"):
-            text("listing " + k, lst.get(k))
+            _text_ok(out, "listing " + k, lst.get(k))
     return out
 
 
@@ -844,6 +866,8 @@ def _free_failure(e) -> bool:
     code = getattr(e, "status_code", None)
     if isinstance(code, int) and code >= 400:
         return True
+    if isinstance(e, TypeError) and "authentication" in str(e).lower():
+        return True                     # the SDK refused to build the request: nothing left the machine
     cause = e.__cause__ or e.__context__
     return type(e).__name__ == "APIConnectionError" and type(cause).__name__ in ("ConnectError", "ConnectTimeout")
 
@@ -892,6 +916,9 @@ def read_listing(directory, items, batch, listing_id, model, *, run, budget, cli
                 if budget.spent + worst + after > budget.cap and budget.spent + worst <= budget.cap:
                     final = forced = True
                     reader.force_submit()
+                    if reader.provider == "anthropic":
+                        # Claude may still zoom or answer in text: room for one more submission-sized call too
+                        budget.check(worst + worst_case(model, est_in + allowance + 5000, allowance))
             budget.check(worst)
             uid = secrets.token_hex(6)
             _append(directory, CALLS_FILE, dict(base, event="send", at=ll.now_iso(), uid=uid, round=rounds,
@@ -933,6 +960,9 @@ def read_listing(directory, items, batch, listing_id, model, *, run, budget, cli
                 cut = turn.stop == "max_tokens"
                 if cut:
                     problems = problems + ["the reading was cut off at the output limit"]
+                # the model's words are on disk the moment they arrive: a killed process loses nothing (r3 C5)
+                _append(directory, CALLS_FILE, dict(base, event="submission", at=ll.now_iso(), uid=uid,
+                                                    round=rounds - 1, problems=problems, submission=sub))
                 keep(sub, problems)
                 if not problems:
                     status = "ok"
@@ -1139,6 +1169,11 @@ class View:
         self.salt = _salt(directory)
         self.readings = latest_readings(directory)
         self.times = reveal_times(directory)
+        self.written = {}               # {(line key, model): [every time a reading of it was written]}
+        for name in (LABELS_FILE, LISTINGS_FILE):
+            for rec in _lines(directory, name):
+                if rec.get("key") and rec.get("reader"):
+                    self.written.setdefault((rec["key"], rec["reader"]), []).append(_t(rec.get("labeled_at")))
 
     def pair(self, key):
         """(pair, {"A": reading, "B": reading}, {"A": id, "B": id}) for a photo, or (None, None, None)."""
@@ -1152,19 +1187,28 @@ class View:
         return pair, recs, {side: reading_id(recs[side], self.salt) for side in "AB"}
 
     def revealed(self, recs) -> bool:
-        return is_revealed(self.directory, recs, self.times)
+        """Whether this pair is shown named: one of its readings was in a pair (the other model had a reading
+        of the same photo too) when the Human revealed. A reading alone at the reveal was never shown, so its
+        pair formed later is blind (review r2 C17, r3 C6)."""
+        recs = [r for r in recs if r]
+        models = {r.get("reader") for r in recs}
+        for r in recs:
+            at, key = _t(r.get("labeled_at")), r.get("key")
+            others = [t for m in models - {r.get("reader")} for t in self.written.get((key, m), [])]
+            for t in self.times:
+                if at <= t and any(o <= t for o in others):
+                    return True
+        return False
 
 
 def current_pair(directory, key, view=None):
     return (view or View(directory)).pair(key)
 
 
-def is_revealed(directory, recs, times=None) -> bool:
-    """A pair is revealed (shown named) once the Human revealed after ANY of its readings was written: that
-    reading was shown named. A pair whose readings are all newer than the last reveal is blind, its sides shuffled
-    anew (review C13, r2 C17)."""
-    times = reveal_times(directory) if times is None else times
-    return bool(times) and any(_t((r or {}).get("labeled_at")) <= times[-1] for r in recs)
+def is_revealed(directory, recs, view=None) -> bool:
+    """Whether a pair is shown named (see ``View.revealed``): a pair written after the reveal, or formed after it
+    around a reading that was alone then, is blind, its sides shuffled anew (review C13, r2 C17, r3 C6)."""
+    return (view or View(directory)).revealed(list(recs))
 
 
 def revealed(directory) -> bool:
@@ -1327,8 +1371,10 @@ def truth_agreement(directory, view=None) -> dict:
     compared]} for what the Human set themselves ('mine') and for pre-filled values they kept ('kept').
 
     One cut-off per photo for every model: the Human's newest label saved before ANY reading of that photo was
-    written (review C15, r2 C24). Incomplete readings are left out, and so are readings in a pair whose sides are
-    still hidden (counted in 'hidden', no names), so the table never names a blind side (review r2 C14, C19)."""
+    written (review C15, r2 C24). A photo is compared only when both models finished it and its pair is revealed,
+    so both rows cover the same photos and no blind side is named ('hidden' / 'not_compared' count the rest);
+    a label the Human made over one model's own pre-fill is left out ('over_prefill': its untouched fields would
+    count against that model only) (review r2 C14, C19, r3 C7, C8)."""
     v = view or View(directory)
     history = ll.label_history(directory)
     first = {}
@@ -1336,15 +1382,21 @@ def truth_agreement(directory, view=None) -> dict:
         if rec.get("key"):
             at = _t(rec.get("labeled_at"))
             first[rec["key"]] = min(first.get(rec["key"], at), at)
-    out = {"hidden": 0}
+    out = {"hidden": 0, "not_compared": 0, "over_prefill": 0}
     for key, by_model in v.readings.items():
         prior = label_before(history, key, first.get(key))
         human = (prior or {}).get("human")
         if not human or human.get("unusable"):
             continue
         pair, recs, _ids = v.pair(key)
-        if pair is not None and not v.revealed(recs.values()):
+        if pair is None or not all(complete(r) for r in recs.values()):
+            out["not_compared"] += 1
+            continue
+        if not v.revealed(recs.values()):
             out["hidden"] += 1
+            continue
+        if prior.get("shown_source") == "claude" and (prior.get("shown") or {}).get("model") in by_model:
+            out["over_prefill"] += 1
             continue
         for model, rec in by_model.items():
             if not complete(rec):

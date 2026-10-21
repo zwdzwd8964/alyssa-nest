@@ -164,6 +164,8 @@
   {% if deep.revealed %}
   <p class="muted">{{ t("Agreement with your labels counts only what you set yourself, in labels saved before the reading; pre-filled values you saved unchanged are counted apart, as agreement with an earlier reader.") }}
     {% if deep.truth_hidden %}{{ tf("%(n)s labeled photo(s) with hidden sides are left out until you reveal them.", n=deep.truth_hidden) }}{% endif %}
+    {% if deep.truth_not_compared %}{{ tf("%(n)s labeled photo(s) not compared: only one model finished them.", n=deep.truth_not_compared) }}{% endif %}
+    {% if deep.truth_over_prefill %}{{ tf("%(n)s labeled photo(s) left out: you labeled them over one model's own pre-fill, so the fields you changed are exactly where that model was wrong, a comparison biased against it.", n=deep.truth_over_prefill) }}{% endif %}
     {% if deep.tally.incomplete %}{{ tf("%(n)s vote(s) on a reading that did not finish are not counted.", n=deep.tally.incomplete) }}{% endif %}</p>
   <table class="agree"><tr><th>{{ t("Model") }}</th><th>{{ t("Won") }}</th><th>{{ t("Lost") }}</th><th>{{ t("Your labels compared") }}</th><th>{{ t("Class") }}</th><th>{{ t("Rooms") }}</th><th>{{ t("Answers") }}</th><th>{{ t("Pre-fill you kept (class / rooms / answers)") }}</th></tr>
     {% for m in (deep.tally.models.keys()|list + deep.truth.keys()|list)|unique|sort %}{% set w = deep.tally.models.get(m) or {} %}{% set tr = deep.truth.get(m) %}
@@ -283,6 +285,7 @@
       <br>{% if lang_mode != 'en' and ls.verdict_zh %}{{ ls.verdict_zh }}{% if lang_mode == 'both' %}<span class="te">{{ ls.verdict }}</span>{% endif %}{% else %}{{ ls.verdict }}{% endif %}
       <div class="when">{{ tf("written %(at)s", at=listing_summary_at) }}</div></div>
     {% endif %}
+    {% if (shown or {}).get('status', 'ok') != 'ok' %}<p class="lab-toast err">{{ t("This pre-fill comes from a reading that did not finish: check it with care.") }} <span class="muted">{{ (shown.problems or [])|join('; ') }}</span></p>{% endif %}
     <p class="lab-ctx">{% if claude %}{% if blind and not revealed %}{{ tf("An earlier label was written at %(at)s.", at=claude.labeled_at) }}{% else %}{{ tf("Claude labeled this photo at %(at)s (%(model)s).", at=claude.labeled_at, model=claude.model) }}{% endif %}{% endif %}
       {% if saved_at %}<br>{{ tf("You last saved it at %(at)s.", at=saved_at) }}{% endif %}</p>
     {% if item.listing.description %}<details class="small"><summary>{{ t("The listing's description") }}</summary><p>{{ item.listing.description }}</p></details>{% endif %}
@@ -301,6 +304,9 @@
     <input type="hidden" name="seconds" id="seconds" value="">
     <input type="hidden" name="touched" id="touched" value="">
     <input type="hidden" name="base" value="{{ base }}">
+    {# which pre-fill this page shows: the save records exactly that one (r3 C4) #}
+    <input type="hidden" name="shown_at" value="{{ claude.labeled_at if claude else '' }}">
+    {% if not claude %}<input type="hidden" name="shown_none" value="1">{% endif %}
 
     <fieldset>
       <legend>{{ t("What is this photo?") }}</legend>

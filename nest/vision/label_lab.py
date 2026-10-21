@@ -94,6 +94,21 @@ def now_iso():
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
 
+_LAST_STAMP = [None]
+
+
+def now_stamp():
+    """A UTC time to the microsecond, strictly increasing within this process: two pre-fills of one photo (or a
+    reading and a reveal) are always ordered, even inside one tick of the Windows clock (~15 ms) (review r3 C4)."""
+    from datetime import timedelta
+
+    now = datetime.now(timezone.utc)
+    if _LAST_STAMP[0] is not None and now <= _LAST_STAMP[0]:
+        now = _LAST_STAMP[0] + timedelta(microseconds=1)
+    _LAST_STAMP[0] = now
+    return now.strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+
+
 def confidence_word(value):
     try:
         v = float(value)
@@ -685,6 +700,7 @@ FLAG_TEXT = {"model_unit_suspect": "looks like a model / showroom unit, not the 
 SQFT_PER_M2 = 10.7639
 AREA_MAX_M2 = 500
 CLAUDE_FILE = "claude_labels.jsonl"
+NOTE_TEXT_MAX = 2000           # a score note, a cue, an area basis: long enough for a reader's whole reasoning
 
 
 def _score(v):
@@ -732,14 +748,14 @@ def clean_judgments(raw) -> dict:
     for dim in SCORE_DIMS:
         s = raw.get("scores", {}).get(dim) if isinstance(raw.get("scores"), dict) else None
         s = s if isinstance(s, dict) else {"score": s}
-        scores[dim] = {"score": _score(s.get("score")), "note": _clean(s.get("note"), 500)}
+        scores[dim] = {"score": _score(s.get("score")), "note": _clean(s.get("note"), NOTE_TEXT_MAX)}
     era = raw.get("era") if isinstance(raw.get("era"), dict) else {"value": raw.get("era")}
     area = raw.get("area_m2")
     area = area_of(area)
     return {"scores": scores,
             "era": {"value": era.get("value") if era.get("value") in ERAS else "unknown",
-                    "cue": _clean(era.get("cue"), 500)},
-            "area_m2": area, "area_sqft": sqft(area), "area_basis": _clean(raw.get("area_basis"), 500),
+                    "cue": _clean(era.get("cue"), NOTE_TEXT_MAX)},
+            "area_m2": area, "area_sqft": sqft(area), "area_basis": _clean(raw.get("area_basis"), NOTE_TEXT_MAX),
             "evidence": raw.get("evidence") if raw.get("evidence") in EVIDENCE else None,
             "flags": [f for f in FLAGS if f in (raw.get("flags") or [])],
             "verdict": _clean(raw.get("verdict"), 1000)}
@@ -841,7 +857,7 @@ def save_claude_label(directory, item, label, model, run=None) -> dict:
     directory = Path(directory)
     refuse_data_dir(directory)
     rec = {"key": item["key"], "batch": item.get("batch"), "media_id": item.get("media_id"),
-           "listing_id": item.get("listing_id"), "labeled_at": now_iso(), "labeler": "claude", "model": model,
+           "listing_id": item.get("listing_id"), "labeled_at": now_stamp(), "labeler": "claude", "model": model,
            "run": run, "label": label}
     with open(directory / CLAUDE_FILE, "a", encoding="utf-8") as fh:
         fh.write(json.dumps(rec, ensure_ascii=False, sort_keys=True) + "\n")
@@ -860,8 +876,9 @@ def clean_listing_summary(raw) -> dict:
     # a valid code is kept as given ('unknown' included); only a free phrase is read for its era (review r2 C3)
     code = era if era in ERAS else _era_code(era)
     text = raw.get("era_text") if raw.get("era_text") is not None else era
-    return {"total_area_m2": area, "total_area_sqft": sqft(area), "area_basis": _clean(raw.get("area_basis"), 500),
-            "building_era": code, "era_text": _clean(text, 500),
+    return {"total_area_m2": area, "total_area_sqft": sqft(area),
+            "area_basis": _clean(raw.get("area_basis"), NOTE_TEXT_MAX),
+            "building_era": code, "era_text": _clean(text, NOTE_TEXT_MAX),
             "finish": _score(raw.get("finish")), "light": _score(raw.get("light")),
             "verdict": _clean(raw.get("verdict"), 1500), "verdict_zh": _clean(raw.get("verdict_zh"), 1500)}
 
@@ -877,12 +894,14 @@ def _era_code(text) -> str:
     return min(hits)[1] if hits else "unknown"
 
 
-def save_claude_listing(directory, batch, listing_id, summary, model, run=None) -> dict:
+def save_claude_listing(directory, batch, listing_id, summary, model, run=None, status=None, problems=None) -> dict:
     directory = Path(directory)
     refuse_data_dir(directory)
     rec = {"key": "%s:listing:%s" % (batch, listing_id), "batch": batch, "listing_id": listing_id,
-           "labeled_at": now_iso(), "labeler": "claude", "model": model, "run": run,
+           "labeled_at": now_stamp(), "labeler": "claude", "model": model, "run": run,
            "summary": clean_listing_summary(summary)}
+    if status:
+        rec["status"], rec["problems"] = status, list(problems or [])
     with open(directory / CLAUDE_LISTINGS, "a", encoding="utf-8") as fh:
         fh.write(json.dumps(rec, ensure_ascii=False, sort_keys=True) + "\n")
     return rec
@@ -919,6 +938,7 @@ def shown_label(item, claude_rec) -> dict:
             # the label's own cue only: another reader's words are never shown as this one's (review r2 C8)
             answers[q] = {"answer": v, "cue": cues.get(q, ""), "confidence": "", "earlier": prior.get("answer")}
         return {"source": "claude", "labeled_at": claude_rec.get("labeled_at"), "model": claude_rec.get("model"),
+                "status": lab.get("status", "ok"), "problems": list(lab.get("problems") or []),
                 "photo_class": lab.get("photo_class"), "rooms": list(lab.get("rooms") or []),
                 "room": lab.get("room") or qa.NO_ROOM, "answers": answers,
                 "description": lab.get("description", ""), "description_zh": lab.get("description_zh", ""),
@@ -976,8 +996,8 @@ def claude_agreement(labels) -> dict:
     out = {"n": 0, "fields": {}, "score_gap": {}, "area": [0, 0], "rows": []}
     gaps = {}
     for key, rec in sorted(labels.items()):
-        if rec.get("shown_source") != "claude":
-            continue
+        if rec.get("shown_source") != "claude" or (rec.get("shown") or {}).get("status", "ok") != "ok":
+            continue                # a pre-fill from an unfinished reading is not Claude's whole judgment (r3 C1)
         shown, human = rec.get("shown") or {}, rec.get("human") or {}
         out["n"] += 1
         d = diff_shown(shown, human)

@@ -180,7 +180,8 @@ def test_claude_zooms_then_submits_and_the_reading_lands_in_the_lab(tmp_path):
     assert summ["total_area_m2"] == [28.0, 34.0] and summ["building_era"] == "prewar" and summ["finish"] == 3
     # every call logged when sent and when done, with an estimated cost
     calls = dr._lines(lab, dr.CALLS_FILE)
-    assert [c["event"] for c in calls] == ["send", "done", "send", "done"]
+    assert [c["event"] for c in calls] == ["send", "done", "send", "done", "submission"]
+    assert calls[-1]["submission"]["photos"][0]["photo"] == 1               # the raw words, logged on arrival
     assert calls[1]["cost_usd"] == pytest.approx((1000 * 4 + 500 * 20 + 20000 * 5) / 1e6)
 
 
@@ -323,8 +324,11 @@ def test_readings_are_scored_only_on_what_the_human_set_themselves(tmp_path):
                        "touched": ["class"], "answers": {}}}
     lab, items = _lab(tmp_path, human=human)
     sub = dict(SUBMIT, photos=[_photo(1), _photo(2, photo_class="exterior", rooms=[], answers=[]), _photo(3)])
-    fake = FakeAnthropic([([("submit_reading", sub)], "tool_use")])
-    dr.read_listing(lab, items, "t", 7, "claude-opus-5-5", run="r1", budget=dr.Budget(50), client=fake, log=_quiet)
+    for model, fake, stop in (("claude-opus-5-5", FakeAnthropic, "tool_use"), ("gpt-6-astra", FakeOpenAI, "completed")):
+        dr.read_listing(lab, items, "t", 7, model, run="r1", budget=dr.Budget(50),
+                        client=fake([([("submit_reading", sub)], stop)]), log=_quiet)
+    assert [k for k in dr.truth_agreement(lab) if k not in ("hidden", "not_compared", "over_prefill")] == []      # hidden until the reveal
+    dr.reveal(lab)
     agree = dr.truth_agreement(lab)["claude-opus-5-5"]
     assert agree["photos"] == 2
     # the Human set natural_light (the reader says bright: a miss) and the exterior's class (a hit, rooms none = [])
@@ -343,7 +347,7 @@ def test_a_label_saved_after_the_reading_is_not_ground_truth_for_it(tmp_path):
         fh.write(json.dumps({"key": "t:100", "saved_at": "2999-01-01T00:00:00Z",
                              "human": {"photo_class": "unit_room", "rooms": ["studio_main"], "touched": ["class"],
                                        "answers": {}, "description": "after"}}) + "\n")
-    assert [k for k in dr.truth_agreement(lab) if k != "hidden"] == []
+    assert [k for k in dr.truth_agreement(lab) if k not in ("hidden", "not_compared", "over_prefill")] == []
 
 
 # --- the lab page -----------------------------------------------------------------------------------------
@@ -495,23 +499,62 @@ def test_the_cap_counts_across_listings_and_a_listing_that_can_afford_one_call_s
                     log=_quiet)
     logged = sum(c["cost_usd"] for c in dr._lines(lab, dr.CALLS_FILE) if c["event"] == "done")
     assert budget.spent == pytest.approx(logged)
-    first = [c for c in dr._lines(lab, dr.CALLS_FILE) if c["event"] == "send"][0]["worst_usd"]
-    # room for one call but not for a zoom round and a submission after it: listing 8 submits at once
+    # GPT: room for one call but not for a zoom round and a submission after it: the call is forced to submit
+    two = ([("submit_reading", dict(SUBMIT, photos=[_photo(1), _photo(2)]))], "completed")
+    probe = FakeOpenAI([two])
+    dr.read_listing(lab, items, "t", 8, "gpt-6-astra", run="probe", budget=dr.Budget(50), client=probe, log=_quiet)
+    first = [c for c in dr._lines(lab, dr.CALLS_FILE) if c["event"] == "send" and c["run"] == "probe"][0]["worst_usd"]
     budget.cap = budget.spent + first * 1.2
-    two = ([("submit_reading", dict(SUBMIT, photos=[_photo(1), _photo(2)]))], "tool_use")
-    fake8 = FakeAnthropic([two])
-    out = dr.read_listing(lab, items, "t", 8, "claude-opus-5-5", run="r1", budget=budget, client=fake8, log=_quiet)
-    assert out["status"] == "ok"
-    told = fake8.requests[0]["messages"][0]["content"][-1]
-    assert told["type"] == "text" and "Do not zoom" in told["text"]
-    sends = [c for c in dr._lines(lab, dr.CALLS_FILE) if c["event"] == "send"]
-    assert sends[-1]["final"] is True
-    # no room even for one call: refused before anything is sent
-    budget.cap = budget.spent + 0.01
+    fake8 = FakeOpenAI([two])
+    out = dr.read_listing(lab, items, "t", 8, "gpt-6-astra", run="r1", budget=budget, client=fake8, log=_quiet)
+    assert out["status"] == "ok" and fake8.requests[0]["tool_choice"] == {"type": "function", "name": "submit_reading"}
+    # Claude cannot be forced: with room for one call only it does not start
+    claude_first = [c for c in dr._lines(lab, dr.CALLS_FILE) if c["event"] == "send" and c["run"] == "r1"
+                    and c["reader"] == "claude-opus-5-5"][0]["worst_usd"]
+    budget.cap = budget.spent + claude_first * 1.2
     fake9 = FakeAnthropic([one])
     with pytest.raises(dr.SpendCapReached):
         dr.read_listing(lab, items, "t", 7, "claude-opus-5-5", run="r2", budget=budget, client=fake9, log=_quiet)
     assert fake9.requests == []
+
+
+def test_a_forced_claude_round_is_told_not_to_zoom_when_two_calls_fit(tmp_path, monkeypatch):
+    lab, items = _lab(tmp_path)
+    monkeypatch.setattr(dr, "CROPS_PER_ROUND", 200)          # a zoom round's next input looks huge: force at once
+    one = ([("submit_reading", dict(SUBMIT, photos=[_photo(n) for n in (1, 2, 3)]))], "tool_use")
+    fake = FakeAnthropic([one])
+    out = dr.read_listing(lab, items, "t", 7, "claude-opus-5-5", run="r1", budget=dr.Budget(2.0), client=fake,
+                          log=_quiet)
+    assert out["status"] == "ok"
+    told = fake.requests[0]["messages"][0]["content"][-1]
+    assert told["type"] == "text" and "Do not zoom" in told["text"]
+
+
+def test_the_look_ahead_also_guards_later_zoom_rounds(tmp_path):
+    lab, items = _lab(tmp_path)
+    zoom = ("zoom", {"photo": 1, "box": [0, 0, 500, 500], "why": "floor"})
+    whole = ([("submit_reading", dict(SUBMIT, photos=[_photo(n) for n in (1, 2, 3)]))], "completed")
+    budget = dr.Budget(50)
+    real_cost = dr.cost
+
+    def cost_then_tighten(model, usage, *a):
+        c = real_cost(model, usage, *a)
+        if not getattr(cost_then_tighten, "done", False):
+            cost_then_tighten.done = True
+            budget.cap = budget.spent + c + 1.5        # after round 0: room for one more call, not two
+        return c
+
+    import nest.vision.deep_reader as mod
+    orig = mod.cost
+    mod.cost = cost_then_tighten
+    try:
+        fake = FakeOpenAI([([zoom], "completed"), whole])
+        out = dr.read_listing(lab, items, "t", 7, "gpt-6-astra", run="r1", budget=budget, client=fake, log=_quiet)
+    finally:
+        mod.cost = orig
+    sends = [c for c in dr._lines(lab, dr.CALLS_FILE) if c["event"] == "send"]
+    assert out["status"] == "ok" and sends[1]["final"] is True
+    assert fake.requests[1]["tool_choice"] == {"type": "function", "name": "submit_reading"}
 
 
 def test_the_next_worst_case_counts_the_previous_output(tmp_path):
@@ -889,10 +932,10 @@ def test_the_agreement_names_no_model_on_photos_still_hidden(tmp_path):
     lab, items = _lab(tmp_path, human=human)
     _read_both(lab, items)
     t = dr.truth_agreement(lab)
-    assert t["hidden"] == 1 and set(t) == {"hidden"}
+    assert t["hidden"] == 1 and set(t) == set(("hidden", "not_compared", "over_prefill"))
     dr.reveal(lab)
     t = dr.truth_agreement(lab)
-    assert t["hidden"] == 0 and set(t) - {"hidden"} == set(MODELS)
+    assert t["hidden"] == 0 and set(t) - set(("hidden", "not_compared", "over_prefill")) == set(MODELS)
 
 
 def test_one_cutoff_per_photo_for_every_model(tmp_path):
@@ -906,7 +949,7 @@ def test_one_cutoff_per_photo_for_every_model(tmp_path):
     dr.read_listing(lab, items, "t", 7, "claude-opus-5-5", run="r2", budget=dr.Budget(50),
                     client=FakeAnthropic([one]), log=_quiet)
     dr.reveal(lab)
-    assert [k for k in dr.truth_agreement(lab) if k != "hidden"] == []      # no model is scored on that label
+    assert [k for k in dr.truth_agreement(lab) if k not in ("hidden", "not_compared", "over_prefill")] == []      # no model is scored on that label
 
 
 def test_label_before_takes_the_newest_label_before_and_skips_unusable(tmp_path):
@@ -919,7 +962,7 @@ def test_label_before_takes_the_newest_label_before_and_skips_unusable(tmp_path)
     lab, items = _lab(tmp_path, human=human)
     _read_both(lab, items)
     dr.reveal(lab)
-    assert [k for k in dr.truth_agreement(lab) if k != "hidden"] == []
+    assert [k for k in dr.truth_agreement(lab) if k not in ("hidden", "not_compared", "over_prefill")] == []
 
 
 def test_a_draft_keeps_what_the_human_had_touched():
@@ -964,3 +1007,197 @@ def test_the_page_names_no_model_beside_a_blind_pair_even_with_a_claude_prefill(
         dr.reveal(lab)
         page = c.get("/develop/photo-lab/item", params={"key": "t:100"}).text
         assert "claude-opus-5-5" in page
+
+
+
+# --- review round 3 ------------------------------------------------------------------------------------------
+def test_cc_import_keeps_the_packs_order_when_the_lab_reorders_its_photos(tmp_path):
+    lab, items = _lab(tmp_path)
+    work, manifest = _pack(tmp_path, lab, "t:7")
+    m7 = manifest[0]
+    _write(m7["out"], dict(SUBMIT, photos=[_ok_photo(n, description="photo %d" % n) for n in (1, 2, 3)]))
+    rows = [json.loads(x) for x in (lab / "items_t.jsonl").read_text(encoding="utf-8").splitlines() if x.strip()]
+    for r in rows:                                     # the same photos, a new position order: m102 first
+        r["position"] = {100: 1, 101: 2, 102: 0}.get(r["media_id"], r["position"])
+    (lab / "items_t.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+    _script().main(["cc-import", "--out", str(lab), "--work", str(work), "--run", "cc1"])
+    got = ll.latest_claude(lab)
+    assert got["t:100"]["label"]["description"] == "photo 1" and got["t:102"]["label"]["description"] == "photo 3"
+    # an older manifest without media ids: the order comes from the pack's own PHOTO lines
+    man = json.loads((work / "manifest.json").read_text(encoding="utf-8"))
+    for m in man:
+        m.pop("media_ids", None)
+    (work / "manifest.json").write_text(json.dumps(man), encoding="utf-8")
+    _script().main(["cc-import", "--out", str(lab), "--work", str(work), "--run", "cc2"])
+    got = ll.latest_claude(lab)
+    assert got["t:100"]["run"] == "cc2" and got["t:100"]["label"]["description"] == "photo 1"
+
+
+def test_a_repack_moves_the_old_reading_aside_and_a_stale_reading_is_refused(tmp_path, capsys):
+    import os
+
+    lab, items = _lab(tmp_path)
+    work, manifest = _pack(tmp_path, lab, "t:7")
+    _write(manifest[0]["out"], dict(SUBMIT, photos=[_ok_photo(n) for n in (1, 2, 3)]))
+    work, manifest = _pack(tmp_path, lab, "t:7")       # packed again: the old reading is moved to old/
+    assert not __import__("pathlib").Path(manifest[0]["out"]).exists() and list((work / "old").iterdir())
+    _write(manifest[0]["out"], dict(SUBMIT, photos=[_ok_photo(n) for n in (1, 2, 3)]))
+    past = manifest[0]["packed_at"] - 100              # a reading older than its pack
+    os.utime(manifest[0]["out"], (past, past))
+    _script().main(["cc-import", "--out", str(lab), "--work", str(work), "--run", "cc1"])
+    assert "older than its pack" in capsys.readouterr().out and ll.latest_claude(lab) == {}
+
+
+def test_a_listing_without_a_reading_is_named_and_the_next_one_is_imported(tmp_path, capsys):
+    lab, items = _lab(tmp_path)
+    work, manifest = _pack(tmp_path, lab, "t:7", "t:8")
+    m8 = [m for m in manifest if m["key"] == "t:8"][0]
+    _write(m8["out"], dict(SUBMIT, photos=[_ok_photo(n) for n in (1, 2)]))
+    _script().main(["cc-import", "--out", str(lab), "--work", str(work), "--run", "cc1"])
+    assert "t:7: no reading" in capsys.readouterr().out and set(ll.latest_claude(lab)) == {"t:200", "t:201"}
+
+
+def test_accept_incomplete_skips_any_photo_with_a_problem_and_the_page_says_so(repo, tmp_path, monkeypatch):
+    from starlette.testclient import TestClient
+
+    from nest.web.app import app
+
+    lab, items = _lab(tmp_path)
+    monkeypatch.setenv(ll.ENV, str(lab))
+    work, manifest = _pack(tmp_path, lab, "t:7")
+    _write(manifest[0]["out"], dict(SUBMIT, photos=[_ok_photo(n, description="first %d" % n) for n in (1, 2, 3)]))
+    _script().main(["cc-import", "--out", str(lab), "--work", str(work), "--run", "cc1"])
+    work, manifest = _pack(tmp_path, lab, "t:7")
+    _write(manifest[0]["out"], {"photos": [_ok_photo(1, description="second 1"), _ok_photo(2, rooms=[])]})
+    _script().main(["cc-import", "--out", str(lab), "--work", str(work), "--run", "cc2", "--accept-incomplete"])
+    got = ll.latest_claude(lab)
+    assert got["t:100"]["label"]["description"] == "second 1"
+    assert got["t:101"]["label"]["description"] == "first 2"         # rooms [] is a problem: the earlier one stays
+    with TestClient(app) as c:
+        page = c.get("/develop/photo-lab/item", params={"key": "t:100"}).text
+    assert "did not finish: check it with care" in page
+
+
+def test_long_bases_and_cues_are_kept_whole():
+    long = "x" * 1800
+    assert len(dr.to_summary(dict(SUBMIT["listing"], area_basis=long, era_cue=long))["area_basis"]) == 1800
+    assert len(ll.clean_judgments({"area_basis": long})["area_basis"]) == 1800
+
+
+def test_a_save_records_the_prefill_the_page_showed(repo, tmp_path, monkeypatch):
+    from starlette.testclient import TestClient
+
+    from nest.web.app import app
+
+    lab, items = _lab(tmp_path)
+    monkeypatch.setenv(ll.ENV, str(lab))
+    item = [i for i in items if i["key"] == "t:100"][0]
+    shown = ll.save_claude_label(lab, item, dr.to_label(item, _ok_photo(1, description="what the page showed")),
+                                 "claude-opus-5-5", run="a")
+    ll.save_claude_label(lab, item, dr.to_label(item, _ok_photo(1, description="written later")), "claude-opus-5-5",
+                         run="b")
+    with TestClient(app) as c:
+        r = c.post("/develop/photo-lab/item", data={"key": "t:100", "base": "", "shown_at": shown["labeled_at"],
+                                                   "photo_class": "unit_room", "room": "studio_main",
+                                                   "description": "mine"}, follow_redirects=False)
+    assert r.status_code == 303
+    assert ll.latest_labels(lab)["t:100"]["shown"]["description"] == "what the page showed"
+
+
+def test_a_reading_alone_at_the_reveal_is_blind_once_its_pair_forms(tmp_path):
+    lab, items = _lab(tmp_path)
+    _read_both(lab, items)
+    one = ([("submit_reading", dict(SUBMIT, photos=[_photo(1), _photo(2)]))], "tool_use")
+    dr.read_listing(lab, items, "t", 8, "claude-opus-5-5", run="r1", budget=dr.Budget(50),
+                    client=FakeAnthropic([one]), log=_quiet)
+    dr.reveal(lab)                                      # listing 8 has one reading: nothing of it was shown named
+    two = ([("submit_reading", dict(SUBMIT, photos=[_photo(1), _photo(2)]))], "completed")
+    dr.read_listing(lab, items, "t", 8, "gpt-6-astra", run="r1", budget=dr.Budget(50),
+                    client=FakeOpenAI([two]), log=_quiet)
+    _p, recs, _i = dr.current_pair(lab, "t:200")
+    assert not dr.is_revealed(lab, recs.values()) and dr.unrevealed_pairs(lab) == 2
+    _p, recs, _i = dr.current_pair(lab, "t:100")
+    assert dr.is_revealed(lab, recs.values())          # listing 7 was a pair at the reveal
+
+
+def test_a_pair_written_after_a_reveal_is_shuffled_anew(tmp_path):
+    lab, items = _lab(tmp_path)
+    keys = ["t:%d" % k for k in range(40)]
+    assert any(dr.blind_pair(lab, k, MODELS, epoch=1) != dr.blind_pair(lab, k, MODELS, epoch=0) for k in keys)
+    _read_both(lab, items)
+    dr.reveal(lab)
+    _read_both(lab, items, run="r3")
+    v = dr.View(lab)
+    for k in ("t:100", "t:101", "t:102"):
+        assert v.pair(k)[0] == dr.blind_pair(lab, k, MODELS, epoch=1)
+
+
+def test_labels_made_over_one_models_prefill_and_single_reader_photos_are_not_compared(tmp_path):
+    lab, items = _lab(tmp_path)
+    item = [i for i in items if i["key"] == "t:100"][0]
+    rec = ll.save_claude_label(lab, item, dr.to_label(item, _ok_photo(1)), "claude-opus-5-5", run="cc")
+    shown = ll.shown_label(item, rec)
+    ll.save_label(lab, item, ll.parse_form(item, {"photo_class": "unit_room", "room": "studio_main",
+                                                  "description": "over the pre-fill"}), shown=shown)
+    for key in ("t:101", "t:200"):
+        it = [i for i in items if i["key"] == key][0]
+        ll.save_label(lab, it, ll.parse_form(it, {"photo_class": "unit_room", "room": "studio_main",
+                                                  "description": "plain", "touched": "class"}))
+    _read_both(lab, items)
+    one = ([("submit_reading", dict(SUBMIT, photos=[_photo(1), _photo(2)]))], "tool_use")
+    dr.read_listing(lab, items, "t", 8, "claude-opus-5-5", run="r1", budget=dr.Budget(50),
+                    client=FakeAnthropic([one]), log=_quiet)
+    dr.reveal(lab)
+    t = dr.truth_agreement(lab)
+    assert t["over_prefill"] == 1 and t["not_compared"] == 1
+    assert t["claude-opus-5-5"]["photos"] == t["gpt-6-astra"]["photos"] == 1     # the same photos for both
+
+
+def test_no_anthropic_credential_stops_before_anything_is_logged(tmp_path, monkeypatch):
+    lab, items = _lab(tmp_path)
+    for k in ("NEST_ANTHROPIC_API_KEY", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"):
+        monkeypatch.delenv(k, raising=False)
+    with pytest.raises(RuntimeError):
+        dr.read_listing(lab, items, "t", 7, "claude-opus-5-5", run="r1", budget=dr.Budget(50), log=_quiet)
+    assert dr._lines(lab, dr.CALLS_FILE) == []
+    assert dr._free_failure(TypeError("Could not resolve authentication method"))
+
+
+def test_the_handbook_rule_on_presence_stays_for_a_listing_the_human_labeled():
+    text = dr.handbook_text(worked=False)
+    assert 'only presence counts as "present"' in text and "never proves an absence" in text
+
+
+def test_a_question_that_is_not_a_string_is_reported_not_raised():
+    bad = _ok_photo(1, answers=[{"question": ["dishwasher"], "value": "present", "cue": "c"},
+                                {"question": "room_in_full", "value": ["x"], "cue": "c"}])
+    problems = dr.check_submission(dict(SUBMIT, photos=[bad]), 1)
+    assert any("is not a question" in x for x in problems) and any("is not an answer" in x for x in problems)
+
+
+def test_read_deep_resumes_by_its_own_runs_complete_readings(tmp_path, monkeypatch, capsys):
+    lab, items = _lab(tmp_path)
+    script = _script()
+    whole = ([("submit_reading", dict(SUBMIT, photos=[_photo(n) for n in (1, 2, 3)]))], "tool_use")
+    half = ([("submit_reading", dict(SUBMIT, photos=[_photo(1), _photo(2)]))], "tool_use")
+    queue, made = [], []
+
+    def fake_reader(model, client=None):
+        f = FakeAnthropic([queue.pop(0)] + [Timeout("lost")])
+        made.append(f)
+        return dr.AnthropicReader(model, f)
+
+    monkeypatch.setattr(dr, "make_reader", fake_reader)
+    base = ["read-deep", "--out", str(lab), "--listing", "t:7", "--models", "claude-opus-5-5", "--cap", "20",
+            "--confirm"]
+    queue.append(whole)
+    script.main(base + ["--run", "R"])
+    queue.append(whole)
+    script.main(base + ["--run", "S"])                 # a later run reads it too
+    script.main(base + ["--run", "R"])                 # R is done with it: nothing sent
+    assert len(made) == 2 and "already done in this run: 1" in capsys.readouterr().out
+    queue.append(half)                                  # run K: kept incomplete (PHOTO 3 missing, then lost)
+    script.main(base + ["--run", "K"])
+    queue.append(whole)
+    script.main(base + ["--run", "K"])                 # read again
+    assert len(made) == 4 and "kept incomplete, to be read again: 1" in capsys.readouterr().out

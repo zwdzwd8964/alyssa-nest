@@ -394,6 +394,18 @@ def _cc_items(lab, work, key):
     return [by_mid[m] for m in order]
 
 
+def _cc_stale(work, key, path):
+    """Why a reading file cannot belong to its pack (it is older than the pack), or ''."""
+    try:
+        manifest = json.loads((Path(work) / "manifest.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return ""
+    m = next((x for x in manifest if x.get("key") == key), None)
+    if m and m.get("packed_at") and Path(path).stat().st_mtime < float(m["packed_at"]) - 1:
+        return "the reading for %s is older than its pack: it belongs to an earlier pack" % key
+    return ""
+
+
 def cmd_cc_pack(a):
     """Write one reading pack per listing (and a manifest the workflow takes as its args), recording each listing's
     PHOTO order by media id so every later step uses that order."""
@@ -409,6 +421,14 @@ def cmd_cc_pack(a):
     for d in ("packs", "photos", "out", "zooms"):
         (work / d).mkdir(parents=True, exist_ok=True)
     script = str(Path(__file__).resolve())
+    try:
+        earlier = json.loads((work / "manifest.json").read_text(encoding="utf-8")) if only else []
+    except (OSError, ValueError):
+        earlier = []
+    import time as _time
+
+    packed_at = _time.time()
+    old = work / "old" / ("%d" % packed_at)
     manifest = []
     for batch, lid in listings:
         if (batch, str(lid)) in skip or (only and (batch, str(lid)) not in only):
@@ -419,6 +439,10 @@ def cmd_cc_pack(a):
         key = "%s:%s" % (batch, lid)
         stem = "%s_%s" % (batch, lid)
         outfile = str((work / "out" / (stem + ".json")).resolve())
+        for leftover in (work / "out" / (stem + ".json"), work / "zooms" / (stem + ".jsonl"), work / "zooms" / stem):
+            if leftover.exists():                   # an earlier pack's reading or crops: moved aside, never reused
+                old.mkdir(parents=True, exist_ok=True)
+                leftover.rename(old / leftover.name)
         worked = not dr.human_labeled(a.out, items, batch, lid)
         examples = dr.human_examples(a.out, items, (batch, lid))
         lines = ["# Deep reading of lab listing %s" % key, "", dr.system_text(worked=worked),
@@ -441,7 +465,10 @@ def cmd_cc_pack(a):
         pack.write_text("\n".join(lines), encoding="utf-8")
         manifest.append({"key": key, "pack": str(pack.resolve()), "out": outfile, "photos": len(litems),
                          "media_ids": [i["media_id"] for i in litems], "examples": len(examples),
-                         "example_keys": [i["key"] for i, _h in examples], "worked_readings": worked})
+                         "example_keys": [i["key"] for i, _h in examples], "worked_readings": worked,
+                         "packed_at": packed_at})
+    packed = {m["key"] for m in manifest}
+    manifest = [m for m in earlier if m.get("key") not in packed] + manifest
     (work / "manifest.json").write_text(json.dumps(manifest, indent=1), encoding="utf-8")
     print("%d packs, %d photos -> %s" % (len(manifest), sum(m["photos"] for m in manifest), work / "manifest.json"))
 
@@ -480,6 +507,10 @@ def cmd_cc_check(a):
     from nest.vision import deep_reader as dr
 
     litems = _cc_items(a.out, Path(a.file).resolve().parent.parent, a.key)
+    stale = _cc_stale(Path(a.file).resolve().parent.parent, a.key, a.file)
+    if stale:
+        print(stale)
+        raise SystemExit(1)
     try:
         sub = json.loads(Path(a.file).read_text(encoding="utf-8"))
     except (OSError, ValueError) as e:
@@ -490,6 +521,17 @@ def cmd_cc_check(a):
         print("\n".join(problems))
         raise SystemExit(1)
     print("OK")
+
+
+def _cc_record(a, key, sub, problems, litems, zooms, imported):
+    """The raw submission and what became of it (how many photos were imported), one line per import."""
+    from nest.vision import label_lab as ll
+
+    with open(Path(a.out) / "claude_submissions.jsonl", "a", encoding="utf-8") as fh:
+        fh.write(json.dumps({"key": key, "at": ll.now_iso(), "model": a.model, "run": a.run, "via": "claude-code",
+                             "imported": bool(imported), "photos_imported": imported, "problems": problems,
+                             "media_ids": [i["media_id"] for i in litems], "zooms": zooms, "submission": sub},
+                            ensure_ascii=False, sort_keys=True) + "\n")
 
 
 def cmd_cc_import(a):
@@ -512,27 +554,30 @@ def cmd_cc_import(a):
             continue
         batch, _, lid = key.partition(":")
         lid = int(lid)
+        if not Path(m["out"]).is_file():
+            bad.append((key, "no reading (the subagent wrote none)"))
+            continue
         try:
             litems = _cc_items(a.out, work, key)
+            stale = _cc_stale(work, key, m["out"])
+            if stale:
+                bad.append((key, stale))
+                continue
             sub = json.loads(Path(m["out"]).read_text(encoding="utf-8"))
             problems = dr.check_submission(sub, len(litems))
             accept = not problems or a.accept_incomplete
             zlog = work / "zooms" / ("%s_%s.jsonl" % (batch, lid))
             zooms = [json.loads(x) for x in zlog.read_text(encoding="utf-8").splitlines() if x.strip()] \
                 if zlog.is_file() else []
-            with open(Path(a.out) / "claude_submissions.jsonl", "a", encoding="utf-8") as fh:
-                fh.write(json.dumps({"key": key, "at": ll.now_iso(), "model": a.model, "run": a.run,
-                                     "via": "claude-code", "imported": accept, "problems": problems,
-                                     "media_ids": [i["media_id"] for i in litems], "zooms": zooms,
-                                     "submission": sub}, ensure_ascii=False, sort_keys=True) + "\n")
             if not accept:
+                _cc_record(a, key, sub, problems, litems, zooms, imported=0)
                 bad.append((key, "not imported: " + "; ".join(problems[:5])))
                 continue
             by_n, _dupes, _bad = dr._photo_map(sub, len(litems))   # the first copy, as the check reads it
             labels = []
             for n, item in enumerate(litems, 1):
-                if n not in by_n or dr.photo_problems(by_n[n], n):
-                    continue                                       # an unfinished photo keeps its earlier pre-fill
+                if n not in by_n or dr.photo_check(by_n[n], n):
+                    continue                    # a photo with any problem of its own keeps its earlier pre-fill
                 label = dr.to_label(item, by_n[n])
                 label["zooms"] = [z for z in zooms if z.get("media_id") == item["media_id"]]
                 if problems:
@@ -545,8 +590,10 @@ def cmd_cc_import(a):
                 ll.save_claude_label(a.out, item, label, a.model, run=a.run)
                 saved += 1
             if summary is not None:
-                ll.save_claude_listing(a.out, batch, lid, summary, a.model, run=a.run)
+                ll.save_claude_listing(a.out, batch, lid, summary, a.model, run=a.run,
+                                       status="kept_incomplete" if problems else None, problems=problems)
                 listings += 1
+            _cc_record(a, key, sub, problems, litems, zooms, imported=len(labels))
             if problems:
                 bad.append((key, "imported incomplete (finished photos only): " + "; ".join(problems[:5])))
         except SystemExit as e:
