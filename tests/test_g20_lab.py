@@ -295,3 +295,59 @@ def test_a_photo_may_show_several_rooms_and_asks_each_rooms_questions(repo, tmp_
     assert agree["room"] == [1, 1]                                # the AI's kitchen is among the Human's rooms
     with pytest.raises(ll.LabError):
         ll.parse_form(items[0], _form(room=["kitchen", "ballroom"]))
+
+
+# --- v2 (D26-D29): judgments, panels, Claude's labels shown for the Human to correct --------------------
+CLAUDE_RAW = {"photo_class": "unit_room", "rooms": ["kitchen", "lobby"], "answers": {"dishwasher": "present",
+              "room_in_full": "most_of_room", "street": "busy_avenue"},
+              "description": "A narrow galley kitchen, about 5-7 m2.", "description_zh": "ZH",
+              "judgments": {"scores": {"light": {"score": 2, "note": "one small window"}, "finish": {"score": 4, "note": "new"}},
+                            "era": {"value": "prewar", "cue": "brick"}, "area_m2": [5, 7], "area_basis": "counter 0.6 m",
+                            "evidence": "direct", "flags": ["wide_angle", "nonsense"], "verdict": "Tight but new.",
+                            "verdict_zh": "VZH"},
+              "panels": [], "note": ""}
+
+
+def test_claude_labels_are_validated_and_kept_apart_from_the_humans(repo, tmp_path, monkeypatch):
+    lid, ids, lab, items = _setup(repo, tmp_path, monkeypatch)
+    lab_ = ll.clean_claude_label(items[0], CLAUDE_RAW)
+    assert lab_["rooms"] == ["kitchen"] and "street" not in lab_["answers"]          # outside the class / rooms
+    assert lab_["judgments"]["flags"] == ["wide_angle"] and lab_["judgments"]["area_sqft"] == [55, 75]
+    assert lab_["judgments"]["verdict_zh"] == "VZH" and lab_["description_zh"] == "ZH"
+    ll.save_claude_label(lab, items[0], lab_, "claude-opus-5-5", run="t")
+    assert ll.latest_claude(lab)[items[0]["key"]]["label"]["judgments"]["scores"]["light"]["score"] == 2
+    assert ll.label_history(lab) == []                                             # the Human's file untouched
+    shown = ll.shown_label(items[0], ll.latest_claude(lab)[items[0]["key"]])
+    assert shown["source"] == "claude" and shown["answers"]["dishwasher"]["earlier"] == "present"
+
+
+def test_the_humans_corrections_of_claude_are_recorded_field_by_field(repo, tmp_path, monkeypatch):
+    lid, ids, lab, items = _setup(repo, tmp_path, monkeypatch)
+    ll.save_claude_label(lab, items[0], ll.clean_claude_label(items[0], CLAUDE_RAW), "claude-opus-5-5")
+    shown = ll.shown_label(items[0], ll.latest_claude(lab)[items[0]["key"]])
+    form = _form(q_dishwasher="present", j_light="3", jn_light="two windows in fact", j_finish="4", era="postwar",
+                 area_lo="9", area_hi="12", evidence="direct", flags=["wide_angle", "exposure_edited"],
+                 verdict="Bigger than it looks.", p0_name="left", p0_class="unit_room", p0_rooms="kitchen",
+                 p0_lo="5", p0_hi="6")
+    human = ll.parse_form(items[0], form)
+    rec = ll.save_label(lab, items[0], human, shown=shown)
+    assert human["judgments"]["scores"]["light"] == {"score": 3, "note": "two windows in fact"}
+    assert human["judgments"]["area_m2"] == [9.0, 12.0] and human["verdict"] == "Bigger than it looks."
+    assert human["panels"][0]["rooms"] == ["kitchen"] and human["panels"][0]["area_m2"] == [5.0, 6.0]
+    assert rec["shown_source"] == "claude"
+    assert {"score:light", "era", "area", "flags", "panels"} <= set(rec["diff_shown"])
+    assert "score:finish" not in rec["diff_shown"]
+
+
+def test_the_review_page_shows_claudes_text_apart_from_the_humans(repo, tmp_path, monkeypatch):
+    from nest.web.app import app
+    lid, ids, lab, items = _setup(repo, tmp_path, monkeypatch)
+    ll.save_claude_label(lab, items[0], ll.clean_claude_label(items[0], CLAUDE_RAW), "claude-opus-5-5")
+    ll.save_claude_listing(lab, "t", lid, {"total_area_m2": [30, 38], "building_era": "prewar", "finish": 4,
+                                           "light": 3, "verdict": "A fair studio for one."}, "claude-opus-5-5")
+    with TestClient(app) as c:
+        page = c.get("/develop/photo-lab/item", params={"key": items[0]["key"]}).text
+    assert "A narrow galley kitchen, about 5-7 m2." in page                     # Claude's description, read-only
+    assert '<textarea class="note desc" name="description" placeholder="Describe what matters in this photo, in your own words"></textarea>' in page
+    assert "A fair studio for one." in page and "30&ndash;38 m&sup2;" in page   # the listing summary
+    assert "Claude labeled this photo at" in page and "one small window" in page

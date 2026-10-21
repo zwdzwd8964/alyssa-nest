@@ -58,6 +58,21 @@
  .langs{font-size:.85rem}
  .langs a.on{font-weight:700;text-decoration:none;color:inherit}
  table.strings td{padding:3px 8px;font-size:.86rem;vertical-align:top;border-top:1px solid var(--line,#e6ddd0)}
+ .claudebox{font-size:.86rem;background:#f3f0fa;border:1px solid #ddd5ef;border-radius:9px;padding:7px 10px;margin:4px 0 6px}
+ .claudebox b{color:#4b3a7a}
+ .claudebox .when{color:var(--muted,#6b6257);font-size:.78rem}
+ .jrow{border-top:1px dashed var(--line,#e6ddd0);padding:6px 0}
+ .jrow:first-child{border-top:0}
+ .jname{font-weight:600;font-size:.9rem}
+ .jname .prop{font-weight:400;font-size:.76rem;color:#7a5326;margin-left:6px}
+ .anchors{font-size:.74rem;color:var(--muted,#6b6257);margin:2px 0}
+ .chint{font-size:.78rem;color:#4b3a7a;margin:2px 0}
+ .area-in{width:5.5em}
+ .panelrow{border:1px solid var(--line,#e6ddd0);border-radius:9px;padding:6px 8px;margin:6px 0}
+ .panelrow input,.panelrow select{font-size:.85rem}
+ .cols{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+ @media (max-width:900px){.cols{grid-template-columns:1fr}}
+ .sumbox{font-size:.86rem;background:#f3f0fa;border:1px solid #ddd5ef;border-radius:10px;padding:8px 10px;margin:8px 0}
  table.strings td.miss{color:#9a3025}
 </style>
 
@@ -134,6 +149,30 @@
 </section>
 
 {% elif mode == 'agreement' %}
+{% if vs_claude and vs_claude.n %}
+<section class="panel">
+  <h3>{{ t("How you corrected Claude's labels") }}</h3>
+  <p class="muted">{{ tf("%(n)s photo(s) saved over a Claude label.", n=vs_claude.n) }}
+    {% if vs_claude.area[1] %}{{ tf("Area ranges overlapped on %(k)s of %(n)s.", k=vs_claude.area[0], n=vs_claude.area[1]) }}{% endif %}</p>
+  <table class="agree">
+    <tr><th>{{ t("What you changed") }}</th><th>{{ t("Photos") }}</th></tr>
+    {% for f, n in vs_claude.fields|dictsort(by='value', reverse=true) %}<tr><td>{{ f }}</td><td>{{ n }}</td></tr>{% endfor %}
+  </table>
+  <table class="agree">
+    <tr><th>{{ t("Score") }}</th><th>{{ t("Mean gap (points)") }}</th><th>{{ t("Photos") }}</th></tr>
+    {% for dim, g in vs_claude.score_gap|dictsort %}<tr><td>{{ tcode("dim:" + dim) }}</td><td>{{ g[0] }}</td><td>{{ g[1] }}</td></tr>{% endfor %}
+  </table>
+  <h3>{{ t("Descriptions side by side") }}</h3>
+  <table class="agree">
+    <tr><th></th><th>{{ t("Claude") }}</th><th>{{ t("You") }}</th></tr>
+    {% for r in vs_claude.rows %}
+    <tr><td><a href="/develop/photo-lab/item?key={{ r.key|urlencode }}">m{{ r.media_id }}</a><br><span class="muted">{{ (r.diff or [])|join(', ') }}</span></td>
+        <td>{% if lang_mode != 'en' and r.claude_description_zh %}{{ r.claude_description_zh }}{% else %}{{ r.claude_description }}{% endif %}{% if r.claude_verdict %}<br><i>{{ r.claude_verdict }}</i>{% endif %}</td>
+        <td>{{ r.human_description or '-' }}{% if r.human_verdict %}<br><i>{{ r.human_verdict }}</i>{% endif %}</td></tr>
+    {% endfor %}
+  </table>
+</section>
+{% endif %}
 <section class="panel">
   <h3>{{ t("How the AI's pre-analysis agrees with your labels") }}</h3>
   <p class="muted">{{ t("Counted only where both of you gave an answer (a question you marked skip is left out).") }}
@@ -167,7 +206,11 @@
 
 {% else %}
 {# --- one photo -------------------------------------------------------------------------------- #}
-{% set ai = item.ai or {} %}
+{% set ai = shown or {} %}
+{% set src = t("Claude") if ai.get('source') == 'claude' else t("Earlier reader") %}
+{% set cj = ai.get('judgments') or {} %}
+{% set hj = (cur.judgments if cur and cur.judgments else none) %}
+{% set jv = hj or cj %}
 {% set cur = (label.human if label else none) %}
 <div class="lab-top">
   <a href="/develop/photo-lab?batch={{ batch|urlencode }}">&larr; {{ t("Lab") }}</a>
@@ -196,6 +239,15 @@
         <img src="/develop/photo-lab/image?key={{ item.key|urlencode }}&amp;m={{ ph.media_id }}" loading="lazy" alt="m{{ ph.media_id }}"></a>
       {% endfor %}
     </div>
+    {% if listing_summary %}{% set ls = listing_summary %}
+    <div class="sumbox"><b>{{ t("Claude's reading of the whole listing") }}</b>
+      {% if ls.total_area_m2 %}<br>{{ t("Total area") }}: {{ ls.total_area_m2[0]|round|int }}&ndash;{{ ls.total_area_m2[1]|round|int }} m&sup2; ({{ ls.total_area_sqft[0] }}&ndash;{{ ls.total_area_sqft[1] }} sqft){% if ls.area_basis %} &middot; <span class="muted">{{ ls.area_basis }}</span>{% endif %}{% endif %}
+      <br>{{ t("Building era") }}: {{ tcode("era:" + ls.building_era) }}{% if ls.finish %} &middot; {{ t("Finish") }} {{ ls.finish }}/5{% endif %}{% if ls.light %} &middot; {{ t("Daylight") }} {{ ls.light }}/5{% endif %}
+      <br>{% if lang_mode != 'en' and ls.verdict_zh %}{{ ls.verdict_zh }}{% if lang_mode == 'both' %}<span class="te">{{ ls.verdict }}</span>{% endif %}{% else %}{{ ls.verdict }}{% endif %}
+      <div class="when">{{ tf("written %(at)s", at=listing_summary_at) }}</div></div>
+    {% endif %}
+    <p class="lab-ctx">{% if claude %}{{ tf("Claude labeled this photo at %(at)s (%(model)s).", at=claude.labeled_at, model=claude.model) }}{% endif %}
+      {% if saved_at %}<br>{{ tf("You last saved it at %(at)s.", at=saved_at) }}{% endif %}</p>
     {% if item.listing.description %}<details class="small"><summary>{{ t("The listing's description") }}</summary><p>{{ item.listing.description }}</p></details>{% endif %}
     {% if item.gold %}<details class="small"><summary>{{ t("Earlier label by two agent labellers (for reference)") }}</summary>
       <p>{{ item.gold.photo_class }}{% if item.gold.room %} / {{ item.gold.room }}{% endif %}
@@ -215,7 +267,7 @@
 
     <fieldset>
       <legend>{{ t("What is this photo?") }}</legend>
-      {% if ai %}<div class="aibox"><b>AI:</b> {{ tcode("cls:" + ai.photo_class) }}{% if ai.room and ai.room != spec.no_room %} / {{ tcode("room:" + ai.room) }}{% endif %}</div>{% endif %}
+      {% if ai %}<div class="aibox"><b>{{ src }}:</b> {{ tcode("cls:" + ai.photo_class) }}{% for r in (ai.rooms or []) %} / {{ tcode("room:" + r) }}{% endfor %}</div>{% endif %}
       <div class="opts" id="classopts">
         {% for c in spec.classes %}
         <label class="opt{{ ' ai' if ai.photo_class == c }}" title="{{ spec.class_help[c] }}"><input type="radio" name="photo_class" value="{{ c }}"> {{ tcode("cls:" + c) }} <span class="h">{{ tcode("help:" + c) }}</span></label>
@@ -240,10 +292,100 @@
       <div id="questions"></div>
     </fieldset>
 
+    <fieldset id="judgments">
+      <legend>{{ t("Judgments") }}</legend>
+      <p class="muted" style="font-size:.8rem;margin:0 0 4px">{{ t("Scores 1-5 against the anchors; 0 = this photo cannot show it. Claude's choice is pre-selected; its notes are shown in purple, your own notes go in the boxes.") }}</p>
+      {% for d, dim in spec.score_dims.items() %}
+      {% set cs = ((cj.scores or {}).get(d) or {}) %}
+      {% set vs = (((jv.scores or {}).get(d) or {}).get('score')) if jv else none %}
+      <div class="jrow">
+        <div class="jname">{{ tcode("dim:" + d) }}{% if dim.proposed %}<span class="prop">{{ t("proposed by Claude: approve or drop it") }}</span>{% endif %}</div>
+        <div class="opts">
+          {% for n in range(0, 6) %}
+          <label class="opt{{ ' ai' if cs.score == n and cs.score is not none }}" title="{{ dim.anchors.get(n, '') if n else '' }}"><input type="radio" name="j_{{ d }}" value="{{ n }}" {{ 'checked' if (vs is none and n == 0) or vs == n }}> {{ n if n else t("can't judge") }}</label>
+          {% endfor %}
+        </div>
+        <div class="anchors">{% for n in range(1, 6) %}{{ n }} = {{ tcode("anchor:" + d + ":" ~ n) }}{{ ' · ' if not loop.last }}{% endfor %}</div>
+        {% if cs.note %}<div class="chint">{{ src }}: {{ cs.note }}</div>{% endif %}
+        <input class="note" name="jn_{{ d }}" placeholder="{{ tp('Your note (optional)') }}" value="{{ (((cur.judgments.scores or {}).get(d) or {}).get('note', '')) if cur and cur.judgments else '' }}">
+      </div>
+      {% endfor %}
+      <div class="jrow">
+        <div class="jname">{{ t("Building era") }}</div>
+        <div class="opts">
+          {% for e in spec.eras %}
+          <label class="opt{{ ' ai' if (cj.era or {}).get('value') == e }}"><input type="radio" name="era" value="{{ e }}" {{ 'checked' if ((jv.era or {}).get('value') if jv else 'unknown') == e }}> {{ tcode("era:" + e) }}</label>
+          {% endfor %}
+        </div>
+        {% if (cj.era or {}).get('cue') %}<div class="chint">{{ src }}: {{ cj.era.cue }}</div>{% endif %}
+        <input class="note" name="era_cue" placeholder="{{ tp('What shows the era (your note, optional)') }}" value="{{ (cur.judgments.era or {}).get('cue', '') if cur and cur.judgments else '' }}">
+      </div>
+      <div class="jrow">
+        <div class="jname">{{ t("Area of the room shown (m2)") }}</div>
+        {% set av = (jv.area_m2 if jv else none) or [] %}
+        <input class="area-in" type="number" step="0.5" min="0" name="area_lo" id="area_lo" value="{{ av[0] if av else '' }}"> &ndash;
+        <input class="area-in" type="number" step="0.5" min="0" name="area_hi" id="area_hi" value="{{ av[1] if av|length > 1 else '' }}"> m&sup2;
+        <span class="muted" id="area_sqft"></span>
+        {% if cj.area_m2 %}<div class="chint">{{ src }}: {{ cj.area_m2[0] }}&ndash;{{ cj.area_m2[1] }} m&sup2; ({{ cj.area_sqft[0] }}&ndash;{{ cj.area_sqft[1] }} sqft){% if cj.area_basis %} &mdash; {{ cj.area_basis }}{% endif %}</div>{% endif %}
+        <input class="note" name="area_basis" placeholder="{{ tp('How you estimated it: the reference objects (optional)') }}" value="{{ cur.judgments.area_basis if cur and cur.judgments else '' }}">
+      </div>
+      <div class="jrow">
+        <div class="jname">{{ t("How much is this photo evidence about the unit?") }}</div>
+        <div class="opts">
+          {% for e in spec.evidence %}
+          <label class="opt{{ ' ai' if cj.evidence == e }}"><input type="radio" name="evidence" value="{{ e }}" {{ 'checked' if (jv.evidence if jv else none) == e }}> {{ tcode("evidence:" + e) }}</label>
+          {% endfor %}
+        </div>
+      </div>
+      <div class="jrow">
+        <div class="jname">{{ t("Flags") }}</div>
+        <div class="opts">
+          {% for f in spec.flags %}
+          <label class="opt{{ ' ai' if f in (cj.flags or []) }}"><input type="checkbox" name="flags" value="{{ f }}" {{ 'checked' if f in ((jv.flags if jv else none) or []) }}> {{ tcode("flag:" + f) }}</label>
+          {% endfor %}
+        </div>
+      </div>
+      <div class="jrow">
+        <div class="jname">{{ t("Verdict") }}</div>
+        {% if cj.verdict %}<div class="claudebox"><b>{{ src }}:</b> {% if lang_mode != 'en' and cj.verdict_zh %}{{ cj.verdict_zh }}{% if lang_mode == 'both' %}<span class="te">{{ cj.verdict }}</span>{% endif %}{% else %}{{ cj.verdict }}{% endif %}</div>{% endif %}
+        <textarea class="note" name="verdict" placeholder="{{ tp("Your verdict in one sentence (optional; kept apart from Claude's for comparison)") }}">{{ cur.verdict if cur and cur.verdict else '' }}</textarea>
+      </div>
+    </fieldset>
+
+    <fieldset id="panelbox">
+      <legend>{{ t("Panels (a collage or separate rooms in one image)") }}</legend>
+      <p class="muted" style="font-size:.8rem;margin:0 0 4px">{{ t("One row per panel: its name (left / right / top / bottom), class, rooms (comma-separated codes), area. Leave empty when the image is one photo.") }}</p>
+      {% set pv = (cur.panels if cur and cur.panels else (ai.panels or [])) %}
+      <div id="panels">
+      {% for pn in pv %}{% set i = loop.index0 %}
+        <div class="panelrow">
+          {% set cp = (ai.panels or [])[i] if (ai.panels or [])|length > i else none %}
+          {% if cp and cp.description %}<div class="chint">{{ src }}: {% if lang_mode != 'en' and cp.description_zh %}{{ cp.description_zh }}{% if lang_mode == 'both' %}<span class="te">{{ cp.description }}</span>{% endif %}{% else %}{{ cp.description }}{% endif %}</div>{% endif %}
+          <input name="p{{ i }}_name" value="{{ pn.name }}" placeholder="{{ tp('name') }}" style="width:7em">
+          <select name="p{{ i }}_class">{% for c in spec.classes %}<option value="{{ c }}" {{ 'selected' if pn.photo_class == c }}>{{ tcode("cls:" + c) }}</option>{% endfor %}</select>
+          <input name="p{{ i }}_rooms" value="{{ (pn.rooms or [])|join(',') }}" placeholder="{{ tp('rooms') }}" style="width:11em">
+          <input class="area-in" type="number" step="0.5" min="0" name="p{{ i }}_lo" value="{{ pn.area_m2[0] if pn.area_m2 else '' }}">&ndash;<input class="area-in" type="number" step="0.5" min="0" name="p{{ i }}_hi" value="{{ pn.area_m2[1] if pn.area_m2 else '' }}"> m&sup2;
+          <input class="note" name="p{{ i }}_desc" value="{{ pn.description if cur and cur.panels else '' }}" placeholder="{{ tp('Your description of this panel (optional)') }}">
+        </div>
+      {% endfor %}
+      </div>
+      <button type="button" class="btn ghost" id="addpanel" style="font-size:.82rem">{{ t("Add a panel") }}</button>
+    </fieldset>
+
     <fieldset>
       <legend>{{ t("How would you describe this photo?") }}</legend>
-      <textarea class="note desc" name="description" placeholder="{{ tp('Describe what matters in this photo, in your own words') }}">{{ cur.description if cur else (ai.description or '') }}</textarea>
-      <div class="muted" style="font-size:.78rem">{{ t("Pre-filled with the AI's description (its own English words); rewrite it the way you would, in the language that is most precise for you.") }}</div>
+      <div class="cols">
+        <div>
+          <div class="jname">{{ tf("%(who)s's description", who=src) }}</div>
+          <div class="claudebox">{% if ai.get('source') == 'claude' and lang_mode != 'en' and ai.description_zh %}{{ ai.description_zh }}{% if lang_mode == 'both' %}<span class="te">{{ ai.description }}</span>{% endif %}{% else %}{{ ai.description or '-' }}{% endif %}
+            {% if ai.labeled_at %}<div class="when">{{ tf("written %(at)s", at=ai.labeled_at) }}</div>{% endif %}</div>
+        </div>
+        <div>
+          <div class="jname">{{ t("Your description") }}</div>
+          <textarea class="note desc" name="description" placeholder="{{ tp('Describe what matters in this photo, in your own words') }}">{{ cur.description if cur else '' }}</textarea>
+          <div class="muted" style="font-size:.78rem">{{ t("Your own words, kept apart from Claude's so it can learn from the difference; write in the language that is most precise for you.") }}</div>
+        </div>
+      </div>
     </fieldset>
 
     <fieldset>
@@ -266,7 +408,8 @@
 <script>
 (function () {
   var spec = {{ spec|tojson }};
-  var ai = {{ (item.ai or {})|tojson }};
+  var ai = {{ (shown or {})|tojson }};
+  var SRC = {{ (tp("Claude") if (shown or {}).get('source') == 'claude' else tp("Earlier reader"))|tojson }};
   var cur = {{ (label.human if label else none)|tojson }};
   var CODES = {{ codes_html|tojson }};             // translated display of every code (server-side, escaped)
   var MSG = {
@@ -283,7 +426,10 @@
     needRoom: {{ tp("Tick at least one room (or other, and name it).")|tojson }},
     needRoomName: {{ tp("Name the room you propose.")|tojson }},
     unanswered: {{ tp("%(n)s question(s) have no answer yet (answer them, or pick skip). Save anyway?")|tojson }},
-    leave: {{ tp("Leave this photo without saving your changes?")|tojson }}
+    leave: {{ tp("Leave this photo without saving your changes?")|tojson }},
+    earlier: {{ tp("the earlier reader said")|tojson }},
+    panelName: {{ tp("name")|tojson }}, panelRooms: {{ tp("rooms")|tojson }},
+    panelDesc: {{ tp("Your description of this panel (optional)")|tojson }}
   };
   var t0 = Date.now();
   var form = document.getElementById('labform');
@@ -332,11 +478,12 @@
     var keep;                                       // what was ticked for this class, else the saved label, else the AI
     if (pickedRoom.hasOwnProperty(cls)) { keep = pickedRoom[cls]; }
     else if (cur && cur.photo_class === cls) { keep = (cur.rooms && cur.rooms.length) ? cur.rooms : (cur.room ? [cur.room] : []); }
-    else { keep = (ai.photo_class === cls && ai.room) ? [ai.room] : []; }
+    else { keep = (ai.photo_class === cls) ? ((ai.rooms && ai.rooms.length) ? ai.rooms.slice() : (ai.room && ai.room !== spec.no_room ? [ai.room] : [])) : []; }
     roombox.style.display = list.length || cls === spec.other ? '' : 'none';
     var html = '';
     list.forEach(function (r) {
-      html += '<label class="opt' + (ai.room === r && ai.photo_class === cls ? ' ai' : '') + '"><input type="checkbox" name="room" value="' + r + '"> ' + code('room:' + r, r) + '</label>';
+      var aiHas = ai.photo_class === cls && ((ai.rooms || []).indexOf(r) >= 0 || ai.room === r);
+      html += '<label class="opt' + (aiHas ? ' ai' : '') + '"><input type="checkbox" name="room" value="' + r + '"> ' + code('room:' + r, r) + '</label>';
     });
     if (list.length || cls === spec.other) { html += '<label class="opt"><input type="checkbox" name="room" value="' + spec.other + '"> ' + code('opt:' + spec.other, spec.other) + ':</label>'; }
     roomopts.innerHTML = html;
@@ -364,7 +511,8 @@
       html += '<div class="qrow" data-q="' + q + '"><div class="qtitle">' + code('q:' + q, spec.question_text[q] || q) + ' <span class="muted" style="font-weight:400">(' + q + ')</span>'
            + '<span class="b-chg">&middot; ' + esc(MSG.changed) + '</span><span class="b-open">&middot; ' + esc(MSG.open) + '</span></div>';
       // the AI's own words are shown as it wrote them (never translated)
-      if (a) { html += '<div class="aibox"><b>AI:</b> ' + code('opt:' + a.answer, a.answer) + ' &middot; ' + esc(a.confidence) + (a.cue ? ' &mdash; <span class="aiwords">&ldquo;' + esc(a.cue) + '&rdquo;</span>' : '') + '</div>'; }
+      if (a) { html += '<div class="aibox"><b>' + esc(SRC) + ':</b> ' + code('opt:' + a.answer, a.answer) + (a.confidence ? ' &middot; ' + esc(a.confidence) : '') + (a.cue ? ' &mdash; <span class="aiwords">&ldquo;' + esc(a.cue) + '&rdquo;</span>' : '')
+              + (a.earlier && a.earlier !== a.answer ? ' &middot; <span class="muted">' + esc(MSG.earlier) + ': ' + code('opt:' + a.earlier, a.earlier) + '</span>' : '') + '</div>'; }
       else { html += '<div class="aibox">' + esc(MSG.aiDidNotAnswer) + '</div>'; }
       if (spec.presence_only[q]) { html += '<div class="muted" style="font-size:.78rem">' + esc(MSG.presenceOnly) + '</div>'; }
       html += '<div class="opts">';
@@ -423,6 +571,35 @@
     markRows();
   });
   form.querySelector('textarea[name="description"]').addEventListener('input', function () { touched['description'] = true; });
+  // the judgments: what the person changed is recorded; the area shows its square feet as it is typed
+  document.getElementById('judgments').addEventListener('change', function (e) {
+    var n = e.target && e.target.name; if (!n) { return; }
+    if (n.indexOf('j_') === 0) { touched[n] = true; }
+    else if (n === 'era' || n === 'evidence' || n === 'flags') { touched[n] = true; }
+    else if (n === 'area_lo' || n === 'area_hi') { touched['area'] = true; }
+    else if (n === 'verdict') { touched['verdict'] = true; }
+  });
+  function showSqft() {
+    var lo = parseFloat(document.getElementById('area_lo').value), hi = parseFloat(document.getElementById('area_hi').value);
+    var f = spec.sqft_per_m2, out = '';
+    if (lo > 0 || hi > 0) { var a = lo > 0 ? lo : hi, b = hi > 0 ? hi : lo; out = '(' + Math.round(Math.min(a, b) * f / 5) * 5 + '–' + Math.round(Math.max(a, b) * f / 5) * 5 + ' sqft)'; }
+    document.getElementById('area_sqft').textContent = out;
+  }
+  ['area_lo', 'area_hi'].forEach(function (id) { document.getElementById(id).addEventListener('input', showSqft); });
+  showSqft();
+  document.getElementById('panelbox').addEventListener('input', function () { touched['panels'] = true; });
+  document.getElementById('addpanel').addEventListener('click', function () {
+    var box = document.getElementById('panels'), i = box.querySelectorAll('.panelrow').length;
+    if (i >= 6) { return; }
+    var opts = spec.classes.map(function (c) { return '<option value="' + c + '">' + code('cls:' + c, c) + '</option>'; }).join('');
+    var row = document.createElement('div'); row.className = 'panelrow';
+    row.innerHTML = '<input name="p' + i + '_name" placeholder="' + esc(MSG.panelName) + '" style="width:7em"> '
+      + '<select name="p' + i + '_class">' + opts + '</select> '
+      + '<input name="p' + i + '_rooms" placeholder="' + esc(MSG.panelRooms) + '" style="width:11em"> '
+      + '<input class="area-in" type="number" step="0.5" min="0" name="p' + i + '_lo">&ndash;<input class="area-in" type="number" step="0.5" min="0" name="p' + i + '_hi"> m&sup2; '
+      + '<input class="note" name="p' + i + '_desc" placeholder="' + esc(MSG.panelDesc) + '">';
+    box.appendChild(row); touched['panels'] = true; dirty = true;
+  });
   form.addEventListener('input', function () { dirty = true; });
   form.addEventListener('change', function () { dirty = true; });
   // Enter in a one-line box never submits half a label

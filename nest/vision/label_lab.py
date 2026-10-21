@@ -258,7 +258,8 @@ def _rooms(photo_class):
 
 
 def touch_names():
-    return {"class", "room", "description"} | {"q_" + q for q in qa.QUESTION_ORDER}
+    return ({"class", "room", "description", "era", "area", "evidence", "flags", "panels", "verdict"}
+            | {"q_" + q for q in qa.QUESTION_ORDER} | {"j_" + d for d in SCORE_DIMS})
 
 
 def asked_questions(photo_class, rooms):
@@ -324,6 +325,9 @@ def parse_form(item, form) -> dict:
             raise LabError("not an answer to this question")
         human["answers"][q] = val
     human["unanswered"] = [q for q in asked if q not in human["answers"]]
+    human["judgments"] = judgments_from_form(form)
+    human["panels"] = panels_from_form(form)
+    human["verdict"] = _clean(form.get("verdict"), 1000)
     # what the person actually clicked or edited (an untouched AI pre-selection is told apart, D24)
     allowed = touch_names()
     human["touched"] = sorted({t.strip() for t in str(form.get("touched") or "").split(",")} & allowed)
@@ -351,7 +355,9 @@ def draft_from_form(form) -> dict:
         if n:
             notes[k] = n
     rooms = [r[:40] for r in _picked(form, "room")]
-    return {"photo_class": (form.get("photo_class") or "").strip()[:40],
+    return {"judgments": judgments_from_form(form), "panels": panels_from_form(form),
+            "verdict": _clean(form.get("verdict"), 1000),
+            "photo_class": (form.get("photo_class") or "").strip()[:40],
             "room": rooms[0] if rooms else "", "rooms": rooms,
             "class_other": _clean(form.get("class_other"), 200), "room_other": _clean(form.get("room_other"), 200),
             "answers": answers, "notes": notes, "description": _clean(form.get("description"), TEXT_MAX),
@@ -387,8 +393,10 @@ def diff(ai, human) -> list:
     return out
 
 
-def save_label(directory, item, human, seconds=None) -> dict:
-    """Append one label line (never rewrites a line). Returns the record."""
+def save_label(directory, item, human, seconds=None, shown=None) -> dict:
+    """Append one label line (never rewrites a line). ``shown`` = what the page pre-filled (Claude's label,
+    else the earlier reader): kept in the record with ``diff_shown`` so the Human's corrections can be
+    learned from. Returns the record."""
     directory = Path(directory)
     refuse_data_dir(directory)
     ai = item.get("ai")
@@ -398,6 +406,8 @@ def save_label(directory, item, human, seconds=None) -> dict:
     rec = {"key": item["key"], "batch": item.get("batch"), "media_id": item.get("media_id"),
            "listing_id": item.get("listing_id"), "saved_at": now_iso(), "labeler": "human",
            "human": human, "ai": ai, "ai_hash": _hash(ai), "diff": diff(ai, human)}
+    if shown:
+        rec.update(shown=shown, shown_source=shown.get("source"), diff_shown=diff_shown(shown, human))
     if isinstance(seconds, (int, float)) and 0 <= seconds < 86400:
         rec["seconds"] = round(float(seconds), 1)
     directory.mkdir(parents=True, exist_ok=True)
@@ -518,6 +528,10 @@ def form_spec() -> dict:
                            for c in qa.CLASSES for r in (qa.UNIT_ROOMS + qa.COMMON_KINDS + (qa.NO_ROOM,))},
             "presence_only": {q: list(r) for q, r in qa.PRESENCE_ONLY_ROOMS.items()},
             "question_text": QUESTION_TEXT, "order": list(qa.QUESTION_ORDER),
+            "score_dims": {d: {"name": n, "anchors": a, "proposed": d in PROPOSED_DIMS}
+                           for d, (n, a) in SCORE_DIMS.items()},
+            "eras": list(ERAS), "era_text": ERA_TEXT, "evidence": list(EVIDENCE), "evidence_text": EVIDENCE_TEXT,
+            "flags": list(FLAGS), "flag_text": FLAG_TEXT, "sqft_per_m2": SQFT_PER_M2,
             "skip": SKIP, "other": OTHER, "no_room": qa.NO_ROOM}
 
 
@@ -537,7 +551,8 @@ LOCALE_LANG = "zh"
 LOCALE_FILE = "ui_%s.json" % LOCALE_LANG
 LANG_COOKIE = "photo_lab_lang"
 LANG_MODES = ("both", LOCALE_LANG, "en")
-CODE_KINDS = ("cls", "room", "opt", "q", "help")
+CODE_KINDS = ("cls", "room", "opt", "q", "help", "dim", "anchor", "era", "evidence", "flag")
+SENTENCE_KINDS = ("q", "help", "anchor", "era", "evidence", "flag", "dim")   # shown as text, not as a code
 _CJK = re.compile(r"[\u3000-\u303f\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff00-\uffef]")
 _LATIN = re.compile("[A-Za-z]{2,}")
 
@@ -574,6 +589,16 @@ def code_keys() -> dict:
         out["opt:" + a] = a
     for q in qa.QUESTION_ORDER:
         out["q:" + q] = QUESTION_TEXT[q]
+    for d, (name, anchors) in SCORE_DIMS.items():         # the v2 judgments (D26-D29)
+        out["dim:" + d] = name
+        for n, text in anchors.items():
+            out["anchor:%s:%d" % (d, n)] = text
+    for e in ERAS:
+        out["era:" + e] = ERA_TEXT[e]
+    for e in EVIDENCE:
+        out["evidence:" + e] = EVIDENCE_TEXT[e]
+    for f in FLAGS:
+        out["flag:" + f] = FLAG_TEXT[f]
     return out
 
 
@@ -602,4 +627,346 @@ def ui_strings() -> list:
             seen.add(en)
             out.append((en, en))
     out += sorted(code_keys().items())
+    return out
+
+
+# --------------------------------------------------------------------------- #
+#  v2 (D26-D29, the Human's picks 2026-10-21): judgments, panels, Claude's labels #
+# --------------------------------------------------------------------------- #
+# The Human's labels showed what a person reads in a listing photo beyond the questionnaire: the area
+# (an m2 range from reference objects), the finish and the building's era, whether the space works, the
+# light (and whether it was edited), cleanliness, how much the photo is evidence about the unit at all,
+# and that a collage is several photos (split it, never read it as one big room). Scores are 1-5 with
+# anchors (D26); areas are m2 ranges with sqft beside (D27); a collage is labeled panel by panel (D28,
+# superseding D14); the dimensions are the Human's four groups plus four proposed by Claude, marked
+# PROPOSED until the Human approves them (D29).
+SCORE_DIMS = {
+    "light": ("Daylight", {1: "dark: little or no daylight", 2: "dim: daylight weak or one small window",
+                           3: "adequate daylight", 4: "bright: good windows, daylight fills the room",
+                           5: "very bright: large windows, direct light"}),
+    "finish": ("Finish and renovation", {1: "worn or damaged: needs work", 2: "dated but intact",
+                                         3: "ordinary and maintained", 4: "recently updated",
+                                         5: "newly renovated or new-construction finishes"}),
+    "layout": ("Use of space", {1: "awkward: hard to use", 2: "cramped or wasteful", 3: "workable",
+                                4: "well arranged", 5: "excellent use of space"}),
+    "cleanliness": ("Cleanliness", {1: "dirty or badly cluttered", 2: "messy", 3: "acceptable", 4: "clean",
+                                    5: "spotless"}),
+    # proposed by Claude, pending the Human's approval (D29)
+    "storage": ("Storage (proposed)", {1: "none visible", 2: "very little", 3: "some", 4: "good",
+                                       5: "generous built-in storage"}),
+    "privacy": ("Privacy and outlook (proposed)", {1: "windows face a wall or neighbours up close",
+                                                   2: "overlooked", 3: "ordinary", 4: "open outlook",
+                                                   5: "open and private"}),
+    "photo_honesty": ("Photo honesty (proposed)", {1: "misleading: heavy edits, extreme wide angle or hides "
+                                                      "problems", 2: "noticeably flattering", 3: "usual listing "
+                                                   "photo", 4: "fair", 5: "plain and faithful"}),
+}
+PROPOSED_DIMS = ("storage", "privacy", "photo_honesty")
+ERAS = ("prewar", "postwar", "1980_2009", "2010_plus", "unknown")
+ERA_TEXT = {"prewar": "pre-war (before about 1940)", "postwar": "post-war (about 1940-1979)",
+            "1980_2009": "about 1980-2009", "2010_plus": "2010 or later", "unknown": "cannot tell"}
+EVIDENCE = ("direct", "indirect", "noise")
+EVIDENCE_TEXT = {"direct": "direct evidence about the unit itself",
+                 "indirect": "indirect: the building, an amenity, the street (supporting evidence only)",
+                 "noise": "noise: a notice, a logo, a stock picture, nothing about this home"}
+FLAGS = ("model_unit_suspect", "virtually_staged", "exposure_edited", "wide_angle", "below_grade", "collage",
+         "duplicate", "maintenance_issue")
+FLAG_TEXT = {"model_unit_suspect": "looks like a model / showroom unit, not the unit for rent",
+             "virtually_staged": "furniture added by computer", "exposure_edited": "brightened / HDR / exposure edited",
+             "wide_angle": "wide-angle lens makes the room look bigger", "below_grade": "semi-basement or below grade",
+             "collage": "several pictures in one image", "duplicate": "shows the same room as another photo",
+             "maintenance_issue": "a maintenance problem shows (water stain, mould, peeling paint, damage)"}
+SQFT_PER_M2 = 10.7639
+AREA_MAX_M2 = 500
+CLAUDE_FILE = "claude_labels.jsonl"
+
+
+def _score(v):
+    try:
+        n = int(str(v).strip())
+    except (TypeError, ValueError):
+        return None
+    return n if 1 <= n <= 5 else None
+
+
+def _area(lo, hi):
+    """A clean m2 range [low, high] (one number = a point), or None."""
+    vals = []
+    for v in (lo, hi):
+        try:
+            f = float(str(v).strip())
+        except (TypeError, ValueError):
+            continue
+        if 0 < f <= AREA_MAX_M2:
+            vals.append(round(f, 1))
+    if not vals:
+        return None
+    return [min(vals), max(vals)]
+
+
+def sqft(area):
+    """The m2 range in square feet (rounded to 5), or None."""
+    if not area:
+        return None
+    return [int(round(a * SQFT_PER_M2 / 5.0) * 5) for a in area]
+
+
+def clean_judgments(raw) -> dict:
+    """Judgments from a form or a Claude label, validated: scores 1-5 (None = cannot judge), the era, an m2
+    range, evidence weight, flags, a one-line verdict. Unknown values are dropped, never guessed."""
+    raw = raw if isinstance(raw, dict) else {}
+    scores = {}
+    for dim in SCORE_DIMS:
+        s = raw.get("scores", {}).get(dim) if isinstance(raw.get("scores"), dict) else None
+        s = s if isinstance(s, dict) else {"score": s}
+        scores[dim] = {"score": _score(s.get("score")), "note": _clean(s.get("note"), 500)}
+    era = raw.get("era") if isinstance(raw.get("era"), dict) else {"value": raw.get("era")}
+    area = raw.get("area_m2")
+    area = _area(*(area[:2] if isinstance(area, (list, tuple)) and area else (area, None)))
+    return {"scores": scores,
+            "era": {"value": era.get("value") if era.get("value") in ERAS else "unknown",
+                    "cue": _clean(era.get("cue"), 500)},
+            "area_m2": area, "area_sqft": sqft(area), "area_basis": _clean(raw.get("area_basis"), 500),
+            "evidence": raw.get("evidence") if raw.get("evidence") in EVIDENCE else None,
+            "flags": [f for f in FLAGS if f in (raw.get("flags") or [])],
+            "verdict": _clean(raw.get("verdict"), 1000)}
+
+
+def clean_panels(raw) -> list:
+    """The panels of a collage / multi-room photo: [{name, photo_class, rooms, area_m2, area_sqft,
+    description}] (D28). An invalid class becomes 'unclear'; rooms outside the class are dropped."""
+    out = []
+    for p in raw if isinstance(raw, list) else []:
+        if not isinstance(p, dict):
+            continue
+        cls = p.get("photo_class") if p.get("photo_class") in qa.CLASSES else "unclear"
+        allowed = _rooms(cls)
+        rooms = [r for r in (p.get("rooms") or []) if r in allowed]
+        area = p.get("area_m2")
+        area = _area(*(area[:2] if isinstance(area, (list, tuple)) and area else (area, None)))
+        out.append({"name": _clean(p.get("name"), 60) or "panel %d" % (len(out) + 1), "photo_class": cls,
+                    "rooms": rooms, "area_m2": area, "area_sqft": sqft(area),
+                    "description": _clean(p.get("description"), 1500)})
+        if len(out) >= 6:
+            break
+    return out
+
+
+def judgments_from_form(form) -> dict:
+    """The judgment fields of the labeling page (j_<dim>, jn_<dim>, era, era_cue, area_lo/hi, ...)."""
+    return clean_judgments({
+        "scores": {d: {"score": form.get("j_" + d), "note": form.get("jn_" + d)} for d in SCORE_DIMS},
+        "era": {"value": form.get("era"), "cue": form.get("era_cue")},
+        "area_m2": [form.get("area_lo"), form.get("area_hi")], "area_basis": form.get("area_basis"),
+        "evidence": form.get("evidence"), "flags": _picked(form, "flags"), "verdict": form.get("verdict")})
+
+
+def panels_from_form(form) -> list:
+    """Panels posted as p<i>_name, p<i>_class, p<i>_rooms (comma list), p<i>_lo / p<i>_hi, p<i>_desc."""
+    raw = []
+    for i in range(6):
+        name = form.get("p%d_name" % i)
+        if name is None and form.get("p%d_class" % i) is None:
+            continue
+        raw.append({"name": name, "photo_class": form.get("p%d_class" % i),
+                    "rooms": [r.strip() for r in str(form.get("p%d_rooms" % i) or "").split(",") if r.strip()],
+                    "area_m2": [form.get("p%d_lo" % i), form.get("p%d_hi" % i)],
+                    "description": form.get("p%d_desc" % i)})
+    return clean_panels(raw)
+
+
+# --- Claude's labels (a separate append-only file: the Human's ground truth never mixes with them) -----
+def claude_history(directory) -> list:
+    path = Path(directory) / CLAUDE_FILE
+    if not path.is_file():
+        return []
+    out = []
+    for line in path.read_text(encoding="utf-8").split("\n"):
+        if line.strip():
+            try:
+                rec = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(rec, dict) and rec.get("key") and isinstance(rec.get("label"), dict):
+                out.append(rec)
+    return out
+
+
+def latest_claude(directory) -> dict:
+    out = {}
+    for rec in claude_history(directory):
+        out[rec["key"]] = rec
+    return out
+
+
+def clean_claude_label(item, raw) -> dict:
+    """A label Claude produced, validated like the Human's: class, rooms, answers (only the questions of
+    those rooms, only valid values), description, judgments, panels."""
+    raw = raw if isinstance(raw, dict) else {}
+    cls = raw.get("photo_class") if raw.get("photo_class") in qa.CLASSES else "unclear"
+    allowed = _rooms(cls)
+    rooms = [r for r in allowed if r in (raw.get("rooms") or [])]
+    if allowed and not rooms:
+        cls, rooms = "unclear", []
+    answers = {}
+    for q in asked_questions(cls, rooms):
+        v = (raw.get("answers") or {}).get(q)
+        if v == SKIP or v in qa.QUESTIONS[q][0]:
+            answers[q] = v
+    judg = clean_judgments(raw.get("judgments"))
+    judg["verdict_zh"] = _clean((raw.get("judgments") or {}).get("verdict_zh"), 1000)
+    panels = clean_panels(raw.get("panels"))
+    for p_, r_ in zip(panels, [x for x in (raw.get("panels") or []) if isinstance(x, dict)]):
+        p_["description_zh"] = _clean(r_.get("description_zh"), 1500)
+    return {"photo_class": cls, "rooms": rooms, "room": rooms[0] if rooms else qa.NO_ROOM, "answers": answers,
+            "description": _clean(raw.get("description"), TEXT_MAX),
+            "description_zh": _clean(raw.get("description_zh"), TEXT_MAX), "judgments": judg,
+            "panels": panels, "note": _clean(raw.get("note"), TEXT_MAX)}
+
+
+def save_claude_label(directory, item, label, model, run=None) -> dict:
+    directory = Path(directory)
+    refuse_data_dir(directory)
+    rec = {"key": item["key"], "batch": item.get("batch"), "media_id": item.get("media_id"),
+           "listing_id": item.get("listing_id"), "labeled_at": now_iso(), "labeler": "claude", "model": model,
+           "run": run, "label": label}
+    with open(directory / CLAUDE_FILE, "a", encoding="utf-8") as fh:
+        fh.write(json.dumps(rec, ensure_ascii=False, sort_keys=True) + "\n")
+    return rec
+
+
+# --- review mode: what the page shows is Claude's label (else the earlier reader); the Human corrects -----
+CLAUDE_LISTINGS = "claude_listings.jsonl"
+
+
+def clean_listing_summary(raw) -> dict:
+    raw = raw if isinstance(raw, dict) else {}
+    area = raw.get("total_area_m2")
+    area = _area(*(area[:2] if isinstance(area, (list, tuple)) and area else (area, None)))
+    return {"total_area_m2": area, "total_area_sqft": sqft(area), "area_basis": _clean(raw.get("area_basis"), 500),
+            "building_era": raw.get("building_era") if raw.get("building_era") in ERAS else "unknown",
+            "finish": _score(raw.get("finish")), "light": _score(raw.get("light")),
+            "verdict": _clean(raw.get("verdict"), 1500), "verdict_zh": _clean(raw.get("verdict_zh"), 1500)}
+
+
+def save_claude_listing(directory, batch, listing_id, summary, model, run=None) -> dict:
+    directory = Path(directory)
+    refuse_data_dir(directory)
+    rec = {"key": "%s:listing:%s" % (batch, listing_id), "batch": batch, "listing_id": listing_id,
+           "labeled_at": now_iso(), "labeler": "claude", "model": model, "run": run,
+           "summary": clean_listing_summary(summary)}
+    with open(directory / CLAUDE_LISTINGS, "a", encoding="utf-8") as fh:
+        fh.write(json.dumps(rec, ensure_ascii=False, sort_keys=True) + "\n")
+    return rec
+
+
+def latest_claude_listings(directory) -> dict:
+    """{(batch, listing_id): the newest listing summary Claude wrote}."""
+    path = Path(directory) / CLAUDE_LISTINGS
+    out = {}
+    if path.is_file():
+        for line in path.read_text(encoding="utf-8").split("\n"):
+            if line.strip():
+                try:
+                    rec = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(rec, dict) and isinstance(rec.get("summary"), dict):
+                    out[(rec.get("batch"), rec.get("listing_id"))] = rec
+    return out
+
+
+def shown_label(item, claude_rec) -> dict:
+    """What the labeling page pre-fills and compares with: Claude's newest label for this photo when there is
+    one, else the earlier automated reading (no judgments). The answers carry the earlier reader's cue when
+    it gave the same answer (Claude's labels carry no per-answer cue)."""
+    ai = item.get("ai") or {}
+    ai_answers = ai.get("answers") or {}
+    if claude_rec and isinstance(claude_rec.get("label"), dict):
+        lab = claude_rec["label"]
+        answers = {}
+        for q, v in (lab.get("answers") or {}).items():
+            prior = ai_answers.get(q) or {}
+            answers[q] = {"answer": v, "cue": prior.get("cue", "") if prior.get("answer") == v else "",
+                          "confidence": "", "earlier": prior.get("answer")}
+        return {"source": "claude", "labeled_at": claude_rec.get("labeled_at"), "model": claude_rec.get("model"),
+                "photo_class": lab.get("photo_class"), "rooms": list(lab.get("rooms") or []),
+                "room": lab.get("room") or qa.NO_ROOM, "answers": answers,
+                "description": lab.get("description", ""), "description_zh": lab.get("description_zh", ""),
+                "judgments": lab.get("judgments"), "panels": lab.get("panels") or [], "note": lab.get("note", "")}
+    if not ai:
+        return {}
+    return {"source": "reader", "labeled_at": ai.get("analyzed_at"), "model": ai.get("model"),
+            "photo_class": ai.get("photo_class"), "rooms": [ai.get("room")] if ai.get("room") not in (None, "", qa.NO_ROOM) else [],
+            "room": ai.get("room") or qa.NO_ROOM, "answers": ai_answers, "description": ai.get("description", ""),
+            "description_zh": "", "judgments": None, "panels": [], "note": ""}
+
+
+def _overlap(a, b) -> bool:
+    return bool(a and b) and a[0] <= b[1] and b[0] <= a[1]
+
+
+def diff_shown(shown, human) -> list:
+    """Where the Human corrected what the page showed (Claude's label): class, rooms, answers, every score,
+    the era, the area (ranges that do not overlap), evidence, flags, the number of panels."""
+    if not shown:
+        return ["nothing_shown"]
+    out = []
+    if human.get("photo_class") != shown.get("photo_class"):
+        out.append("class")
+    if set(human_rooms(human)) != set(shown.get("rooms") or [_room(shown.get("room"))]):
+        out.append("room")
+    sa = {q: (v or {}).get("answer") for q, v in (shown.get("answers") or {}).items()}
+    for q in sorted(set(sa) | set(human.get("answers") or {})):
+        if (human.get("answers") or {}).get(q) != sa.get(q):
+            out.append("answer:" + q)
+    sj, hj = shown.get("judgments") or {}, human.get("judgments") or {}
+    if sj and hj:
+        for dim in SCORE_DIMS:
+            a = ((sj.get("scores") or {}).get(dim) or {}).get("score")
+            b = ((hj.get("scores") or {}).get(dim) or {}).get("score")
+            if a != b:
+                out.append("score:" + dim)
+        if (sj.get("era") or {}).get("value") != (hj.get("era") or {}).get("value"):
+            out.append("era")
+        if (sj.get("area_m2") or hj.get("area_m2")) and not _overlap(sj.get("area_m2"), hj.get("area_m2")):
+            out.append("area")
+        if sj.get("evidence") != hj.get("evidence"):
+            out.append("evidence")
+        if set(sj.get("flags") or []) != set(hj.get("flags") or []):
+            out.append("flags")
+        if len(shown.get("panels") or []) != len(human.get("panels") or []):
+            out.append("panels")
+    return out
+
+
+def claude_agreement(labels) -> dict:
+    """How the Human corrected Claude's labels (only labels saved over a Claude label): the fields changed,
+    the mean score gap per dimension, how often the area ranges overlap, and the descriptions and verdicts
+    side by side (the material the next prompt learns from)."""
+    out = {"n": 0, "fields": {}, "score_gap": {}, "area": [0, 0], "rows": []}
+    gaps = {}
+    for key, rec in sorted(labels.items()):
+        if rec.get("shown_source") != "claude":
+            continue
+        shown, human = rec.get("shown") or {}, rec.get("human") or {}
+        out["n"] += 1
+        d = diff_shown(shown, human)
+        for f in d:
+            out["fields"][f] = out["fields"].get(f, 0) + 1
+        sj, hj = shown.get("judgments") or {}, human.get("judgments") or {}
+        for dim in SCORE_DIMS:
+            a = ((sj.get("scores") or {}).get(dim) or {}).get("score")
+            b = ((hj.get("scores") or {}).get(dim) or {}).get("score")
+            if a and b:
+                gaps.setdefault(dim, []).append(abs(a - b))
+        if sj.get("area_m2") and hj.get("area_m2"):
+            out["area"][1] += 1
+            out["area"][0] += _overlap(sj["area_m2"], hj["area_m2"])
+        out["rows"].append({"key": key, "media_id": rec.get("media_id"), "diff": d,
+                            "claude_description": shown.get("description"),
+                            "claude_description_zh": shown.get("description_zh"),
+                            "human_description": human.get("description"),
+                            "claude_verdict": sj.get("verdict"), "human_verdict": human.get("verdict")})
+    out["score_gap"] = {dim: [round(sum(v) / len(v), 2), len(v)] for dim, v in gaps.items()}
     return out

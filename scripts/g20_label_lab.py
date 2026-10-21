@@ -209,6 +209,39 @@ def cmd_build_sample(a):
                                                                      path))
 
 
+def cmd_import_claude(a):
+    """Append Claude's labels (a labeling run's result: [{i, final: {listing_summary, labels}}]) to the lab,
+    validated like a form; a label for a photo outside its listing's targets is refused, never guessed."""
+    from nest.vision import label_lab as ll
+
+    _refuse_live(a.out)
+    groups = json.loads(Path(a.groups).read_text(encoding="utf-8"))
+    result = json.loads(Path(a.result).read_text(encoding="utf-8"))
+    items = {i["key"]: i for i in ll.load_items(a.out)}
+    saved = refused = summaries = 0
+    missing = set()
+    for r in result:
+        g = groups[int(r["i"])]
+        targets = {t["key"] for t in g["targets"]}
+        final = r.get("final") or {}
+        got = set()
+        for raw in final.get("labels") or []:
+            key = raw.get("key")
+            if key not in targets or key not in items:
+                refused += 1
+                print("refused: %s is not a target of listing %s" % (key, g["listing_id"]))
+                continue
+            ll.save_claude_label(a.out, items[key], ll.clean_claude_label(items[key], raw), a.model, run=a.run)
+            got.add(key)
+            saved += 1
+        missing |= targets - got
+        if final.get("listing_summary"):
+            ll.save_claude_listing(a.out, g["batch"], g["listing_id"], final["listing_summary"], a.model, run=a.run)
+            summaries += 1
+    print("saved %d labels and %d listing summaries; refused %d; targets without a label: %d %s"
+          % (saved, summaries, refused, len(missing), sorted(missing)[:10]))
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -237,6 +270,13 @@ def main(argv=None):
     s.add_argument("--sample", required=True)
     s.add_argument("--out", required=True)
     s.set_defaults(fn=cmd_build_sample)
+    s = sub.add_parser("import-claude")
+    s.add_argument("--result", required=True)
+    s.add_argument("--groups", required=True)
+    s.add_argument("--out", required=True)
+    s.add_argument("--model", default="claude-opus-5-5")
+    s.add_argument("--run", default="")
+    s.set_defaults(fn=cmd_import_claude)
     a = p.parse_args(argv)
     a.fn(a)
 

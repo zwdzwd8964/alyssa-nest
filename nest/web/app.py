@@ -2749,7 +2749,7 @@ def _lab_render(request, d, status_code=200, **ctx):
     def tcode(key):
         en = english.get(key, key.split(":", 1)[-1])
         tr = locale.get(key)
-        sentence = key.split(":", 1)[0] in ("q", "help")
+        sentence = key.split(":", 1)[0] in _ll.SENTENCE_KINDS
         if mode == "en" or not tr:
             return escape(en)
         if sentence:
@@ -2803,8 +2803,13 @@ def _lab_item_page(request, d, items, labels, item, batch, *, saved="", err="", 
     in_scope = [i for i in items if scope is None or i["batch"] == scope]
     newest = labels.get(key)
     label = {"human": draft} if draft is not None else newest
+    claude = _ll.latest_claude(d).get(key)
+    shown = _ll.shown_label(item, claude)
+    summary = _ll.latest_claude_listings(d).get((item.get("batch"), item.get("listing_id")))
     return _lab_render(
         request, d, status_code=status_code, mode="item", lab=str(d), item=item, label=label,
+        shown=shown, claude=claude, listing_summary=(summary or {}).get("summary"),
+        listing_summary_at=(summary or {}).get("labeled_at"), saved_at=(newest or {}).get("saved_at"),
         spec=_ll.form_spec(), base=(newest or {}).get("saved_at", "") if base is None else base,
         prev_key=_ll.neighbour(items, labels, key, -1, batch=scope),
         next_key=_ll.neighbour(items, labels, key, 1, batch=scope),
@@ -2854,7 +2859,7 @@ async def photo_lab_save(request: Request):
         seconds = float(form.get("seconds") or "")
     except ValueError:
         seconds = None
-    _ll.save_label(d, item, human, seconds)
+    _ll.save_label(d, item, human, seconds, shown=_ll.shown_label(item, _ll.latest_claude(d).get(key)))
     labels[key] = True
     back = "/develop/photo-lab/item?" + urlencode({"key": key, "batch": batch})
     if form.get("go") == "stay":
@@ -2894,7 +2899,8 @@ def photo_lab_agreement(request: Request):
 
     d, items, labels = _lab()
     return _lab_render(request, d, mode="agreement", lab=str(d) if d else None,
-                       agree=_ll.agreement(items, labels), batches=_ll.progress(items, labels))
+                       agree=_ll.agreement(items, labels), batches=_ll.progress(items, labels),
+                       vs_claude=_ll.claude_agreement(labels))
 
 
 @app.get("/develop/photo-lab/strings", response_class=HTMLResponse)
