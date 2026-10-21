@@ -844,9 +844,16 @@ def clean_listing_summary(raw) -> dict:
     area = raw.get("total_area_m2")
     area = _area(*(area[:2] if isinstance(area, (list, tuple)) and area else (area, None)))
     return {"total_area_m2": area, "total_area_sqft": sqft(area), "area_basis": _clean(raw.get("area_basis"), 500),
-            "building_era": raw.get("building_era") if raw.get("building_era") in ERAS else "unknown",
+            "building_era": _era_code(raw.get("building_era")), "era_text": _clean(raw.get("building_era"), 500),
             "finish": _score(raw.get("finish")), "light": _score(raw.get("light")),
             "verdict": _clean(raw.get("verdict"), 1500), "verdict_zh": _clean(raw.get("verdict_zh"), 1500)}
+
+
+def _era_code(text) -> str:
+    """The era code a free phrase names first ('prewar. Cues: ...' -> 'prewar'), else 'unknown'."""
+    low = str(text or "").lower().replace("-", "").replace(" ", "").replace("_", "")
+    hits = [(low.find(e.replace("_", "")), e) for e in ERAS if e != "unknown" and e.replace("_", "") in low]
+    return min(hits)[1] if hits else "unknown"
 
 
 def save_claude_listing(directory, batch, listing_id, summary, model, run=None) -> dict:

@@ -2718,7 +2718,8 @@ def _lab_render(request, d, status_code=200, **ctx):
 
     from ..vision import label_lab as _ll
 
-    locale = _ll.load_locale(d)
+    # a "translation" identical to the original (a name such as Claude) is shown once, not twice
+    locale = {k: v for k, v in _ll.load_locale(d).items() if v.strip() != k.split(":", 1)[-1].strip() and v.strip() != k}
     mode = _ll.lang_mode(request.cookies.get(_ll.LANG_COOKIE, ""), locale)
 
     def tp(en):
@@ -2737,7 +2738,7 @@ def _lab_render(request, d, status_code=200, **ctx):
 
     def tf(en, **kw):
         tr = locale.get(en)
-        vals = {k: escape(str(v)) for k, v in kw.items()}
+        vals = {k: escape(v) for k, v in kw.items()}       # escape() keeps safe markup (a translated name) as it is
         if mode == "en" or not tr:
             return Markup(escape(en)) % vals
         if mode == _ll.LOCALE_LANG:
