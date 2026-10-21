@@ -146,6 +146,8 @@ ROUTE_POLICY = {
     ("GET", "/develop/photo-lab/agreement"): ADMIN,
     ("GET", "/develop/photo-lab/export"): ADMIN,
     ("GET", "/develop/photo-lab/strings"): ADMIN,        # D25: the interface strings beside their translation
+    ("POST", "/develop/photo-lab/vote"): ADMIN,          # D30: a blind A / B vote line in the lab directory
+    ("POST", "/develop/photo-lab/reveal"): ADMIN,        # D30: names the blind sides (a line, kept)
     ("GET", "/develop/costs"): ADMIN,
     ("POST", "/develop/costs/reprice"): ADMIN,
     # Harvest: starts a local process that drives the maker's Chrome — a maker tool, page included.

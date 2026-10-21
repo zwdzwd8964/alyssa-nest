@@ -66,8 +66,12 @@ class LabError(ValueError):
 STALE_SAVE = ("this photo was saved again (in another tab?) after you opened it - your version is below; "
               "save again to make it the label (the other one stays in the history)")
 # Every message a refused save can show (translated on the page like any other interface string).
+VOTE_PICK = "pick A, B, both good or both poor"
+VOTE_NO_PAIR = "there is no pair of readings to compare for this photo"
+VOTE_STALE = "the readings changed since you opened this page: look at them again, then vote"
 ERROR_STRINGS = ("pick a photo class", "pick a room for this class", "name the category you propose",
-                 "name the room you propose", "not an answer to this question", STALE_SAVE)
+                 "name the room you propose", "not an answer to this question", STALE_SAVE, VOTE_PICK, VOTE_NO_PAIR,
+                 VOTE_STALE)
 
 
 def lab_dir():
@@ -704,6 +708,13 @@ def _area(lo, hi):
     return [min(vals), max(vals)]
 
 
+def area_of(value):
+    """An m2 range from any shape a form or a model gives: [low, high], [one number], a bare number, or
+    nothing (None when it holds no usable number). Never raises."""
+    vals = list(value)[:2] if isinstance(value, (list, tuple)) else [value]
+    return _area(*(vals + [None, None])[:2])
+
+
 def sqft(area):
     """The m2 range in square feet (rounded to 5), or None."""
     if not area:
@@ -722,7 +733,7 @@ def clean_judgments(raw) -> dict:
         scores[dim] = {"score": _score(s.get("score")), "note": _clean(s.get("note"), 500)}
     era = raw.get("era") if isinstance(raw.get("era"), dict) else {"value": raw.get("era")}
     area = raw.get("area_m2")
-    area = _area(*(area[:2] if isinstance(area, (list, tuple)) and area else (area, None)))
+    area = area_of(area)
     return {"scores": scores,
             "era": {"value": era.get("value") if era.get("value") in ERAS else "unknown",
                     "cue": _clean(era.get("cue"), 500)},
@@ -743,7 +754,7 @@ def clean_panels(raw) -> list:
         allowed = _rooms(cls)
         rooms = [r for r in (p.get("rooms") or []) if r in allowed]
         area = p.get("area_m2")
-        area = _area(*(area[:2] if isinstance(area, (list, tuple)) and area else (area, None)))
+        area = area_of(area)
         out.append({"name": _clean(p.get("name"), 60) or "panel %d" % (len(out) + 1), "photo_class": cls,
                     "rooms": rooms, "area_m2": area, "area_sqft": sqft(area),
                     "description": _clean(p.get("description"), 1500)})
@@ -842,7 +853,7 @@ CLAUDE_LISTINGS = "claude_listings.jsonl"
 def clean_listing_summary(raw) -> dict:
     raw = raw if isinstance(raw, dict) else {}
     area = raw.get("total_area_m2")
-    area = _area(*(area[:2] if isinstance(area, (list, tuple)) and area else (area, None)))
+    area = area_of(area)
     return {"total_area_m2": area, "total_area_sqft": sqft(area), "area_basis": _clean(raw.get("area_basis"), 500),
             "building_era": _era_code(raw.get("building_era")), "era_text": _clean(raw.get("building_era"), 500),
             "finish": _score(raw.get("finish")), "light": _score(raw.get("light")),

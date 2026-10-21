@@ -74,6 +74,10 @@
  @media (max-width:900px){.cols{grid-template-columns:1fr}}
  .sumbox{font-size:.86rem;background:#f3f0fa;border:1px solid #ddd5ef;border-radius:10px;padding:8px 10px;margin:8px 0}
  table.strings td.miss{color:#9a3025}
+ .blindcol{border:1px solid #d6cdea;border-radius:12px;padding:8px 12px;background:#fbfaff}
+ .blindcol h4{margin:2px 0 6px}
+ .blindcol table.agree td{font-size:.82rem}
+ .blindvote{margin-top:10px}
 </style>
 
 <div class="page-head">
@@ -149,6 +153,32 @@
 </section>
 
 {% elif mode == 'agreement' %}
+{% if deep %}
+<section class="panel" id="blind">
+  <h3>{{ t("The two new readers (blind)") }}</h3>
+  <p class="muted">{{ tf("%(n)s photo(s) read; you voted blind on %(v)s.", n=deep.photos, v=deep.tally.n) }}
+    {{ tf("Both good: %(g)s; both poor: %(p)s.", g=deep.tally.both_good, p=deep.tally.both_poor) }}
+    {% if deep.tally.hidden %}{{ tf("%(n)s decided vote(s) wait for the reveal.", n=deep.tally.hidden) }}{% endif %}
+    {% if deep.tally.sighted %}{{ tf("%(n)s vote(s) cast after the reveal are kept apart.", n=deep.tally.sighted) }}{% endif %}
+    {% if deep.tally.stale %}{{ tf("%(n)s vote(s) judged an earlier reading and are not counted.", n=deep.tally.stale) }}{% endif %}</p>
+  {% if deep.revealed %}
+  <p class="muted">{{ t("Agreement with your labels counts only what you set yourself, in labels saved before the reading; pre-filled values you saved unchanged are counted apart, as agreement with an earlier reader.") }}</p>
+  <table class="agree"><tr><th>{{ t("Model") }}</th><th>{{ t("Won") }}</th><th>{{ t("Lost") }}</th><th>{{ t("Your labels compared") }}</th><th>{{ t("Class") }}</th><th>{{ t("Rooms") }}</th><th>{{ t("Answers") }}</th><th>{{ t("Pre-fill you kept (class / rooms / answers)") }}</th></tr>
+    {% for m in (deep.tally.models.keys()|list + deep.truth.keys()|list)|unique|sort %}{% set w = deep.tally.models.get(m) or {} %}{% set tr = deep.truth.get(m) %}
+    <tr><td>{{ m }}</td><td>{{ w.won or 0 }}</td><td>{{ w.lost or 0 }}</td><td>{{ tr.photos if tr else 0 }}</td>
+      {% for f in ['class', 'rooms', 'answers'] %}<td>{% if tr and tr.mine[f][1] %}{{ tr.mine[f][0] }}/{{ tr.mine[f][1] }}{% else %}&ndash;{% endif %}</td>{% endfor %}
+      <td class="muted">{% if tr %}{% for f in ['class', 'rooms', 'answers'] %}{{ tr.kept[f][0] }}/{{ tr.kept[f][1] }}{% if not loop.last %} &middot; {% endif %}{% endfor %}{% endif %}</td></tr>{% endfor %}
+  </table>
+  {% endif %}
+  {% if deep.hidden %}
+  <p>{{ tf("%(n)s photo(s) still show hidden sides. Reveal only when you are done voting on them: after that they show the model's name. Readings written later are blind again.", n=deep.hidden) }}</p>
+  <form method="post" action="/develop/photo-lab/reveal" onsubmit="return confirm(this.dataset.ask)" data-ask="{{ tp("Reveal which model is A and which is B?") }}">
+    <button class="btn ghost" type="submit">{{ t("Reveal the models") }}</button></form>
+  {% endif %}
+  <h3>{{ t("Spending (estimate)") }}</h3>
+  <table class="agree">{% for run, by in deep.spend|dictsort %}{% for m, v in by|dictsort %}<tr><td>{{ run }}</td><td>{{ m }}</td><td>${{ '%.2f'|format(v.known) }}</td><td class="muted">{% if v.unknown_max %}{{ tf("+ up to $%(usd)s for calls whose cost is unknown", usd='%.2f'|format(v.unknown_max)) }}{% endif %}</td></tr>{% endfor %}{% endfor %}</table>
+</section>
+{% endif %}
 {% if vs_claude and vs_claude.n %}
 <section class="panel">
   <h3>{{ t("How you corrected Claude's labels") }}</h3>
@@ -207,11 +237,13 @@
 {% else %}
 {# --- one photo -------------------------------------------------------------------------------- #}
 {% set ai = shown or {} %}
-{% set src = t("Claude") if ai.get('source') == 'claude' else t("Earlier reader") %}
+{# before the reveal, the pre-fill is not named: one blind side shares its model (review C20) #}
+{% set src = ((t("Earlier label") if blind and not revealed else t("Claude")) if ai.get('source') == 'claude' else t("Earlier reader")) %}
 {% set cj = ai.get('judgments') or {} %}
+{# cur first: the Human's saved (or refused-draft) judgments are what the form shows again, never Claude's #}
+{% set cur = (label.human if label else none) %}
 {% set hj = (cur.judgments if cur and cur.judgments else none) %}
 {% set jv = hj or cj %}
-{% set cur = (label.human if label else none) %}
 <div class="lab-top">
   <a href="/develop/photo-lab?batch={{ batch|urlencode }}">&larr; {{ t("Lab") }}</a>
   <span><b>{{ item.batch }}</b> &middot; {{ tf("photo %(i)s of %(n)s", i=index, n=total) }} &middot; {{ tf("%(n)s labeled", n=done) }}</span>
@@ -224,6 +256,8 @@
 {% elif saved == item.key %}<div class="lab-toast">{{ t("Saved.") }}</div>
 {% elif saved %}<div class="lab-toast">{{ tf("Saved the previous photo (%(key)s).", key=saved) }}</div>{% endif %}
 {% if err %}<div class="lab-toast err">{{ t("Not saved") }}: {{ t(err) }}.</div>{% endif %}
+{% if voted == item.key %}<div class="lab-toast">{{ t("Your vote is saved.") }} <a href="#blind">{{ t("Back to the comparison") }}</a></div>{% endif %}
+{% if blind %}<p class="lab-ctx"><a href="#blind">{{ t("Two new readers read this photo: compare them blind") }} &darr;</a>{% if vote %} &middot; {{ t("you voted") }}{% endif %}{% if vote_err %} &middot; <b>{{ t("your vote was not saved") }}</b>{% endif %}</p>{% endif %}
 
 <div class="lab-grid lab-wide">
   <div class="lab-photo">
@@ -240,13 +274,13 @@
       {% endfor %}
     </div>
     {% if listing_summary %}{% set ls = listing_summary %}
-    <div class="sumbox"><b>{{ t("Claude's reading of the whole listing") }}</b>
+    <div class="sumbox"><b>{% if blind and not revealed %}{{ t("An earlier reading of the whole listing") }}{% else %}{{ t("Claude's reading of the whole listing") }}{% endif %}</b>
       {% if ls.total_area_m2 %}<br>{{ t("Total area") }}: {{ ls.total_area_m2[0]|round|int }}&ndash;{{ ls.total_area_m2[1]|round|int }} m&sup2; ({{ ls.total_area_sqft[0] }}&ndash;{{ ls.total_area_sqft[1] }} sqft){% if ls.area_basis %} &middot; <span class="muted">{{ ls.area_basis }}</span>{% endif %}{% endif %}
       <br>{{ t("Building era") }}: {{ tcode("era:" + ls.building_era) }}{% if ls.finish %} &middot; {{ t("Finish") }} {{ ls.finish }}/5{% endif %}{% if ls.light %} &middot; {{ t("Daylight") }} {{ ls.light }}/5{% endif %}
       <br>{% if lang_mode != 'en' and ls.verdict_zh %}{{ ls.verdict_zh }}{% if lang_mode == 'both' %}<span class="te">{{ ls.verdict }}</span>{% endif %}{% else %}{{ ls.verdict }}{% endif %}
       <div class="when">{{ tf("written %(at)s", at=listing_summary_at) }}</div></div>
     {% endif %}
-    <p class="lab-ctx">{% if claude %}{{ tf("Claude labeled this photo at %(at)s (%(model)s).", at=claude.labeled_at, model=claude.model) }}{% endif %}
+    <p class="lab-ctx">{% if claude %}{% if blind and not revealed %}{{ tf("An earlier label was written at %(at)s.", at=claude.labeled_at) }}{% else %}{{ tf("Claude labeled this photo at %(at)s (%(model)s).", at=claude.labeled_at, model=claude.model) }}{% endif %}{% endif %}
       {% if saved_at %}<br>{{ tf("You last saved it at %(at)s.", at=saved_at) }}{% endif %}</p>
     {% if item.listing.description %}<details class="small"><summary>{{ t("The listing's description") }}</summary><p>{{ item.listing.description }}</p></details>{% endif %}
     {% if item.gold %}<details class="small"><summary>{{ t("Earlier label by two agent labellers (for reference)") }}</summary>
@@ -404,6 +438,68 @@
     </div>
   </form>
 </div>
+
+{% if blind %}
+{% macro words(en, zh) %}{% if lang_mode != 'en' and zh %}{{ zh }}{% if lang_mode == 'both' %}<span class="te">{{ en }}</span>{% endif %}{% else %}{{ en or '-' }}{% endif %}{% endmacro %}
+<section class="panel lab-wide" id="blind">
+  <h3>{{ t("Blind comparison: two new readers") }}</h3>
+  <p class="muted">{{ t("Two models read the whole listing at high resolution and could zoom in. Which side is which model stays hidden until you reveal it on the agreement page; the sides are shuffled photo by photo.") }}
+    {% if blind_listing %}{{ t("The two whole-listing boxes, X and Y, are shuffled apart from A and B: X is not necessarily A.") }}{% endif %}</p>
+  {% if vote_err %}<div class="lab-toast err">{{ t("Your vote was not saved") }}: {{ t(vote_err) }}.</div>{% endif %}
+  {% if vote_stale %}<p class="muted">{{ t("You voted on an earlier reading of this photo; these readings are new.") }}</p>{% endif %}
+  {% if revealed %}<p class="muted">{{ t("The sides of this photo are revealed: a vote now is recorded as sighted, apart from your blind votes.") }}</p>{% endif %}
+  {% if blind_listing %}
+  <div class="cols">
+    {% for side in ['A', 'B'] %}{% set ls = blind_listing[side].summary %}
+    <div class="sumbox"><b>{{ tf("Listing reader %(side)s", side={'A': 'X', 'B': 'Y'}[side]) }}</b>{% if blind_listing.revealed %} &middot; {{ blind_listing.pair[side] }}{% endif %}
+      {% if ls.total_area_m2 %}<br>{{ t("Total area") }}: {{ ls.total_area_m2[0]|round|int }}&ndash;{{ ls.total_area_m2[1]|round|int }} m&sup2; ({{ ls.total_area_sqft[0] }}&ndash;{{ ls.total_area_sqft[1] }} sqft){% if ls.area_basis %} &middot; <span class="muted">{{ ls.area_basis }}</span>{% endif %}{% endif %}
+      <br>{{ t("Building era") }}: {{ tcode("era:" + ls.building_era) }}{% if ls.era_text %} <span class="muted">({{ ls.era_text }})</span>{% endif %}{% if ls.finish %} &middot; {{ t("Finish") }} {{ ls.finish }}/5{% endif %}{% if ls.light %} &middot; {{ t("Daylight") }} {{ ls.light }}/5{% endif %}
+      <br>{{ words(ls.verdict, ls.verdict_zh) }}</div>
+    {% endfor %}
+  </div>
+  {% endif %}
+  <div class="cols">
+    {% for side in ['A', 'B'] %}{% set r = blind[side] %}{% set lb = r.label %}{% set j = lb.judgments or {} %}
+    <div class="blindcol">
+      <h4>{{ tf("Reader %(side)s", side=side) }}{% if revealed %} &middot; <span class="muted">{{ blind.pair[side] }}</span>{% endif %}</h4>
+      <div>{{ tcode("cls:" + lb.photo_class) }}{% for rm in lb.rooms %} / {{ tcode("room:" + rm) }}{% endfor %}{% if j.evidence %} &middot; {{ tcode("evidence:" + j.evidence) }}{% endif %}</div>
+      <div class="claudebox">{{ words(lb.description, lb.description_zh) }}</div>
+      {% if j.verdict %}<div class="small"><b>{{ t("Verdict") }}:</b> {{ words(j.verdict, j.verdict_zh) }}</div>{% endif %}
+      <table class="agree">
+        {% for dname, sc in (j.scores or {})|dictsort %}{% if sc.score %}<tr><td>{{ tcode("dim:" + dname) }}</td><td>{{ sc.score }}/5</td><td class="muted">{{ sc.note }}</td></tr>{% endif %}{% endfor %}
+        {% if j.era %}<tr><td>{{ t("Building era") }}</td><td>{{ tcode("era:" + j.era.value) }}</td><td class="muted">{{ j.era.cue }}</td></tr>{% endif %}
+        {% if j.area_m2 %}<tr><td>{{ t("Area") }}</td><td>{{ j.area_m2[0] }}&ndash;{{ j.area_m2[1] }} m&sup2; ({{ j.area_sqft[0] }}&ndash;{{ j.area_sqft[1] }} sqft)</td><td class="muted">{{ j.area_basis }}</td></tr>{% endif %}
+      </table>
+      {% if j.flags %}<div class="small">{{ t("Flags") }}: {% for f in j.flags %}{{ tcode("flag:" + f) }}{% if not loop.last %}; {% endif %}{% endfor %}</div>{% endif %}
+      {% for pn in lb.panels or [] %}<div class="panelrow small"><b>{{ pn.name }}</b>: {{ tcode("cls:" + pn.photo_class) }}{% for rm in pn.rooms %} / {{ tcode("room:" + rm) }}{% endfor %}{% if pn.area_m2 %} &middot; {{ pn.area_m2[0] }}&ndash;{{ pn.area_m2[1] }} m&sup2;{% endif %}<br>{{ words(pn.description, pn.description_zh) }}</div>{% endfor %}
+      {% if lb.answers %}<details class="small"><summary>{{ t("Questionnaire answers") }}</summary>
+        {% for q, v in lb.answers|dictsort %}<div>{{ tcode("q:" + q) }}: <b>{{ tcode("opt:" + v) }}</b>{% if (lb.cues or {}).get(q) %} <span class="muted">&mdash; {{ lb.cues[q] }}</span>{% endif %}</div>{% endfor %}</details>{% endif %}
+      {# how often each side zoomed would tell the models apart: shown only once the Human reveals them #}
+      {% if revealed and r.zooms %}<details class="small"><summary>{{ tf("It zoomed in %(n)s time(s) on this photo", n=r.zooms|length) }}</summary>
+        {% for z in r.zooms %}<div>{{ z.box|join(', ') }} &mdash; {{ z.why }}</div>{% endfor %}</details>{% endif %}
+      {% if lb.note %}<div class="small muted">{{ lb.note }}</div>{% endif %}
+    </div>
+    {% endfor %}
+  </div>
+  <form method="post" action="/develop/photo-lab/vote" class="lab-form blindvote">
+    <input type="hidden" name="key" value="{{ item.key }}">
+    <input type="hidden" name="batch" value="{{ batch }}">
+    {# which readings this page shows: a vote is refused when they changed meanwhile (review C14) #}
+    <input type="hidden" name="a_id" value="{{ blind.ids.A }}">
+    <input type="hidden" name="b_id" value="{{ blind.ids.B }}">
+    {% set vd = vote_draft or vote or {} %}
+    <div class="opts">
+      <label class="opt"><input type="radio" name="choice" value="A" {{ 'checked' if vd.choice == 'A' }}> {{ t("A is better") }}</label>
+      <label class="opt"><input type="radio" name="choice" value="B" {{ 'checked' if vd.choice == 'B' }}> {{ t("B is better") }}</label>
+      <label class="opt"><input type="radio" name="choice" value="both_good" {{ 'checked' if vd.choice == 'both_good' }}> {{ t("Both good") }}</label>
+      <label class="opt"><input type="radio" name="choice" value="both_poor" {{ 'checked' if vd.choice == 'both_poor' }}> {{ t("Both poor") }}</label>
+    </div>
+    <textarea class="note" name="vote_note" placeholder="{{ tp("Why (optional): what one side saw or missed") }}">{{ vd.note or '' }}</textarea>
+    <p><button class="btn" type="submit">{{ t("Save my vote") }}</button>
+      {% if vote %}<span class="muted">{{ tf("You voted at %(at)s.", at=vote.at) }}</span>{% endif %}</p>
+  </form>
+</section>
+{% endif %}
 
 <script>
 (function () {

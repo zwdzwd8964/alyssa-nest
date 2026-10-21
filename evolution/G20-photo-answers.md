@@ -119,6 +119,8 @@ Agreement is not accuracy here: the reference is itself a model reading descript
 | D27 | How area is estimated | **An m2 range per room (or per panel), square feet beside**, with its basis: the reference objects used. |
 | D28 | A collage or several rooms in one image | **Split into panels**, each with its own class, rooms, area and description; never read as one big room. **Supersedes D14** (largest panel only). |
 | D29 | Which judgments each photo carries | **All four of the Human's groups** (daylight + edited exposure; finish + building era; area + use of space; cleanliness + evidence weight + model-unit / semi-basement flags) **plus Claude's proposals** (storage, privacy and outlook, photo honesty) shown as PROPOSED until the Human approves or drops them. Claude labels the remaining photos in the Human's style (`evolution/G20-labeling-handbook.md`, a draft for their review); the Human reviews, and their own text is kept apart from Claude's for comparison. |
+| D30 | The new reader (the Human, 2026-10-21: a web chat model estimates area, scores and describes well; the API reader must too) | **The strongest models, head to head: Claude Opus 5.5 and GPT-6 Astra**, each reading a whole listing at high resolution with a zoom tool, the handbook and the Human's own labels of other listings as examples (§3.13). The Anthropic key already in the environment is used. **First a paid pilot of 3 listings under an $8 cap**, then the full price for the lab's listings is asked. The two readings are **compared blind in the lab** (sides A / B shuffled per photo, revealed when the Human chooses). **D9 stays open: the judgments are shown only, never scored, until they are validated.** |
+| D31 | Where the deep reader runs for the lab (the Human, 2026-10-21, after the pilot) | **On the Claude subscription: Claude Code subagents (Claude Opus 5.5) read the lab listings**, one per listing, from a pack with the same instructions, examples, photos, zoom and checks as the API reader (`cc-pack` / `cc-zoom` / `cc-check` / `cc-import`); their readings become the lab's pre-fill. **GPT-6 Astra is the backup**; the API path stays for it and for production. A Message Batches run was drafted and dropped. |
 | D20 | What approving a photo answer does | **The same as G18's Approve: a hand-set value.** The answer goes into its field as `{from: "human", via: "photos", …}`, outranks every writer and is undone by the same Undo. There is no separate "approved" rung (this settles O3). |
 
 ### INV-1 as amended by D2
@@ -381,6 +383,66 @@ photo wins; an agreement page compares them with the pre-analysis. The lab runs 
 `NEST_PHOTO_LAB_DIR` is set, makes no provider call and writes no database. The learning step (D24) comes
 after the labels: a handbook, examples in the prompt, and a held-out before / after comparison. The page reads side by side, in the Human's language or in English (D25): every interface string is its English original, looked up in the lab directory's local `ui_zh.json`.
 
+
+### 3.13 The deep reader (D30)
+
+`nest/vision/deep_reader.py` + `scripts/g20_label_lab.py read-deep`. The Human's observation was that a web
+chat model, given a listing's photos, estimates the area, scores and describes them well while the API
+readers did not. The difference is the setup, so this reader gives the model what the web chat has:
+
+- **The whole listing at once**, every lab photo at 1536 x 1152 (the earlier readers saw 533 x 400 thumbnails),
+  numbered PHOTO 1..N, so photos of the same room and of the building inform each other.
+- **A zoom tool**: the model asks for any region of any photo ([left, top, right, bottom] in thousandths) and
+  gets the crop at full resolution, several per turn, within a round limit; then it must submit.
+- **The instructions are the lab's own**: the labeling handbook (the Human's draft under review) and the
+  labeling contract generated from the questionnaire and the judgment tables (D26-D29).
+- **The Human's labels as worked examples**, the photo (smaller) beside their own words, only labels whose
+  description they wrote themselves, and **never a label of the listing being read** (leave-one-listing-out),
+  so its readings can be scored against the Human's labels honestly.
+- **The listing's facts** (rent, rooms, the broker's text) as context to cross-check, never in place of the
+  photos; the reader says when it used them and when the photos contradict them.
+- **One `submit_reading` call** in the lab's label format: every score dimension is a required property (an
+  array let a reader leave them all out in the first pilot), answers carry their cue, a collage is split into
+  panels. OpenAI enforces the schema (strict); Anthropic refuses it in strict mode ("the compiled grammar is too
+  large"), so every submission is also checked here and an incomplete one is sent back once with what it left
+  out; what is still missing after that is recorded. The model's own submission is kept beside the cleaned
+  label (I2).
+
+The same loop drives both providers: Anthropic (adaptive thinking, effort high, streaming, cached instructions
+and examples) and OpenAI (the Responses API, reasoning effort high, stateless with the reasoning carried
+forward, the submission forced in the last round). Everything goes to the lab directory, append-only:
+`reader_calls.jsonl` (each call when sent, its usage and an ESTIMATED cost when it returns),
+`reader_labels.jsonl`, `reader_listings.jsonl`. A run stops before any call whose worst case (full input
+price, the whole output allowance) would pass its cap. No database write and no score change (D9).
+
+The lab shows the two readings of a photo **blind**: sides A and B, shuffled per photo by a secret salt in
+the lab directory (the two whole-listing boxes are X and Y, shuffled apart); the Human votes (A better / B
+better / both good / both poor, with a reason) and reveals the names when they choose (`blind_votes.jsonl`).
+A vote names the readings it judged (a newer reading makes it stale, and a page opened before the readings
+changed cannot vote); a reveal covers the readings written before it (later ones are blind again); a vote cast
+after the reveal is kept apart from the blind ones. Before the reveal no model name is on the page, not even
+the pre-fill's. The agreement page shows the blind votes per model once revealed, and each model's agreement
+with the Human's labels, counting **only what the Human set themselves** in labels saved **before** the
+reading (a pre-filled value they saved unchanged is an earlier reader's, counted apart).
+
+The examples follow the same rule: an example shows the Human's own words and notes, the fields they set, and
+marks a class or rooms they kept from the pre-fill as such; labels with judgments the Human set come first. A
+listing the Human labeled is read without the handbook's worked readings (section 5 paraphrases their labels).
+
+The spending cap counts what it cannot see: a call that fails without an answer is charged its worst case (a
+request the API refuses, 4xx, costs nothing), the clients never retry on their own, a listing starts only with
+room for two turns, the next input is estimated with the previous output, and a resumed run starts from what
+it already cost. The spending table shows the known estimate and, apart, the worst case of calls whose cost is
+unknown. A submission is kept whatever ends the conversation (the best one seen, with what it lacks: status
+`kept_incomplete`), a cut-off one is sent back as cut off, and the raw submission is written first.
+
+**Through Claude Code (D31).** `cc-pack` writes one pack per listing (the system text, the tool instructions,
+the examples with their image paths, the listing's facts, the photo paths at full resolution, the schema);
+a subagent opens the images with Read, zooms with `cc-zoom` (the API reader's own crop), writes its JSON and
+runs `cc-check` (`check_submission`: what `incomplete` finds plus every value outside the lab's vocabularies)
+until it prints OK; `cc-import` saves the readings as Claude's labels with the zooms and keeps each raw
+submission (`claude_submissions.jsonl`).
+
 ---
 
 ## 4. Development plan
@@ -535,6 +597,24 @@ and why; git history keeps every earlier wording (I6). This section records the 
   window(s)" and "each bedroom has windows" as **no** window (`bedroom_window.neg` accepts "has / with" before
   an optional article), which triggers the deal-breaker. In the local copy of the active dataset one listing
   is blocked this way ("Bedroom with windows and deep closet"). Reported to the Human.
+
+- **The deep reader (D30, D31), 2026-10-21.** Built `nest/vision/deep_reader.py` and the lab's blind comparison.
+  Paid pilot on lab listing 557 (12 photos, all labeled by the Human), under the Human's $8 cap: **Claude Opus
+  5.5 $0.57, GPT-6 Astra $2.13** for the listing (estimates); with two aborted attempts the pilot is at most
+  $6.64 (known $4.10 + $2.54 worst case of one interrupted call). Found on the way: an **array of scores let a
+  reader leave them all out** (now one required property per dimension, and the raw submission is kept);
+  **Anthropic refuses the submission schema in strict mode** ("compiled grammar is too large", a free 400), so
+  it is checked here instead. Then the Human moved the lab reading to the Claude subscription (D31); GPT-6
+  Astra is the backup.
+- **Review round 1 of the deep reader** (Workflow, 5 lenses, 3 skeptics per finding, 119 agents): **36 findings
+  confirmed, 2 refuted; all 36 fixed** with tests (deep reader 28 tests; all G20 + access suites 197 pass).
+  The weightiest: the lab form re-showed Claude's judgments instead of the Human's on a reopened photo, so a
+  re-save would have overwritten theirs (a pre-existing template order bug; no damage yet: no saved label had
+  judgments); the examples and the ground-truth agreement treated untouched pre-filled values as the Human's
+  (on listing 557 none of the 12 classes and 45 answers were touched: the "agreement" was with gpt-5-mini);
+  the handbook's worked readings leaked five listings' labels into their own reading; a sent-back submission
+  could be lost; failed calls were charged $0 while the SDKs retried; votes were not tied to readings and the
+  reveal was global and permanent.
 
 ### Fossil record (NORTH_STAR §6)
 

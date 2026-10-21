@@ -351,3 +351,17 @@ def test_the_review_page_shows_claudes_text_apart_from_the_humans(repo, tmp_path
     assert '<textarea class="note desc" name="description" placeholder="Describe what matters in this photo, in your own words"></textarea>' in page
     assert "A fair studio for one." in page and "30&ndash;38 m&sup2;" in page   # the listing summary
     assert "Claude labeled this photo at" in page and "one small window" in page
+
+
+def test_a_reopened_photo_shows_the_humans_own_judgments_not_claudes(repo, tmp_path, monkeypatch):
+    """The form re-shows the Human's saved scores and era (a re-save must never write Claude's back as theirs)."""
+    from nest.web.app import app
+    lid, ids, lab, items = _setup(repo, tmp_path, monkeypatch)
+    ll.save_claude_label(lab, items[0], ll.clean_claude_label(items[0], CLAUDE_RAW), "claude-opus-5-5")
+    shown = ll.shown_label(items[0], ll.latest_claude(lab)[items[0]["key"]])
+    human = ll.parse_form(items[0], _form(j_light="5", era="postwar"))
+    ll.save_label(lab, items[0], human, shown=shown)
+    with TestClient(app) as c:
+        page = c.get("/develop/photo-lab/item", params={"key": items[0]["key"]}).text
+    assert 'name="j_light" value="5" checked' in page and 'name="j_light" value="2" checked' not in page
+    assert 'name="era" value="postwar" checked' in page and 'name="era" value="prewar" checked' not in page

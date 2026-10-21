@@ -2793,8 +2793,28 @@ def photo_lab_index(request: Request, batch: str = "", show: str = ""):
         differs={k: _ll.differs(r) for k, r in labels.items()})
 
 
+def _lab_blind(d, item):
+    """The deep readers' readings of this photo and of its listing as blind sides A / B (D30), the Human's vote,
+    and whether the sides have been revealed. Empty unless exactly two models read the photo."""
+    from ..vision import deep_reader as _dr
+
+    pair, recs, ids = _dr.current_pair(d, item["key"])
+    if pair is None:
+        return {"blind": None, "revealed": False}
+    times = _dr.reveal_times(d)
+    lkey = (item.get("batch"), item.get("listing_id"))
+    lsum = _dr.latest_reader_listings(d).get(lkey) or {}
+    lpair = _dr.blind_pair(d, "listing:%s:%s" % lkey, list(lsum))
+    vote, stale = _dr.vote_for(d, item["key"], recs, ids)
+    return {"blind": {"A": recs["A"], "B": recs["B"], "pair": pair, "ids": ids},
+            "blind_listing": {"A": lsum[lpair["A"]], "B": lsum[lpair["B"]], "pair": lpair,
+                              "revealed": _dr.is_revealed(d, [lsum[lpair["A"]], lsum[lpair["B"]]], times)}
+            if lpair else None,
+            "vote": vote, "vote_stale": stale, "revealed": _dr.is_revealed(d, recs.values(), times)}
+
+
 def _lab_item_page(request, d, items, labels, item, batch, *, saved="", err="", draft=None, base=None,
-                   status_code=200):
+                   status_code=200, voted="", vote_err="", vote_draft=None):
     """The labeling page for ``item``: the newest label (or, after a refused or conflicting save, the
     ``draft`` exactly as it was typed, so nothing typed is ever lost)."""
     from ..vision import label_lab as _ll
@@ -2817,17 +2837,65 @@ def _lab_item_page(request, d, items, labels, item, batch, *, saved="", err="", 
         next_todo=_ll.neighbour(items, labels, key, 1, unlabeled_only=True, batch=scope),
         index=[i["key"] for i in in_scope].index(key) + 1 if item in in_scope else 0, total=len(in_scope),
         done=sum(1 for i in in_scope if i["key"] in labels),
-        batch=batch, saved=saved, err=err, history=[r for r in _ll.label_history(d) if r["key"] == key])
+        batch=batch, saved=saved, err=err, history=[r for r in _ll.label_history(d) if r["key"] == key],
+        voted=voted, vote_err=vote_err, vote_draft=vote_draft, **_lab_blind(d, item))
 
 
 @app.get("/develop/photo-lab/item", response_class=HTMLResponse)
-def photo_lab_item(request: Request, key: str = "", batch: str = "", saved: str = ""):
+def photo_lab_item(request: Request, key: str = "", batch: str = "", saved: str = "", voted: str = ""):
     """One photo to label: the photo, its listing's other photos, the pre-analysis and the form."""
     d, items, labels = _lab()
     item = next((i for i in items if i["key"] == key), None)
     if d is None or item is None:
         return RedirectResponse("/develop/photo-lab", status_code=303)
-    return _lab_item_page(request, d, items, labels, item, batch, saved=saved)
+    return _lab_item_page(request, d, items, labels, item, batch, saved=saved, voted=voted)
+
+
+@app.post("/develop/photo-lab/vote")
+async def photo_lab_vote(request: Request):
+    """The Human's blind vote on the two deep readings of one photo (D30): a new line; the newest counts."""
+    from ..vision import deep_reader as _dr
+    from ..vision import label_lab as _ll
+
+    if not auth.same_origin(request):
+        return JSONResponse({"ok": False, "error": "cross-site request refused"}, status_code=403)
+    form = await request.form()
+    d, items, labels = _lab()
+    key = (form.get("key") or "").strip()
+    batch = (form.get("batch") or "").strip()
+    item = next((i for i in items if i["key"] == key), None)
+    if d is None or item is None:
+        return RedirectResponse("/develop/photo-lab", status_code=303)
+    pair, recs, ids = _dr.current_pair(d, key)
+    draft = {"choice": form.get("choice") or "", "note": form.get("vote_note") or ""}
+    # a refused vote comes back inside the comparison with what was typed; the label form is not touched
+    if pair is None:
+        return _lab_item_page(request, d, items, labels, item, batch, vote_err=_ll.VOTE_NO_PAIR,
+                              vote_draft=draft, status_code=422)
+    if (form.get("a_id") or "") != ids["A"] or (form.get("b_id") or "") != ids["B"]:
+        return _lab_item_page(request, d, items, labels, item, batch, vote_err=_ll.VOTE_STALE,
+                              vote_draft=draft, status_code=409)
+    try:
+        _dr.save_vote(d, key, draft["choice"], draft["note"], pair, ids,
+                      blind=not _dr.is_revealed(d, recs.values()))
+    except _ll.LabError as exc:
+        return _lab_item_page(request, d, items, labels, item, batch, vote_err=str(exc), vote_draft=draft,
+                              status_code=422)
+    return RedirectResponse("/develop/photo-lab/item?" + urlencode({"key": key, "batch": batch, "voted": key})
+                            + "#blind", status_code=303)
+
+
+@app.post("/develop/photo-lab/reveal")
+async def photo_lab_reveal(request: Request):
+    """Name the blind sides from now on (D30): a line in the votes file; the votes themselves are unchanged."""
+    from ..vision import deep_reader as _dr
+
+    if not auth.same_origin(request):
+        return JSONResponse({"ok": False, "error": "cross-site request refused"}, status_code=403)
+    d, _items, _labels = _lab()
+    if d is not None:
+        _dr.reveal(d)
+    return RedirectResponse("/develop/photo-lab/agreement#blind", status_code=303)
 
 
 @app.post("/develop/photo-lab/item")
@@ -2898,10 +2966,16 @@ def photo_lab_agreement(request: Request):
     """How the pre-analysis agrees with the Human's labels, per item and per question."""
     from ..vision import label_lab as _ll
 
+    from ..vision import deep_reader as _dr
+
     d, items, labels = _lab()
+    deep = None
+    if d is not None and _dr.latest_readings(d):
+        deep = {"tally": _dr.tally(d), "revealed": _dr.revealed(d), "truth": _dr.truth_agreement(d),
+                "spend": _dr.spend(d), "photos": len(_dr.latest_readings(d)), "hidden": _dr.unrevealed_pairs(d)}
     return _lab_render(request, d, mode="agreement", lab=str(d) if d else None,
                        agree=_ll.agreement(items, labels), batches=_ll.progress(items, labels),
-                       vs_claude=_ll.claude_agreement(labels))
+                       vs_claude=_ll.claude_agreement(labels), deep=deep)
 
 
 @app.get("/develop/photo-lab/strings", response_class=HTMLResponse)
