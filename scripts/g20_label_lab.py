@@ -32,6 +32,7 @@ a user-site ``openai`` package). Ctrl+C stops after the photo in flight.
 import argparse
 import json
 import random
+import re
 import sqlite3
 import sys
 import threading
@@ -271,13 +272,17 @@ def cmd_read_deep(a):
         if m not in dr.READERS:
             raise SystemExit("unknown model %s (known: %s)" % (m, ", ".join(dr.READERS)))
     run = a.run or "deep-" + ll.now_iso()[:10]
-    done = set()
-    for (b, l), by_model in dr.latest_reader_listings(a.out).items():
-        for m, rec in by_model.items():
-            if rec.get("run") == run:
-                done.add((b, l, m))
+    # done = a complete reading of the listing by the model in THIS run, on any line (a later run's line does not
+    # hide it); a reading kept incomplete is read again (review r2 C15, C16)
+    done, partial = set(), set()
+    for rec in dr._lines(a.out, dr.LISTINGS_FILE):
+        if rec.get("run") == run:
+            k = (rec.get("batch"), rec.get("listing_id"), rec.get("reader"))
+            (done if dr.complete(rec) else partial).add(k)
+    partial -= done
     print(json.dumps(dr.plan(items, listings, models), indent=1))
-    print("run %s; already done in this run: %d" % (run, len(done)))
+    print("run %s; already done in this run: %d%s" % (run, len(done), "; kept incomplete, to be read again: %d"
+                                                      % len(partial) if partial else ""))
     if not a.confirm:
         print("estimate only; add --confirm to spend (cap $%.2f)" % a.cap)
         return
@@ -285,15 +290,19 @@ def cmd_read_deep(a):
     budget.spent = dr.run_spent(a.out, run)     # a resumed run starts from what it already cost (review C10)
     if budget.spent:
         print("run %s has already cost up to $%.3f (known estimates + worst case of unknown calls)" % (run, budget.spent))
+    current = None
     try:
         for b, l in listings:
             for m in models:
                 if (b, l, m) in done:
                     continue
+                current = "%s:%s %s" % (b, l, m)
                 r = dr.read_listing(a.out, items, b, l, m, run=run, budget=budget, zoom_rounds=a.zoom_rounds)
-                print("%s:%s %s -> %s" % (b, l, m, json.dumps(r)), flush=True)
+                print("%s -> %s" % (current, json.dumps(r)), flush=True)
     except dr.SpendCapReached as e:
-        print("STOPPED before the next call: %s" % e)
+        print("STOPPED before the next call (%s): %s" % (current, e))
+        print("  a submission already held for %s, if any, was saved as kept_incomplete; the next session of this "
+              "run reads it again" % current)
     s = dr.spend(a.out).get(run, {})
     known = sum(v["known"] for v in s.values())
     unknown = sum(v["unknown_max"] for v in s.values())
@@ -339,8 +348,55 @@ def _cc_photo(lab, media_id, local, photos_dir):
     return str(out.resolve())
 
 
+_PACK_PHOTO = re.compile(r"^PHOTO (\d+): open .*?m(\d+)\.jpg\s*$", re.M)
+
+
+def _cc_order(work, key):
+    """The media ids of a listing's PHOTO 1..n exactly as its pack showed them: from the work manifest, or (an
+    older manifest) from the pack's own PHOTO lines. None when neither is there (review r2 C1)."""
+    work = Path(work)
+    try:
+        manifest = json.loads((work / "manifest.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    m = next((x for x in manifest if x.get("key") == key), None)
+    if m is None:
+        return None
+    if m.get("media_ids"):
+        return [int(x) for x in m["media_ids"]]
+    try:
+        text = Path(m["pack"]).read_text(encoding="utf-8")
+    except (OSError, KeyError):
+        return None
+    found = sorted((int(n), int(mid)) for n, mid in _PACK_PHOTO.findall(text))
+    return [mid for _n, mid in found] if [n for n, _m in found] == list(range(1, len(found) + 1)) else None
+
+
+def _cc_items(lab, work, key):
+    """The lab items of a listing in the pack's PHOTO order. Raises SystemExit when the pack's order is unknown or
+    a photo it showed is no longer in the lab with a local file: never a reading under the wrong photo."""
+    from nest.vision import deep_reader as dr
+    from nest.vision import label_lab as ll
+
+    batch, _, lid = key.partition(":")
+    lid = int(lid)
+    current = [i for i in dr.listing_items(ll.load_items(lab), batch, lid) if (i.get("image") or {}).get("local")]
+    order = _cc_order(work, key) if work else None
+    if order is None:
+        if work:
+            raise SystemExit("the pack's photo order for %s is unknown (no manifest entry): make the pack again" % key)
+        return current
+    by_mid = {i["media_id"]: i for i in current}
+    missing = [m for m in order if m not in by_mid]
+    if missing:
+        raise SystemExit("the lab changed since the pack for %s was made: photo(s) %s are gone or have no local "
+                         "file; make the pack again" % (key, ", ".join("m%s" % m for m in missing)))
+    return [by_mid[m] for m in order]
+
+
 def cmd_cc_pack(a):
-    """Write one reading pack per listing (and a manifest the workflow takes as its args)."""
+    """Write one reading pack per listing (and a manifest the workflow takes as its args), recording each listing's
+    PHOTO order by media id so every later step uses that order."""
     from nest.vision import deep_reader as dr
     from nest.vision import label_lab as ll
 
@@ -348,13 +404,14 @@ def cmd_cc_pack(a):
     items = ll.load_items(a.out)
     listings = sorted({(i["batch"], i["listing_id"]) for i in items})
     skip = {tuple(s.split(":")) for s in (a.skip or [])}
+    only = {tuple(s.split(":")) for s in (a.only or [])}
     work = Path(a.work)
     for d in ("packs", "photos", "out", "zooms"):
         (work / d).mkdir(parents=True, exist_ok=True)
     script = str(Path(__file__).resolve())
     manifest = []
     for batch, lid in listings:
-        if (batch, str(lid)) in skip:
+        if (batch, str(lid)) in skip or (only and (batch, str(lid)) not in only):
             continue
         litems = [i for i in dr.listing_items(items, batch, lid) if (i.get("image") or {}).get("local")]
         if not litems:
@@ -383,19 +440,21 @@ def cmd_cc_pack(a):
         pack = work / "packs" / (stem + ".md")
         pack.write_text("\n".join(lines), encoding="utf-8")
         manifest.append({"key": key, "pack": str(pack.resolve()), "out": outfile, "photos": len(litems),
-                         "examples": len(examples), "worked_readings": worked})
+                         "media_ids": [i["media_id"] for i in litems], "examples": len(examples),
+                         "example_keys": [i["key"] for i, _h in examples], "worked_readings": worked})
     (work / "manifest.json").write_text(json.dumps(manifest, indent=1), encoding="utf-8")
     print("%d packs, %d photos -> %s" % (len(manifest), sum(m["photos"] for m in manifest), work / "manifest.json"))
 
 
 def cmd_cc_zoom(a):
-    """Crop one region of one PHOTO of a listing (the API reader's crop) and print the crop's path."""
+    """Crop one region of one PHOTO of a listing (the API reader's crop) and print the crop's path. The PHOTO
+    numbers are the pack's (its work directory holds the zooms)."""
     from nest.vision import deep_reader as dr
     from nest.vision import label_lab as ll
 
     _refuse_live(a.out, a.zooms)
     batch, lid = _cc_key(a)
-    litems = [i for i in dr.listing_items(ll.load_items(a.out), batch, lid) if (i.get("image") or {}).get("local")]
+    litems = _cc_items(a.out, Path(a.zooms).parent, a.key)
     if not 1 <= a.photo <= len(litems):
         raise SystemExit("there is no PHOTO %s (this listing has %d)" % (a.photo, len(litems)))
     item = litems[a.photo - 1]
@@ -417,17 +476,16 @@ def cmd_cc_zoom(a):
 
 
 def cmd_cc_check(a):
+    """Print OK, or every problem of a written reading (check_submission against the pack's photos)."""
     from nest.vision import deep_reader as dr
-    from nest.vision import label_lab as ll
 
-    batch, lid = _cc_key(a)
-    n = len([i for i in dr.listing_items(ll.load_items(a.out), batch, lid) if (i.get("image") or {}).get("local")])
+    litems = _cc_items(a.out, Path(a.file).resolve().parent.parent, a.key)
     try:
         sub = json.loads(Path(a.file).read_text(encoding="utf-8"))
     except (OSError, ValueError) as e:
         print("not readable as JSON: %s" % e)
         raise SystemExit(1)
-    problems = dr.check_submission(sub, n)
+    problems = dr.check_submission(sub, len(litems))
     if problems:
         print("\n".join(problems))
         raise SystemExit(1)
@@ -435,53 +493,68 @@ def cmd_cc_check(a):
 
 
 def cmd_cc_import(a):
-    """Bring the subagents' readings into the lab as Claude's labels (the page's pre-fill), validated like every
-    label; each listing's own submission is kept beside them (claude_submissions.jsonl)."""
+    """Bring the subagents' readings into the lab as Claude's labels (the page's pre-fill). Only a reading that
+    passes check_submission is imported (unless --accept-incomplete: then only its finished photos, each line
+    marked); photos are matched by the pack's own order; each listing is imported on its own, so one bad reading
+    stops nothing else; the raw submission is written first (claude_submissions.jsonl). Re-running appends the
+    same labels again (the newest line wins), so it is safe (review r2 C1, C2, C5)."""
     from nest.vision import deep_reader as dr
     from nest.vision import label_lab as ll
 
     _refuse_live(a.out, a.work)
-    items = ll.load_items(a.out)
     work = Path(a.work)
     manifest = json.loads((work / "manifest.json").read_text(encoding="utf-8"))
     saved = listings = 0
     bad = []
     for m in manifest:
-        batch, _, lid = m["key"].partition(":")
+        key = m["key"]
+        if key in (a.skip or []):
+            continue
+        batch, _, lid = key.partition(":")
         lid = int(lid)
-        path = Path(m["out"])
-        if not path.is_file():
-            bad.append((m["key"], "no reading"))
-            continue
         try:
-            sub = json.loads(path.read_text(encoding="utf-8"))
-        except ValueError as e:
-            bad.append((m["key"], "not JSON: %s" % e))
-            continue
-        litems = [i for i in dr.listing_items(items, batch, lid) if (i.get("image") or {}).get("local")]
-        problems = dr.check_submission(sub, len(litems))
-        zlog = work / "zooms" / ("%s_%s.jsonl" % (batch, lid))
-        zooms = [json.loads(x) for x in zlog.read_text(encoding="utf-8").splitlines() if x.strip()] \
-            if zlog.is_file() else []
-        by_n = {p["photo"]: p for p in sub.get("photos") or [] if isinstance(p, dict) and isinstance(p.get("photo"), int)}
-        for n, item in enumerate(litems, 1):
-            if n not in by_n:
+            litems = _cc_items(a.out, work, key)
+            sub = json.loads(Path(m["out"]).read_text(encoding="utf-8"))
+            problems = dr.check_submission(sub, len(litems))
+            accept = not problems or a.accept_incomplete
+            zlog = work / "zooms" / ("%s_%s.jsonl" % (batch, lid))
+            zooms = [json.loads(x) for x in zlog.read_text(encoding="utf-8").splitlines() if x.strip()] \
+                if zlog.is_file() else []
+            with open(Path(a.out) / "claude_submissions.jsonl", "a", encoding="utf-8") as fh:
+                fh.write(json.dumps({"key": key, "at": ll.now_iso(), "model": a.model, "run": a.run,
+                                     "via": "claude-code", "imported": accept, "problems": problems,
+                                     "media_ids": [i["media_id"] for i in litems], "zooms": zooms,
+                                     "submission": sub}, ensure_ascii=False, sort_keys=True) + "\n")
+            if not accept:
+                bad.append((key, "not imported: " + "; ".join(problems[:5])))
                 continue
-            label = dr.to_label(item, by_n[n])
-            label["zooms"] = [z for z in zooms if z.get("photo") == n]
-            ll.save_claude_label(a.out, item, label, a.model, run=a.run)
-            saved += 1
-        raw = sub.get("listing") if isinstance(sub.get("listing"), dict) else {}
-        summary = dict(raw, building_era="%s. %s" % (raw.get("building_era") or "unknown", raw.get("era_cue") or ""))
-        ll.save_claude_listing(a.out, batch, lid, summary, a.model, run=a.run)
-        listings += 1
-        with open(Path(a.out) / "claude_submissions.jsonl", "a", encoding="utf-8") as fh:
-            fh.write(json.dumps({"key": m["key"], "at": ll.now_iso(), "model": a.model, "run": a.run,
-                                 "via": "claude-code", "problems": problems, "zooms": zooms, "submission": sub},
-                                ensure_ascii=False, sort_keys=True) + "\n")
-        if problems:
-            bad.append((m["key"], "; ".join(problems[:5])))
-    print("saved %d photo labels and %d listing readings; listings with problems: %d" % (saved, listings, len(bad)))
+            by_n, _dupes, _bad = dr._photo_map(sub, len(litems))   # the first copy, as the check reads it
+            labels = []
+            for n, item in enumerate(litems, 1):
+                if n not in by_n or dr.photo_problems(by_n[n], n):
+                    continue                                       # an unfinished photo keeps its earlier pre-fill
+                label = dr.to_label(item, by_n[n])
+                label["zooms"] = [z for z in zooms if z.get("media_id") == item["media_id"]]
+                if problems:
+                    label["status"], label["problems"] = "kept_incomplete", problems
+                labels.append((item, label))
+            lst = sub.get("listing")
+            summary = dr.to_summary(lst) if isinstance(lst, dict) and not any(
+                pr.startswith("listing") or pr.startswith("the listing") for pr in problems) else None
+            for item, label in labels:
+                ll.save_claude_label(a.out, item, label, a.model, run=a.run)
+                saved += 1
+            if summary is not None:
+                ll.save_claude_listing(a.out, batch, lid, summary, a.model, run=a.run)
+                listings += 1
+            if problems:
+                bad.append((key, "imported incomplete (finished photos only): " + "; ".join(problems[:5])))
+        except SystemExit as e:
+            bad.append((key, str(e)))
+        except Exception as e:                                     # one listing never stops the others
+            bad.append((key, "import failed: %s: %s" % (type(e).__name__, e)))
+    print("saved %d photo labels and %d listing readings; listings not (fully) imported: %d"
+          % (saved, listings, len(bad)))
     for k, why in bad:
         print("  %s: %s" % (k, why))
 
@@ -539,6 +612,7 @@ def main(argv=None):
     s.add_argument("--out", required=True, help="the lab directory")
     s.add_argument("--work", required=True, help="a scratch directory for the packs, photos, readings and crops")
     s.add_argument("--skip", action="append", help="batch:listing_id to leave out (repeatable)")
+    s.add_argument("--only", action="append", help="batch:listing_id to pack, leaving out the rest (repeatable)")
     s.set_defaults(fn=cmd_cc_pack)
 
     s = sub.add_parser("cc-zoom")
@@ -561,6 +635,9 @@ def main(argv=None):
     s.add_argument("--work", required=True)
     s.add_argument("--model", default="claude-opus-5-5")
     s.add_argument("--run", required=True)
+    s.add_argument("--skip", action="append", help="batch:listing_id to leave out (repeatable)")
+    s.add_argument("--accept-incomplete", action="store_true",
+                   help="also import a reading that fails cc-check (its finished photos only, each line marked)")
     s.set_defaults(fn=cmd_cc_import)
     a = p.parse_args(argv)
     a.fn(a)

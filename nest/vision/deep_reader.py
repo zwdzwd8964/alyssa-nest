@@ -112,6 +112,9 @@ def handbook_text(worked=True) -> str:
     if not worked:
         cut = text.find("## 5.")
         text = text[:cut] if cut >= 0 else text
+        # sections 2 and 4 quote the Human's descriptions as examples (in parentheses, in quotes): left out too
+        text = re.sub(r'\s*\([^()]*"[^()]*\)', "", text)
+        text = text.replace(" (a bathroom squeezed into two parts)", "")
     return "THE LABELING HANDBOOK\n\n" + text.strip() + "\n"
 
 
@@ -340,6 +343,14 @@ def example_shown(human) -> dict:
             mine[field] = j[field]
     if "panels" in touched and human.get("panels"):
         mine["panels"] = human["panels"]
+    # what the Human typed beside a judgment is always theirs (the boxes are never pre-filled), touched or not
+    typed = {"score notes": {d: s.get("note") for d, s in (j.get("scores") or {}).items()
+                             if isinstance(s, dict) and str(s.get("note") or "").strip()},
+             "era cue": (j.get("era") or {}).get("cue") if isinstance(j.get("era"), dict) else None,
+             "area basis": j.get("area_basis")}
+    typed = {k: v for k, v in typed.items() if v}
+    if typed:
+        mine["notes on judgments"] = typed
     shown = {"description (the Human's own words)": human.get("description"), "set by the Human": mine}
     if kept:
         shown["kept as pre-filled by an earlier reader (the Human did not change it)"] = kept
@@ -446,6 +457,13 @@ class AnthropicReader:
                 "max_tokens": "max_tokens"}.get(msg.stop_reason, "end")
         return Turn(calls, stop, usage)
 
+    def force_submit(self):
+        """Claude cannot be forced to call a tool: it is told, at the end of the request about to be sent."""
+        last = self.messages[-1]
+        if last.get("role") == "user" and isinstance(last.get("content"), list):
+            last["content"].append({"type": "text", "text": "Do not zoom: call submit_reading now with the full "
+                                                            "reading of every photo."})
+
     def reply(self, results, nudge=None):
         """``results``: [(call_id, text, image parts or [], is_error)], all in ONE user message (parallel calls)."""
         content = []
@@ -530,6 +548,9 @@ class OpenAIReader:
         else:
             stop = "refusal" if refused else "end"
         return Turn(calls, stop, usage)
+
+    def force_submit(self):
+        """The request about to be sent forces submit_reading (``final``): nothing to add."""
 
     def reply(self, results, nudge=None):
         images = []
@@ -649,96 +670,157 @@ def to_summary(raw) -> dict:
     return out
 
 
+def _photo_map(submission, n_photos):
+    """({n: the first entry for PHOTO n}, {duplicated n}, [problems with entries that name no valid photo])."""
+    photos = submission.get("photos") if isinstance(submission, dict) else None
+    if not isinstance(photos, list):
+        return {}, set(), ["photos must be a list of photo readings"]
+    by_n, dupes, bad = {}, set(), []
+    for p in photos:
+        if not isinstance(p, dict):
+            bad.append("a photo entry is not an object")
+            continue
+        n = p.get("photo")
+        if isinstance(n, bool) or not isinstance(n, int) or not 1 <= n <= n_photos:
+            bad.append("photo number %r is not one of 1-%d" % (n, n_photos))
+            continue
+        if n in by_n:
+            dupes.add(n)
+            continue
+        by_n[n] = p                                         # the first copy: the one checked and saved
+    return by_n, dupes, bad
+
+
+def photo_problems(p, n) -> list:
+    """What one photo entry lacks to be saved as a reading: a valid class, a description and every score."""
+    if not isinstance(p, dict):
+        return ["PHOTO %d is not an object" % n]
+    out = []
+    if p.get("photo_class") not in qa.CLASSES:
+        out.append("PHOTO %d has no valid photo_class" % n)
+    sc = p.get("scores") if isinstance(p.get("scores"), dict) else {}
+    miss = [d for d in ll.SCORE_DIMS if not isinstance(sc.get(d), dict) or isinstance(sc[d].get("score"), bool)
+            or not isinstance(sc[d].get("score"), int)]
+    if miss:
+        out.append("PHOTO %d has no score for %s" % (n, ", ".join(miss)))
+    if not str(p.get("description") or "").strip():
+        out.append("PHOTO %d has no description" % n)
+    return out
+
+
 def incomplete(submission, n_photos) -> list:
-    """What a submission leaves out: photos, score dimensions, the listing part ([] when complete)."""
+    """What a submission leaves out: photos, classes, descriptions, score dimensions, the listing part ([] when
+    complete). The first copy of a duplicated photo is the one checked, as it is the one saved."""
     if not isinstance(submission, dict):
         return ["the submission is not an object"]
-    out = []
-    photos, dupes = {}, set()
-    for p in submission.get("photos") or []:
-        if isinstance(p, dict):
-            if p.get("photo") in photos:
-                dupes.add(p.get("photo"))
-            photos.setdefault(p.get("photo"), p)          # the first copy: the one that is saved
+    by_n, dupes, out = _photo_map(submission, n_photos)
     for n in range(1, n_photos + 1):
-        p = photos.get(n)
-        if p is None:
+        if n not in by_n:
             out.append("PHOTO %d is missing" % n)
             continue
         if n in dupes:
             out.append("PHOTO %d appears more than once" % n)
-        sc = p.get("scores") if isinstance(p.get("scores"), dict) else {}
-        miss = [d for d in ll.SCORE_DIMS
-                if not isinstance(sc.get(d), dict) or not isinstance(sc[d].get("score"), int)]
-        if miss:
-            out.append("PHOTO %d has no score for %s" % (n, ", ".join(miss)))
-        if not str(p.get("description") or "").strip():
-            out.append("PHOTO %d has no description" % n)
+        out += photo_problems(by_n[n], n)
     if not isinstance(submission.get("listing"), dict):
         out.append("the listing part is missing")
     return out
 
 
 def check_submission(submission, n_photos) -> list:
-    """Every way a submission breaks the submit_reading schema or leaves something out ([] when it is clean):
-    what ``incomplete`` finds, plus values outside the lab's vocabularies (a strict schema cannot be enforced
-    when the reading is written outside an API call)."""
+    """Every way a submission breaks the submit_reading schema or the lab's own rules ([] when it is clean): what
+    ``incomplete`` finds, plus every value the cleaning would drop or change: a class without its rooms, a room
+    of another class, an answer to a question not asked for those rooms or not one of its options, a panel room
+    of another class, a malformed area. Never raises (a strict schema cannot be enforced outside an API call)."""
     out = incomplete(submission, n_photos)
     if not isinstance(submission, dict):
         return out
-    seen = []
+    by_n, _dupes, _bad = _photo_map(submission, n_photos)
 
     def vocab(where, value, allowed):
         if value not in allowed:
             out.append("%s: %r is not one of %s" % (where, value, ", ".join(map(str, allowed))))
 
+    def strings(where, value):
+        if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+            out.append("%s must be a list of strings" % where)
+            return []
+        return value
+
     def area(where, value):
         ok = isinstance(value, list) and (value == [] or (len(value) == 2 and all(
-            isinstance(v, (int, float)) and v > 0 for v in value) and value[0] <= value[1]))
+            isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0 for v in value) and value[0] <= value[1]))
         if not ok:
             out.append("%s: area_m2 must be [] or [low, high] in square metres" % where)
 
-    for p in submission.get("photos") or []:
-        if not isinstance(p, dict):
-            out.append("a photo entry is not an object")
-            continue
-        where = "PHOTO %s" % p.get("photo")
-        seen.append(p.get("photo"))
-        vocab(where + " photo_class", p.get("photo_class"), qa.CLASSES)
-        for r in p.get("rooms") or []:
-            vocab(where + " room", r, ROOMS)
-        for a in p.get("answers") or []:
+    def text(where, value):
+        if not isinstance(value, str) or not value.strip():
+            out.append("%s is empty" % where)
+
+    for n, p in sorted(by_n.items()):
+        where = "PHOTO %d" % n
+        cls = p.get("photo_class")
+        allowed = ll._rooms(cls) if cls in qa.CLASSES else ()
+        rooms = strings(where + " rooms", p.get("rooms"))
+        if allowed:
+            if not rooms:
+                out.append("%s: a %s photo names its room(s), one or more of %s" % (where, cls, ", ".join(allowed)))
+            for r in rooms:
+                vocab(where + " room", r, allowed)
+        elif rooms:
+            out.append("%s: a %s photo has no rooms: rooms must be []" % (where, cls))
+        asked = set(ll.asked_questions(cls, [r for r in rooms if r in allowed])) if cls in qa.CLASSES else set()
+        answers = p.get("answers")
+        if not isinstance(answers, list):
+            out.append(where + ": answers must be a list")
+            answers = []
+        for a in answers:
             if not isinstance(a, dict):
                 out.append(where + ": an answer is not an object")
                 continue
-            vocab(where + " question", a.get("question"), qa.QUESTION_ORDER)
-            vocab(where + " answer to %s" % a.get("question"), a.get("value"), tuple(qa.ALL_ANSWERS) + (ll.SKIP,))
-        for dim, sc in (p.get("scores") or {}).items() if isinstance(p.get("scores"), dict) else ():
+            q, v = a.get("question"), a.get("value")
+            if q not in qa.QUESTIONS:
+                out.append("%s: %r is not a question" % (where, q))
+            elif q not in asked:
+                out.append("%s: %s is not asked for this class and these rooms: leave it out" % (where, q))
+            elif v != ll.SKIP and v not in qa.QUESTIONS[q][0]:
+                out.append("%s: %r is not an answer to %s (one of %s, or skip)"
+                           % (where, v, q, ", ".join(qa.QUESTIONS[q][0])))
+        sc = p.get("scores")
+        for dim, s_ in (sc.items() if isinstance(sc, dict) else ()):
             vocab(where + " score dimension", dim, tuple(ll.SCORE_DIMS))
-            if isinstance(sc, dict) and sc.get("score") not in (0, 1, 2, 3, 4, 5):
+            if isinstance(s_, dict) and (isinstance(s_.get("score"), bool) or s_.get("score") not in (0, 1, 2, 3, 4, 5)):
                 out.append("%s %s: score must be an integer 0-5" % (where, dim))
         vocab(where + " era", p.get("era"), ll.ERAS)
         vocab(where + " evidence", p.get("evidence"), ll.EVIDENCE)
-        for f in p.get("flags") or []:
+        for f in strings(where + " flags", p.get("flags")):
             vocab(where + " flag", f, ll.FLAGS)
         area(where, p.get("area_m2"))
-        for k, pn in enumerate(p.get("panels") or []):
-            if isinstance(pn, dict):
-                vocab("%s panel %d class" % (where, k + 1), pn.get("photo_class"), qa.CLASSES)
-                area("%s panel %d" % (where, k + 1), pn.get("area_m2"))
+        panels = p.get("panels")
+        if not isinstance(panels, list):
+            out.append(where + ": panels must be a list")
+            panels = []
+        for k, pn in enumerate(panels, 1):
+            pw = "%s panel %d" % (where, k)
+            if not isinstance(pn, dict):
+                out.append(pw + " is not an object")
+                continue
+            vocab(pw + " class", pn.get("photo_class"), qa.CLASSES)
+            proom = ll._rooms(pn.get("photo_class")) if pn.get("photo_class") in qa.CLASSES else ()
+            for r in strings(pw + " rooms", pn.get("rooms")):
+                if r not in proom:
+                    out.append("%s: %r is not a room of %s" % (pw, r, pn.get("photo_class")))
+            area(pw, pn.get("area_m2"))
         for field in ("description_zh", "verdict", "verdict_zh"):
-            if not str(p.get(field) or "").strip():
-                out.append("%s: %s is empty" % (where, field))
+            text("%s %s" % (where, field), p.get(field))
     lst = submission.get("listing")
     if isinstance(lst, dict):
         vocab("listing building_era", lst.get("building_era"), ll.ERAS)
         area("listing total", lst.get("total_area_m2"))
         for k in ("finish", "light"):
-            if lst.get(k) not in (0, 1, 2, 3, 4, 5):
+            if isinstance(lst.get(k), bool) or lst.get(k) not in (0, 1, 2, 3, 4, 5):
                 out.append("listing %s must be an integer 0-5" % k)
         for k in ("verdict", "verdict_zh"):
-            if not str(lst.get(k) or "").strip():
-                out.append("listing %s is empty" % k)
+            text("listing " + k, lst.get(k))
     return out
 
 
@@ -755,18 +837,31 @@ def _estimate_in(parts) -> int:
     return sum(TOKENS_PER_PHOTO if p[0] == "image" else _text_tokens(p[1]) for p in parts)
 
 
+def _free_failure(e) -> bool:
+    """A failure that cannot have been billed: the API answered with an error status (the request was refused
+    before any generation), or the connection was never made. A timeout, a dropped stream or an error inside a
+    stream that had started may have been billed."""
+    code = getattr(e, "status_code", None)
+    if isinstance(code, int) and code >= 400:
+        return True
+    cause = e.__cause__ or e.__context__
+    return type(e).__name__ == "APIConnectionError" and type(cause).__name__ in ("ConnectError", "ConnectTimeout")
+
+
 def read_listing(directory, items, batch, listing_id, model, *, run, budget, client=None, log=print,
                  zoom_rounds=ZOOM_ROUNDS) -> dict:
     """Read one listing with ``model``; write its labels and summary to the lab directory. Returns a summary
     of the attempt ({status, photos, missing, rounds, crops, cost, incomplete}). Raises SpendCapReached
-    before a call that could pass the cap (nothing is sent then; a reading already held is saved first).
+    before a call that could pass the cap (nothing is sent then).
 
     A submission that leaves something out is sent back once; the best one seen is kept, and saved with what
-    it still lacks (status ``kept_incomplete``) when no complete one follows, whatever ends the conversation."""
+    it still lacks (status ``kept_incomplete``) when no complete one follows, whatever ends the conversation:
+    the cap, an error, or the run being stopped (then the call in flight is logged as interrupted)."""
     litems = [i for i in listing_items(items, batch, listing_id) if (i.get("image") or {}).get("local")]
     if not litems:
         return {"status": "no_photos", "photos": 0, "cost": 0.0}
     reader = make_reader(model, client)
+    reader._client()                    # a missing key stops here: nothing sent, nothing logged (review r2 C13)
     examples = human_examples(directory, items, (batch, listing_id))
     system = system_text(worked=not human_labeled(directory, items, batch, listing_id))
     ex_parts, li_parts = example_parts(examples), listing_parts(litems)
@@ -778,7 +873,8 @@ def read_listing(directory, items, batch, listing_id, model, *, run, budget, cli
     base = {"run": run, "reader": model, "provider": READERS[model]["provider"], "batch": batch,
             "listing_id": listing_id}
     held, held_problems, status = None, None, "no_submission"
-    nudged = sent_back = False
+    nudged = sent_back = forced = False
+    inflight = None                     # (uid, worst) of the call being made
 
     def keep(sub, problems):
         nonlocal held, held_problems
@@ -787,36 +883,43 @@ def read_listing(directory, items, batch, listing_id, model, *, run, budget, cli
 
     try:
         while rounds <= zoom_rounds + 2:    # zoom rounds, one to submit, one nudge or send-back: then it stops
-            final = rounds >= zoom_rounds
+            final = forced or rounds >= zoom_rounds
             worst = worst_case(model, est_in, allowance)
-            # a listing starts only with room for two turns (a zoom round and the submission), so the cap never
-            # stops it half way with its paid zoom rounds lost (review C4)
-            budget.check(worst * 2 if rounds == 0 else worst)
-            _append(directory, CALLS_FILE, dict(base, event="send", at=ll.now_iso(), round=rounds, final=final,
-                                                photos=len(litems), examples=len(examples), worst_usd=worst,
+            if not final:
+                # a zoom round is worth paying only with room for the submission after it; otherwise this round
+                # submits, so the cap never strands paid zoom rounds (review C4, r2 C12)
+                after = worst_case(model, est_in + allowance + 4000 + CROPS_PER_ROUND * TOKENS_PER_CROP, allowance)
+                if budget.spent + worst + after > budget.cap and budget.spent + worst <= budget.cap:
+                    final = forced = True
+                    reader.force_submit()
+            budget.check(worst)
+            uid = secrets.token_hex(6)
+            _append(directory, CALLS_FILE, dict(base, event="send", at=ll.now_iso(), uid=uid, round=rounds,
+                                                final=final, photos=len(litems), examples=len(examples),
+                                                worst_usd=worst,
                                                 **({"example_keys": [i["key"] for i, _h in examples]}
                                                    if rounds == 0 else {})))
+            inflight = (uid, worst)
             try:
                 turn = reader.send(allowance, final=final)
             except Exception as e:
-                # the API answered with a refusal of the request (4xx): nothing was generated, nothing billed.
-                # Otherwise (a timeout, a dropped connection, a server error) it may have been billed: its worst
-                # case is charged (review C3)
-                code = getattr(e, "status_code", None)
-                charge = 0.0 if isinstance(code, int) and 400 <= code < 500 else worst
+                # refused or never connected: nothing billed. Otherwise it may have been: its worst case is charged
+                charge = 0.0 if _free_failure(e) else worst
+                inflight = None
                 budget.spent += charge
                 spent += charge
-                _append(directory, CALLS_FILE, dict(base, event="error", at=ll.now_iso(), round=rounds,
+                _append(directory, CALLS_FILE, dict(base, event="error", at=ll.now_iso(), uid=uid, round=rounds,
                                                     error="%s: %s" % (type(e).__name__, str(e)[:300]),
-                                                    status_code=code, cost_usd_max=charge,
+                                                    status_code=getattr(e, "status_code", None), cost_usd_max=charge,
                                                     cost_known=charge == 0.0))
                 status = "error"
                 break
+            inflight = None
             c = cost(model, turn.usage)
             budget.spent += c
             spent += c
-            _append(directory, CALLS_FILE, dict(base, event="done", at=ll.now_iso(), round=rounds, stop=turn.stop,
-                                                usage=turn.usage, cost_usd=c,
+            _append(directory, CALLS_FILE, dict(base, event="done", at=ll.now_iso(), uid=uid, round=rounds,
+                                                stop=turn.stop, usage=turn.usage, cost_usd=c,
                                                 tool_calls=[n for _, n, _ in turn.calls]))
             log("  %s %s:%s round %d: %s, %s calls, $%.3f" % (model, batch, listing_id, rounds, turn.stop,
                                                              len(turn.calls), c))
@@ -880,8 +983,15 @@ def read_listing(directory, items, batch, listing_id, model, *, run, budget, cli
             if rounds >= zoom_rounds:
                 nudge = "That was the last zoom round. Call submit_reading now with the full reading of every photo."
             reader.reply(results, nudge=nudge)
-    except SpendCapReached:
-        if held is not None:                # a paid reading is never lost to the cap (review C1)
+    except BaseException:
+        # the cap, or the run stopped (Ctrl+C, a closed terminal): the call in flight may still be billed, and a
+        # paid reading already held is never lost (review C1, r2 C10)
+        if inflight is not None:
+            budget.spent += inflight[1]
+            spent += inflight[1]
+            _append(directory, CALLS_FILE, dict(base, event="interrupted", at=ll.now_iso(), uid=inflight[0],
+                                                round=rounds, cost_usd_max=inflight[1], cost_known=False))
+        if held is not None:
             _save_reading(directory, litems, batch, listing_id, model, run, held, held_problems, "kept_incomplete",
                           zooms, rounds, crops, spent, examples)
         raise
@@ -897,13 +1007,19 @@ def read_listing(directory, items, batch, listing_id, model, *, run, budget, cli
 
 def _save_reading(directory, litems, batch, listing_id, model, run, submission, problems, status, zooms, rounds,
                   crops, spent, examples) -> list:
-    """Write a submission: the listing line first (with the model's own words, I2), then one line per photo.
-    Returns the keys of the photos it did not cover."""
-    by_n = {}
-    for p in submission.get("photos") or []:
-        if isinstance(p, dict) and isinstance(p.get("photo"), int) and 1 <= p["photo"] <= len(litems):
-            by_n.setdefault(p["photo"], p)                  # the first copy, as incomplete() checks it
-    missing = [item["key"] for n, item in enumerate(litems, 1) if n not in by_n]
+    """Write a submission: the listing line first (with the model's own words, I2), then one line per photo the
+    model finished (a valid class, a description, every score); a photo it did not finish is listed as missing,
+    its raw words kept in the listing line (review r2 C11). Returns the keys of the photos not saved."""
+    by_n, _dupes, _bad = _photo_map(submission, len(litems))
+    labels, missing = {}, []
+    for n, item in enumerate(litems, 1):
+        if n not in by_n or photo_problems(by_n[n], n):
+            missing.append(item["key"])
+            continue
+        try:
+            labels[n] = to_label(item, by_n[n])
+        except Exception:                                   # the raw words are in the listing line
+            missing.append(item["key"])
     at = stamp()
     try:
         summary = to_summary(submission.get("listing"))
@@ -917,17 +1033,11 @@ def _save_reading(directory, litems, batch, listing_id, model, run, submission, 
         "missing": missing, "examples": len(examples), "example_keys": [i["key"] for i, _h in examples],
         "incomplete": problems, "submission": submission})
     for n, item in enumerate(litems, 1):
-        if n not in by_n:
-            continue
-        try:
-            label = to_label(item, by_n[n])
-        except Exception:                                   # recorded as missing; the raw words are in the line above
-            missing.append(item["key"])
-            continue
-        _append(directory, LABELS_FILE, {
-            "key": item["key"], "batch": batch, "media_id": item.get("media_id"), "listing_id": listing_id,
-            "labeled_at": at, "reader": model, "provider": READERS[model]["provider"], "run": run, "status": status,
-            "label": label, "zooms": [z for z in zooms if z["photo"] == n]})
+        if n in labels:
+            _append(directory, LABELS_FILE, {
+                "key": item["key"], "batch": batch, "media_id": item.get("media_id"), "listing_id": listing_id,
+                "labeled_at": at, "reader": model, "provider": READERS[model]["provider"], "run": run,
+                "status": status, "label": labels[n], "zooms": [z for z in zooms if z["photo"] == n]})
     return missing
 
 
@@ -990,40 +1100,71 @@ def _salt(directory) -> str:
     raise RuntimeError("the blind salt file cannot be read: %s (never re-salted: the sides would move)" % path)
 
 
-def blind_pair(directory, key, models) -> dict:
+def _t(stamp_text) -> str:
+    """A time string in one comparable form: second-resolution stamps ('...:48Z') sort with microsecond ones."""
+    s_ = str(stamp_text or "")
+    return s_[:-1] + ".000000Z" if s_.endswith("Z") and "." not in s_ else s_
+
+
+def blind_pair(directory, key, models, epoch=0, salt=None) -> dict:
     """{"A": model, "B": model} for two models, shuffled per photo (or listing) by a secret salt kept in the lab
-    directory, so the side never tells which model wrote it. None unless exactly two models."""
+    directory, so the side never tells which model wrote it; a pair written after a reveal is shuffled anew
+    (``epoch``: the reveals before its oldest reading). None unless exactly two models."""
     models = sorted(models)
     if len(models) != 2:
         return None
-    flip = int(hashlib.sha256(("%s|%s" % (_salt(directory), key)).encode()).hexdigest(), 16) % 2
+    salt = salt or _salt(directory)
+    seed = "%s|%s" % (salt, key) if not epoch else "%s|%s|%d" % (salt, key, epoch)
+    flip = int(hashlib.sha256(seed.encode()).hexdigest(), 16) % 2
     return {"A": models[flip], "B": models[1 - flip]}
 
 
-def reading_id(rec) -> str:
-    """Which reading a vote judged: its run and when it was written (it says nothing about the model)."""
-    return "%s|%s" % ((rec or {}).get("run"), (rec or {}).get("labeled_at"))
-
-
-def current_pair(directory, key):
-    """(pair, {"A": reading line, "B": reading line}, {"A": id, "B": id}) for a photo, or (None, None, None)."""
-    readings = latest_readings(directory).get(key) or {}
-    pair = blind_pair(directory, key, list(readings))
-    if pair is None:
-        return None, None, None
-    recs = {side: readings[pair[side]] for side in "AB"}
-    return pair, recs, {side: reading_id(recs[side]) for side in "AB"}
+def reading_id(rec, salt) -> str:
+    """Which reading a vote judged, as an opaque token: stable per reading, naming neither the model nor the run
+    (review r2 C20)."""
+    rec = rec or {}
+    raw = "%s|%s|%s|%s" % (salt, rec.get("reader"), rec.get("run"), rec.get("labeled_at"))
+    return hashlib.sha256(raw.encode()).hexdigest()[:16]
 
 
 def reveal_times(directory) -> list:
-    return sorted(rec.get("at") or "" for rec in _lines(directory, VOTES_FILE) if rec.get("event") == "reveal")
+    return sorted(_t(rec.get("at")) for rec in _lines(directory, VOTES_FILE) if rec.get("event") == "reveal")
+
+
+class View:
+    """What the blind views read, parsed once per page or tally (review r2 C22)."""
+
+    def __init__(self, directory):
+        self.directory = directory
+        self.salt = _salt(directory)
+        self.readings = latest_readings(directory)
+        self.times = reveal_times(directory)
+
+    def pair(self, key):
+        """(pair, {"A": reading, "B": reading}, {"A": id, "B": id}) for a photo, or (None, None, None)."""
+        readings = self.readings.get(key) or {}
+        if len(readings) != 2:
+            return None, None, None
+        oldest = min(_t(r.get("labeled_at")) for r in readings.values())
+        epoch = sum(1 for t in self.times if t < oldest)
+        pair = blind_pair(self.directory, key, list(readings), epoch=epoch, salt=self.salt)
+        recs = {side: readings[pair[side]] for side in "AB"}
+        return pair, recs, {side: reading_id(recs[side], self.salt) for side in "AB"}
+
+    def revealed(self, recs) -> bool:
+        return is_revealed(self.directory, recs, self.times)
+
+
+def current_pair(directory, key, view=None):
+    return (view or View(directory)).pair(key)
 
 
 def is_revealed(directory, recs, times=None) -> bool:
-    """A pair is revealed when the Human revealed after both its readings were written: a reading written after
-    the last reveal is blind again (review C13)."""
+    """A pair is revealed (shown named) once the Human revealed after ANY of its readings was written: that
+    reading was shown named. A pair whose readings are all newer than the last reveal is blind, its sides shuffled
+    anew (review C13, r2 C17)."""
     times = reveal_times(directory) if times is None else times
-    return bool(times) and all((r or {}).get("labeled_at", "") <= times[-1] for r in recs)
+    return bool(times) and any(_t((r or {}).get("labeled_at")) <= times[-1] for r in recs)
 
 
 def revealed(directory) -> bool:
@@ -1035,8 +1176,14 @@ def reveal(directory) -> None:
     _append(directory, VOTES_FILE, {"event": "reveal", "at": stamp()})
 
 
+def complete(rec) -> bool:
+    """Whether a reading line is a whole reading (not one the harness kept incomplete)."""
+    return (rec or {}).get("status", "ok") == "ok"
+
+
 def save_vote(directory, key, choice, note, pair, ids, blind) -> dict:
-    """A vote line, tied to the readings it judged (``ids``) and saying whether the sides were still hidden."""
+    """A vote line, tied to the readings it judged (``ids``), naming the sides' models as they were then, and
+    saying whether the sides were still hidden."""
     if choice not in VOTE_CHOICES:
         raise ll.LabError(ll.VOTE_PICK)
     rec = {"key": key, "at": stamp(), "choice": choice, "note": ll._clean(note, ll.NOTE_MAX),
@@ -1051,13 +1198,13 @@ def _judged(vote, recs, ids) -> bool:
     was cast after both were written."""
     if vote.get("a_id") or vote.get("b_id"):
         return vote.get("a_id") == ids["A"] and vote.get("b_id") == ids["B"]
-    return all((r.get("labeled_at") or "") <= (vote.get("at") or "") for r in recs.values())
+    return all(_t(r.get("labeled_at")) <= _t(vote.get("at")) for r in recs.values())
 
 
 def _was_blind(vote, times) -> bool:
     if "blind" in vote:
         return bool(vote["blind"])
-    return not any(t <= (vote.get("at") or "") for t in times)
+    return not any(t <= _t(vote.get("at")) for t in times)
 
 
 def latest_votes(directory) -> dict:
@@ -1081,26 +1228,30 @@ def vote_for(directory, key, recs, ids):
     return mine, stale and mine is None
 
 
-def tally(directory) -> dict:
+def tally(directory, view=None) -> dict:
     """The Human's BLIND votes on the readings shown now: per photo, the newest vote cast while its sides were
-    hidden. Votes cast after the reveal ('sighted') and votes on earlier readings ('stale') are counted apart,
-    never in the result (review C12, C14). A model is named only for pairs already revealed ('hidden' counts the
-    decided votes whose pair is not)."""
-    times = reveal_times(directory)
-    out = {"models": {}, "both_good": 0, "both_poor": 0, "n": 0, "hidden": 0, "sighted": 0, "stale": 0}
-    blind_votes, sighted, stale = {}, set(), set()
+    hidden. Votes cast after the reveal ('sighted'), votes on earlier readings ('stale') and votes on a pair with
+    an incomplete reading ('incomplete') are counted apart, never in the result. A model is named only for pairs
+    already revealed ('hidden' counts the decided votes whose pair is not), by the names the vote recorded."""
+    v = view or View(directory)
+    out = {"models": {}, "both_good": 0, "both_poor": 0, "n": 0, "hidden": 0, "sighted": 0, "stale": 0,
+           "incomplete": 0}
+    blind_votes, sighted, stale, partial = {}, set(), set(), set()
     pairs = {}
     for rec in _lines(directory, VOTES_FILE):
         key = rec.get("key")
         if not key or rec.get("choice") not in VOTE_CHOICES:
             continue
         if key not in pairs:
-            pairs[key] = current_pair(directory, key)
+            pairs[key] = v.pair(key)
         pair, recs, ids = pairs[key]
         if pair is None or not _judged(rec, recs, ids):
             stale.add(key)
             continue
-        if not _was_blind(rec, times):
+        if not all(complete(r) for r in recs.values()):
+            partial.add(key)
+            continue
+        if not _was_blind(rec, v.times):
             sighted.add(key)
             continue
         blind_votes[key] = rec
@@ -1110,25 +1261,26 @@ def tally(directory) -> dict:
             out[rec["choice"]] += 1
             continue
         pair, recs, _ids = pairs[key]
-        if not is_revealed(directory, recs.values(), times):
+        if not v.revealed(recs.values()):
             out["hidden"] += 1
             continue
-        win = pair["A"] if rec["choice"] == "A" else pair["B"]
-        lose = pair["B"] if rec["choice"] == "A" else pair["A"]
+        a, b = rec.get("a") or pair["A"], rec.get("b") or pair["B"]
+        win, lose = (a, b) if rec["choice"] == "A" else (b, a)
         out["models"].setdefault(win, {"won": 0, "lost": 0})["won"] += 1
         out["models"].setdefault(lose, {"won": 0, "lost": 0})["lost"] += 1
     out["sighted"] = len(sighted - set(blind_votes))
     out["stale"] = len(stale - set(blind_votes))
+    out["incomplete"] = len(partial)
     return out
 
 
-def unrevealed_pairs(directory) -> int:
+def unrevealed_pairs(directory, view=None) -> int:
     """How many photos show a pair whose sides are still hidden."""
-    times = reveal_times(directory)
+    v = view or View(directory)
     n = 0
-    for key in latest_readings(directory):
-        pair, recs, _ids = current_pair(directory, key)
-        if pair is not None and not is_revealed(directory, recs.values(), times):
+    for key in v.readings:
+        pair, recs, _ids = v.pair(key)
+        if pair is not None and not v.revealed(recs.values()):
             n += 1
     return n
 
@@ -1142,7 +1294,7 @@ def label_before(history, key, when):
     lean on it, so it is no ground truth for that reading), or None."""
     best = None
     for rec in history:
-        if rec["key"] == key and (rec.get("saved_at") or "") < (when or ""):
+        if rec["key"] == key and _t(rec.get("saved_at")) < _t(when):
             best = rec
     return best
 
@@ -1170,34 +1322,49 @@ def compare_with_human(lab, human) -> dict:
     return out
 
 
-def truth_agreement(directory) -> dict:
+def truth_agreement(directory, view=None) -> dict:
     """Each model's readings against the Human's labels: per model, the photos compared and {field: [agree,
-    compared]} for what the Human set themselves ('mine') and for pre-filled values they kept ('kept'). Only a
-    label saved before the reading counts."""
+    compared]} for what the Human set themselves ('mine') and for pre-filled values they kept ('kept').
+
+    One cut-off per photo for every model: the Human's newest label saved before ANY reading of that photo was
+    written (review C15, r2 C24). Incomplete readings are left out, and so are readings in a pair whose sides are
+    still hidden (counted in 'hidden', no names), so the table never names a blind side (review r2 C14, C19)."""
+    v = view or View(directory)
     history = ll.label_history(directory)
-    out = {}
-    for key, by_model in latest_readings(directory).items():
+    first = {}
+    for rec in _lines(directory, LABELS_FILE):
+        if rec.get("key"):
+            at = _t(rec.get("labeled_at"))
+            first[rec["key"]] = min(first.get(rec["key"], at), at)
+    out = {"hidden": 0}
+    for key, by_model in v.readings.items():
+        prior = label_before(history, key, first.get(key))
+        human = (prior or {}).get("human")
+        if not human or human.get("unusable"):
+            continue
+        pair, recs, _ids = v.pair(key)
+        if pair is not None and not v.revealed(recs.values()):
+            out["hidden"] += 1
+            continue
         for model, rec in by_model.items():
-            prior = label_before(history, key, rec.get("labeled_at"))
-            human = (prior or {}).get("human")
-            if not human or human.get("unusable"):
+            if not complete(rec):
                 continue
-            s = out.setdefault(model, {"photos": 0, "mine": {"class": [0, 0], "rooms": [0, 0], "answers": [0, 0]},
-                                       "kept": {"class": [0, 0], "rooms": [0, 0], "answers": [0, 0]}})
-            s["photos"] += 1
+            s_ = out.setdefault(model, {"photos": 0, "mine": {"class": [0, 0], "rooms": [0, 0], "answers": [0, 0]},
+                                        "kept": {"class": [0, 0], "rooms": [0, 0], "answers": [0, 0]}})
+            s_["photos"] += 1
             c = compare_with_human(rec["label"], human)
             for bucket in ("mine", "kept"):
                 for field, (a, n) in c[bucket].items():
-                    s[bucket][field][0] += a
-                    s[bucket][field][1] += n
+                    s_[bucket][field][0] += a
+                    s_[bucket][field][1] += n
     return out
 
 
 def spend(directory) -> dict:
     """{run: {model: {"known": USD, "unknown_max": USD}}} from the call log: the estimated cost of the calls that
-    came back, and apart the worst case of the calls whose cost is unknown (sent and never answered, or failed
-    after sending; a hand-written 'interrupted' line counts by its worst case too). Never presents a partial
-    figure as the whole (review C9)."""
+    came back, and apart the worst case of the calls whose cost is unknown (sent and never answered, failed after
+    sending, or interrupted). Calls pair by their uid; older lines without one pair by run, model, listing and
+    round, and a send that replaces one still pending keeps the old one's worst case (review C9, r2 C9)."""
     out = {}
     pending = {}
 
@@ -1205,11 +1372,15 @@ def spend(directory) -> dict:
         return out.setdefault(rec.get("run"), {}).setdefault(rec.get("reader"), {"known": 0.0, "unknown_max": 0.0})
 
     def call_id(rec):
-        return (rec.get("run"), rec.get("reader"), rec.get("batch"), rec.get("listing_id"), rec.get("round"))
+        return rec.get("uid") or (rec.get("run"), rec.get("reader"), rec.get("batch"), rec.get("listing_id"),
+                                  rec.get("round"))
 
     for rec in _lines(directory, CALLS_FILE):
         ev = rec.get("event")
         if ev == "send":
+            old = pending.pop(call_id(rec), None)
+            if old is not None:                             # a resumed run re-sent it: the first stays unknown
+                slot(old)["unknown_max"] += float(old.get("worst_usd") or 0)
             pending[call_id(rec)] = rec
             slot(rec)
         elif ev == "done":

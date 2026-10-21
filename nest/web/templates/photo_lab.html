@@ -162,7 +162,9 @@
     {% if deep.tally.sighted %}{{ tf("%(n)s vote(s) cast after the reveal are kept apart.", n=deep.tally.sighted) }}{% endif %}
     {% if deep.tally.stale %}{{ tf("%(n)s vote(s) judged an earlier reading and are not counted.", n=deep.tally.stale) }}{% endif %}</p>
   {% if deep.revealed %}
-  <p class="muted">{{ t("Agreement with your labels counts only what you set yourself, in labels saved before the reading; pre-filled values you saved unchanged are counted apart, as agreement with an earlier reader.") }}</p>
+  <p class="muted">{{ t("Agreement with your labels counts only what you set yourself, in labels saved before the reading; pre-filled values you saved unchanged are counted apart, as agreement with an earlier reader.") }}
+    {% if deep.truth_hidden %}{{ tf("%(n)s labeled photo(s) with hidden sides are left out until you reveal them.", n=deep.truth_hidden) }}{% endif %}
+    {% if deep.tally.incomplete %}{{ tf("%(n)s vote(s) on a reading that did not finish are not counted.", n=deep.tally.incomplete) }}{% endif %}</p>
   <table class="agree"><tr><th>{{ t("Model") }}</th><th>{{ t("Won") }}</th><th>{{ t("Lost") }}</th><th>{{ t("Your labels compared") }}</th><th>{{ t("Class") }}</th><th>{{ t("Rooms") }}</th><th>{{ t("Answers") }}</th><th>{{ t("Pre-fill you kept (class / rooms / answers)") }}</th></tr>
     {% for m in (deep.tally.models.keys()|list + deep.truth.keys()|list)|unique|sort %}{% set w = deep.tally.models.get(m) or {} %}{% set tr = deep.truth.get(m) %}
     <tr><td>{{ m }}</td><td>{{ w.won or 0 }}</td><td>{{ w.lost or 0 }}</td><td>{{ tr.photos if tr else 0 }}</td>
@@ -257,6 +259,7 @@
 {% elif saved %}<div class="lab-toast">{{ tf("Saved the previous photo (%(key)s).", key=saved) }}</div>{% endif %}
 {% if err %}<div class="lab-toast err">{{ t("Not saved") }}: {{ t(err) }}.</div>{% endif %}
 {% if voted == item.key %}<div class="lab-toast">{{ t("Your vote is saved.") }} <a href="#blind">{{ t("Back to the comparison") }}</a></div>{% endif %}
+{% if vote_err and not blind %}<div class="lab-toast err">{{ t("Your vote was not saved") }}: {{ t(vote_err) }}.{% if vote_draft and vote_draft.note %}<br>{{ t("What you wrote:") }} <textarea class="note" readonly>{{ vote_draft.note }}</textarea>{% endif %}</div>{% endif %}
 {% if blind %}<p class="lab-ctx"><a href="#blind">{{ t("Two new readers read this photo: compare them blind") }} &darr;</a>{% if vote %} &middot; {{ t("you voted") }}{% endif %}{% if vote_err %} &middot; <b>{{ t("your vote was not saved") }}</b>{% endif %}</p>{% endif %}
 
 <div class="lab-grid lab-wide">
@@ -276,7 +279,7 @@
     {% if listing_summary %}{% set ls = listing_summary %}
     <div class="sumbox"><b>{% if blind and not revealed %}{{ t("An earlier reading of the whole listing") }}{% else %}{{ t("Claude's reading of the whole listing") }}{% endif %}</b>
       {% if ls.total_area_m2 %}<br>{{ t("Total area") }}: {{ ls.total_area_m2[0]|round|int }}&ndash;{{ ls.total_area_m2[1]|round|int }} m&sup2; ({{ ls.total_area_sqft[0] }}&ndash;{{ ls.total_area_sqft[1] }} sqft){% if ls.area_basis %} &middot; <span class="muted">{{ ls.area_basis }}</span>{% endif %}{% endif %}
-      <br>{{ t("Building era") }}: {{ tcode("era:" + ls.building_era) }}{% if ls.finish %} &middot; {{ t("Finish") }} {{ ls.finish }}/5{% endif %}{% if ls.light %} &middot; {{ t("Daylight") }} {{ ls.light }}/5{% endif %}
+      <br>{{ t("Building era") }}: {{ tcode("era:" + ls.building_era) }}{% if ls.era_text and ls.era_text != ls.building_era %} <span class="muted">({{ ls.era_text }})</span>{% endif %}{% if ls.finish %} &middot; {{ t("Finish") }} {{ ls.finish }}/5{% endif %}{% if ls.light %} &middot; {{ t("Daylight") }} {{ ls.light }}/5{% endif %}
       <br>{% if lang_mode != 'en' and ls.verdict_zh %}{{ ls.verdict_zh }}{% if lang_mode == 'both' %}<span class="te">{{ ls.verdict }}</span>{% endif %}{% else %}{{ ls.verdict }}{% endif %}
       <div class="when">{{ tf("written %(at)s", at=listing_summary_at) }}</div></div>
     {% endif %}
@@ -328,12 +331,12 @@
 
     <fieldset id="judgments">
       <legend>{{ t("Judgments") }}</legend>
-      <p class="muted" style="font-size:.8rem;margin:0 0 4px">{{ t("Scores 1-5 against the anchors; 0 = this photo cannot show it. Claude's choice is pre-selected; its notes are shown in purple, your own notes go in the boxes.") }}</p>
+      <p class="muted" style="font-size:.8rem;margin:0 0 4px">{{ t("Scores 1-5 against the anchors; 0 = this photo cannot show it. The pre-fill's choice is pre-selected; its notes are shown in purple, your own notes go in the boxes.") }}</p>
       {% for d, dim in spec.score_dims.items() %}
       {% set cs = ((cj.scores or {}).get(d) or {}) %}
       {% set vs = (((jv.scores or {}).get(d) or {}).get('score')) if jv else none %}
       <div class="jrow">
-        <div class="jname">{{ tcode("dim:" + d) }}{% if dim.proposed %}<span class="prop">{{ t("proposed by Claude: approve or drop it") }}</span>{% endif %}</div>
+        <div class="jname">{{ tcode("dim:" + d) }}{% if dim.proposed %}<span class="prop">{{ t("proposed: approve or drop it") }}</span>{% endif %}</div>
         <div class="opts">
           {% for n in range(0, 6) %}
           <label class="opt{{ ' ai' if cs.score == n and cs.score is not none }}" title="{{ dim.anchors.get(n, '') if n else '' }}"><input type="radio" name="j_{{ d }}" value="{{ n }}" {{ 'checked' if (vs is none and n == 0) or vs == n }}> {{ n if n else t("can't judge") }}</label>
@@ -382,7 +385,7 @@
       <div class="jrow">
         <div class="jname">{{ t("Verdict") }}</div>
         {% if cj.verdict %}<div class="claudebox"><b>{{ src }}:</b> {% if lang_mode != 'en' and cj.verdict_zh %}{{ cj.verdict_zh }}{% if lang_mode == 'both' %}<span class="te">{{ cj.verdict }}</span>{% endif %}{% else %}{{ cj.verdict }}{% endif %}</div>{% endif %}
-        <textarea class="note" name="verdict" placeholder="{{ tp("Your verdict in one sentence (optional; kept apart from Claude's for comparison)") }}">{{ cur.verdict if cur and cur.verdict else '' }}</textarea>
+        <textarea class="note" name="verdict" placeholder="{{ tp("Your verdict in one sentence (optional; kept apart from the pre-fill's for comparison)") }}">{{ cur.verdict if cur and cur.verdict else '' }}</textarea>
       </div>
     </fieldset>
 
@@ -417,7 +420,7 @@
         <div>
           <div class="jname">{{ t("Your description") }}</div>
           <textarea class="note desc" name="description" placeholder="{{ tp('Describe what matters in this photo, in your own words') }}">{{ cur.description if cur else '' }}</textarea>
-          <div class="muted" style="font-size:.78rem">{{ t("Your own words, kept apart from Claude's so it can learn from the difference; write in the language that is most precise for you.") }}</div>
+          <div class="muted" style="font-size:.78rem">{{ t("Your own words, kept apart from the pre-fill's so the reader can learn from the difference; write in the language that is most precise for you.") }}</div>
         </div>
       </div>
     </fieldset>
@@ -462,6 +465,7 @@
     {% for side in ['A', 'B'] %}{% set r = blind[side] %}{% set lb = r.label %}{% set j = lb.judgments or {} %}
     <div class="blindcol">
       <h4>{{ tf("Reader %(side)s", side=side) }}{% if revealed %} &middot; <span class="muted">{{ blind.pair[side] }}</span>{% endif %}</h4>
+      {% if r.status and r.status != 'ok' %}<p class="small muted">{{ t("This side comes from a reading that did not finish every photo: it is shown, but not counted in the votes or the agreement.") }}</p>{% endif %}
       <div>{{ tcode("cls:" + lb.photo_class) }}{% for rm in lb.rooms %} / {{ tcode("room:" + rm) }}{% endfor %}{% if j.evidence %} &middot; {{ tcode("evidence:" + j.evidence) }}{% endif %}</div>
       <div class="claudebox">{{ words(lb.description, lb.description_zh) }}</div>
       {% if j.verdict %}<div class="small"><b>{{ t("Verdict") }}:</b> {{ words(j.verdict, j.verdict_zh) }}</div>{% endif %}
@@ -505,7 +509,7 @@
 (function () {
   var spec = {{ spec|tojson }};
   var ai = {{ (shown or {})|tojson }};
-  var SRC = {{ (tp("Claude") if (shown or {}).get('source') == 'claude' else tp("Earlier reader"))|tojson }};
+  var SRC = {{ ((tp("Earlier label") if blind and not revealed else tp("Claude")) if (shown or {}).get('source') == 'claude' else tp("Earlier reader"))|tojson }};
   var cur = {{ (label.human if label else none)|tojson }};
   var CODES = {{ codes_html|tojson }};             // translated display of every code (server-side, escaped)
   var MSG = {

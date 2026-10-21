@@ -364,6 +364,8 @@ def draft_from_form(form) -> dict:
             "photo_class": (form.get("photo_class") or "").strip()[:40],
             "room": rooms[0] if rooms else "", "rooms": rooms,
             "class_other": _clean(form.get("class_other"), 200), "room_other": _clean(form.get("room_other"), 200),
+            # what the Human had touched survives a refused or stale save (review r2 C23)
+            "touched": sorted({t.strip() for t in str(form.get("touched") or "").split(",")} & touch_names()),
             "answers": answers, "notes": notes, "description": _clean(form.get("description"), TEXT_MAX),
             "note": _clean(form.get("note"), TEXT_MAX), "new_question": _clean(form.get("new_question"), NOTE_MAX),
             "unsure": bool(form.get("unsure")), "unusable": bool(form.get("unusable"))}
@@ -854,15 +856,23 @@ def clean_listing_summary(raw) -> dict:
     raw = raw if isinstance(raw, dict) else {}
     area = raw.get("total_area_m2")
     area = area_of(area)
+    era = raw.get("building_era")
+    # a valid code is kept as given ('unknown' included); only a free phrase is read for its era (review r2 C3)
+    code = era if era in ERAS else _era_code(era)
+    text = raw.get("era_text") if raw.get("era_text") is not None else era
     return {"total_area_m2": area, "total_area_sqft": sqft(area), "area_basis": _clean(raw.get("area_basis"), 500),
-            "building_era": _era_code(raw.get("building_era")), "era_text": _clean(raw.get("building_era"), 500),
+            "building_era": code, "era_text": _clean(text, 500),
             "finish": _score(raw.get("finish")), "light": _score(raw.get("light")),
             "verdict": _clean(raw.get("verdict"), 1500), "verdict_zh": _clean(raw.get("verdict_zh"), 1500)}
 
 
 def _era_code(text) -> str:
-    """The era code a free phrase names first ('prewar. Cues: ...' -> 'prewar'), else 'unknown'."""
+    """The era code a free phrase starts with ('unknown. The radiators could be prewar' -> 'unknown'), else the
+    one it names first ('Cues: prewar' -> 'prewar'), else 'unknown'."""
     low = str(text or "").lower().replace("-", "").replace(" ", "").replace("_", "")
+    for e in ERAS:
+        if low.startswith(e.replace("_", "")):
+            return e
     hits = [(low.find(e.replace("_", "")), e) for e in ERAS if e != "unknown" and e.replace("_", "") in low]
     return min(hits)[1] if hits else "unknown"
 
@@ -896,17 +906,18 @@ def latest_claude_listings(directory) -> dict:
 
 def shown_label(item, claude_rec) -> dict:
     """What the labeling page pre-fills and compares with: Claude's newest label for this photo when there is
-    one, else the earlier automated reading (no judgments). The answers carry the earlier reader's cue when
-    it gave the same answer (Claude's labels carry no per-answer cue)."""
+    one, else the earlier automated reading (no judgments). Each answer carries its own reader's cue (a deep
+    reading stores one per answer; an older Claude label has none), never another reader's."""
     ai = item.get("ai") or {}
     ai_answers = ai.get("answers") or {}
     if claude_rec and isinstance(claude_rec.get("label"), dict):
         lab = claude_rec["label"]
         answers = {}
+        cues = lab.get("cues") or {}
         for q, v in (lab.get("answers") or {}).items():
             prior = ai_answers.get(q) or {}
-            answers[q] = {"answer": v, "cue": prior.get("cue", "") if prior.get("answer") == v else "",
-                          "confidence": "", "earlier": prior.get("answer")}
+            # the label's own cue only: another reader's words are never shown as this one's (review r2 C8)
+            answers[q] = {"answer": v, "cue": cues.get(q, ""), "confidence": "", "earlier": prior.get("answer")}
         return {"source": "claude", "labeled_at": claude_rec.get("labeled_at"), "model": claude_rec.get("model"),
                 "photo_class": lab.get("photo_class"), "rooms": list(lab.get("rooms") or []),
                 "room": lab.get("room") or qa.NO_ROOM, "answers": answers,

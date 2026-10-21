@@ -33,8 +33,16 @@ def _lab(tmp_path, n=3, human=None):
     ll.write_manifest(lab, "t", items)
     for i, (key, h) in enumerate((human or {}).items()):
         with open(lab / ll.LABELS_FILE, "a", encoding="utf-8") as fh:
+            h = dict({"notes": {}, "touched": [], "answers": {}, "rooms": [], "note": ""}, **h)   # as the form saves
             fh.write(json.dumps({"key": key, "human": h, "saved_at": "2026-10-21T05:%02d:00Z" % i}) + "\n")
     return lab, ll.load_items(lab)
+
+
+def _ok_photo(n, **kw):
+    """A photo reading that passes every check (unlike _photo, whose finish score is deliberately off the scale)."""
+    p = _photo(n, scores={d: {"score": 3, "note": "n"} for d in ll.SCORE_DIMS}, answers=[])
+    p.update(kw)
+    return p
 
 
 def _photo(n, **kw):
@@ -83,7 +91,7 @@ class FakeAnthropic:
     def stream(self, **kw):
         self.requests.append(json.loads(json.dumps(kw, default=lambda o: dict(vars(o)))))
         turn = self.turns.pop(0)
-        if isinstance(turn, Exception):
+        if isinstance(turn, BaseException):
             raise turn
         blocks, stop = turn[0], turn[1]
         u = dict({"input_tokens": 1000, "output_tokens": 500, "cache_creation_input_tokens": 20000,
@@ -109,7 +117,7 @@ class FakeOpenAI:
     def create(self, **kw):
         self.requests.append(json.loads(json.dumps(kw)))
         turn = self.turns.pop(0)
-        if isinstance(turn, Exception):
+        if isinstance(turn, BaseException):
             raise turn
         calls, status = turn[0], turn[1]
         # the encrypted reasoning comes back only when it was asked for (store=False)
@@ -205,7 +213,7 @@ def test_the_cap_stops_the_run_before_a_call_that_could_pass_it(tmp_path):
     lab, items = _lab(tmp_path)
     fake = FakeAnthropic([])
     with pytest.raises(dr.SpendCapReached):
-        dr.read_listing(lab, items, "t", 7, "claude-opus-5-5", run="r1", budget=dr.Budget(0.50), client=fake,
+        dr.read_listing(lab, items, "t", 7, "claude-opus-5-5", run="r1", budget=dr.Budget(0.10), client=fake,
                         log=_quiet)
     assert fake.requests == [] and dr._lines(lab, dr.CALLS_FILE) == []      # nothing sent, nothing logged
 
@@ -335,7 +343,7 @@ def test_a_label_saved_after_the_reading_is_not_ground_truth_for_it(tmp_path):
         fh.write(json.dumps({"key": "t:100", "saved_at": "2999-01-01T00:00:00Z",
                              "human": {"photo_class": "unit_room", "rooms": ["studio_main"], "touched": ["class"],
                                        "answers": {}, "description": "after"}}) + "\n")
-    assert dr.truth_agreement(lab) == {}
+    assert [k for k in dr.truth_agreement(lab) if k != "hidden"] == []
 
 
 # --- the lab page -----------------------------------------------------------------------------------------
@@ -479,21 +487,31 @@ def test_a_listing_the_human_labeled_is_read_without_the_worked_readings(tmp_pat
 
 
 # --- review fixes: the loop and the cap --------------------------------------------------------------------------
-def test_the_cap_counts_across_listings_and_a_listing_starts_only_with_room_for_two_turns(tmp_path):
+def test_the_cap_counts_across_listings_and_a_listing_that_can_afford_one_call_submits_at_once(tmp_path):
     lab, items = _lab(tmp_path)
     one = ([("submit_reading", dict(SUBMIT, photos=[_photo(n) for n in (1, 2, 3)]))], "tool_use")
-    fake = FakeAnthropic([one])
     budget = dr.Budget(50)
-    dr.read_listing(lab, items, "t", 7, "claude-opus-5-5", run="r1", budget=budget, client=fake, log=_quiet)
+    dr.read_listing(lab, items, "t", 7, "claude-opus-5-5", run="r1", budget=budget, client=FakeAnthropic([one]),
+                    log=_quiet)
     logged = sum(c["cost_usd"] for c in dr._lines(lab, dr.CALLS_FILE) if c["event"] == "done")
     assert budget.spent == pytest.approx(logged)
     first = [c for c in dr._lines(lab, dr.CALLS_FILE) if c["event"] == "send"][0]["worst_usd"]
-    # listing 8 needs room for two turns: a cap below spent + 2 x its first worst case refuses it before sending
-    budget.cap = budget.spent + first * 1.5
-    fake8 = FakeAnthropic([one])
+    # room for one call but not for a zoom round and a submission after it: listing 8 submits at once
+    budget.cap = budget.spent + first * 1.2
+    two = ([("submit_reading", dict(SUBMIT, photos=[_photo(1), _photo(2)]))], "tool_use")
+    fake8 = FakeAnthropic([two])
+    out = dr.read_listing(lab, items, "t", 8, "claude-opus-5-5", run="r1", budget=budget, client=fake8, log=_quiet)
+    assert out["status"] == "ok"
+    told = fake8.requests[0]["messages"][0]["content"][-1]
+    assert told["type"] == "text" and "Do not zoom" in told["text"]
+    sends = [c for c in dr._lines(lab, dr.CALLS_FILE) if c["event"] == "send"]
+    assert sends[-1]["final"] is True
+    # no room even for one call: refused before anything is sent
+    budget.cap = budget.spent + 0.01
+    fake9 = FakeAnthropic([one])
     with pytest.raises(dr.SpendCapReached):
-        dr.read_listing(lab, items, "t", 8, "claude-opus-5-5", run="r1", budget=budget, client=fake8, log=_quiet)
-    assert fake8.requests == []
+        dr.read_listing(lab, items, "t", 7, "claude-opus-5-5", run="r2", budget=budget, client=fake9, log=_quiet)
+    assert fake9.requests == []
 
 
 def test_the_next_worst_case_counts_the_previous_output(tmp_path):
@@ -622,18 +640,327 @@ def test_an_example_shows_only_what_the_human_set_and_judged_labels_come_first(t
         "t:200": {"photo_class": "unit_room", "rooms": ["kitchen"], "description": "words",
                   "touched": ["description", "q_dishwasher"],
                   "answers": {"dishwasher": "absent", "room_in_full": "most_of_room"},
-                  "judgments": {"scores": {"light": {"score": 4, "note": "pre-filled"}}}},
+                  "judgments": {"scores": {"light": {"score": 4, "note": ""}}, "era": {"value": "prewar", "cue": ""},
+                                "area_m2": [5, 7], "evidence": "direct", "flags": ["wide_angle"]},
+                  "verdict": "pre-filled verdict", "panels": [{"name": "left"}]},
         "t:201": {"photo_class": "unit_room", "rooms": ["bathroom"], "description": "judged",
                   "touched": ["description", "j_light", "area"], "answers": {},
                   "judgments": {"scores": {"light": {"score": 2, "note": "one small window"}},
-                                "area_m2": [3.5, 4.0]}}}
+                                "area_m2": [3.5, 4.0], "area_basis": "the tub is 1.5 m"}},
+        "t:100": {"photo_class": "unit_room", "rooms": ["kitchen"], "description": "newer judged",
+                  "touched": ["description", "era"], "answers": {},
+                  "judgments": {"era": {"value": "postwar", "cue": "pink tile"}}}}
     lab, items = _lab(tmp_path, human=human)
-    ex = dr.human_examples(lab, items, ("t", 7))
-    assert [i["key"] for i, _ in ex] == ["t:201", "t:200"]                 # the label with judgments first
+    ex = dr.human_examples(lab, items, ("t", 99))
+    assert [i["key"] for i, _ in ex] == ["t:100", "t:201", "t:200"]       # judged first, the newest first
     shown = dr.example_shown(human["t:200"])
     assert shown["set by the Human"] == {"answers": {"dishwasher": "absent"}}  # room_in_full was the pre-fill
     kept = shown["kept as pre-filled by an earlier reader (the Human did not change it)"]
     assert kept == {"photo_class": "unit_room", "rooms": ["kitchen"]}
-    assert "scores" not in shown["set by the Human"]                       # an untouched (pre-filled) score
+    for untouched in ("scores", "era", "area_m2", "evidence", "flags", "panels"):
+        assert untouched not in shown["set by the Human"], untouched      # pre-selected values are not theirs
+    assert "the Human's verdict" not in shown
     judged = dr.example_shown(human["t:201"])["set by the Human"]
     assert judged["scores"] == {"light": {"score": 2, "note": "one small window"}} and judged["area_m2"] == [3.5, 4.0]
+    # what the Human typed beside a judgment is theirs, whether or not they changed the value
+    assert judged["notes on judgments"] == {"score notes": {"light": "one small window"}, "area basis": "the tub is 1.5 m"}
+    assert dr.example_shown(human["t:100"])["set by the Human"]["notes on judgments"] == {"era cue": "pink tile"}
+
+
+
+# --- review round 2 ----------------------------------------------------------------------------------------------
+def _script():
+    import importlib.util
+
+    path = __import__("pathlib").Path(__file__).resolve().parents[1] / "scripts" / "g20_label_lab.py"
+    spec = importlib.util.spec_from_file_location("g20_label_lab_t", str(path))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def _pack(tmp_path, lab, *only):
+    work = tmp_path / "work"
+    args = ["cc-pack", "--out", str(lab), "--work", str(work)]
+    for o in only:
+        args += ["--only", o]
+    _script().main(args)
+    return work, json.loads((work / "manifest.json").read_text(encoding="utf-8"))
+
+
+def _write(path, sub):
+    __import__("pathlib").Path(path).write_text(json.dumps(sub), encoding="utf-8")
+
+
+def test_cc_import_saves_only_a_clean_reading_by_the_packs_photo_order(tmp_path, capsys):
+    lab, items = _lab(tmp_path)
+    work, manifest = _pack(tmp_path, lab, "t:7", "t:8")
+    m7, m8 = [m for m in manifest if m["key"] == "t:7"][0], [m for m in manifest if m["key"] == "t:8"][0]
+    assert m7["media_ids"] == [100, 101, 102]
+    ok = dict(SUBMIT, photos=[_ok_photo(n, description="photo %d" % n) for n in (1, 2, 3)])
+    _write(m7["out"], ok)
+    bad = dict(SUBMIT, photos=[_ok_photo(1)])                             # PHOTO 2 missing: never imported
+    _write(m8["out"], bad)
+    _script().main(["cc-import", "--out", str(lab), "--work", str(work), "--run", "cc1"])
+    got = ll.latest_claude(lab)
+    assert set(got) == {"t:100", "t:101", "t:102"}
+    assert got["t:101"]["label"]["description"] == "photo 2"               # PHOTO 2 is m101, as the pack showed
+    assert "not imported" in capsys.readouterr().out
+    subs = dr._lines(lab, "claude_submissions.jsonl")
+    assert {(r["key"], r["imported"]) for r in subs} == {("t:7", True), ("t:8", False)}   # the raw words kept
+    # the lab changes after the pack: a photo the pack showed is gone; the import refuses that listing
+    rows = [json.loads(x) for x in (lab / "items_t.jsonl").read_text(encoding="utf-8").splitlines() if x.strip()]
+    for r in rows:
+        if r["media_id"] == 101:
+            r["image"]["local"] = None
+    (lab / "items_t.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+    _script().main(["cc-import", "--out", str(lab), "--work", str(work), "--run", "cc2"])
+    assert "the lab changed since the pack" in capsys.readouterr().out
+    assert all(r["run"] == "cc1" for r in ll.latest_claude(lab).values())
+
+
+def test_cc_import_with_accept_incomplete_keeps_the_earlier_prefill_of_an_unfinished_photo(tmp_path):
+    lab, items = _lab(tmp_path)
+    work, manifest = _pack(tmp_path, lab, "t:7")
+    m7 = manifest[0]
+    _write(m7["out"], dict(SUBMIT, photos=[_ok_photo(n, description="first %d" % n) for n in (1, 2, 3)]))
+    _script().main(["cc-import", "--out", str(lab), "--work", str(work), "--run", "cc1"])
+    stub = {"photo": 2}
+    partial = {"photos": [_ok_photo(1, description="second 1"), stub, _ok_photo(2, description="dup")]}
+    _write(m7["out"], partial)                                             # no listing part, PHOTO 3 missing
+    _script().main(["cc-import", "--out", str(lab), "--work", str(work), "--run", "cc2", "--accept-incomplete"])
+    got = ll.latest_claude(lab)
+    assert got["t:100"]["label"]["description"] == "second 1" and got["t:100"]["label"]["status"] == "kept_incomplete"
+    assert got["t:101"]["label"]["description"] == "first 2"               # the stub (first copy) was not finished
+    assert got["t:102"]["run"] == "cc1"
+    assert ll.latest_claude_listings(lab)[("t", 7)]["run"] == "cc1"        # no listing part: the earlier one stays
+
+
+def test_check_submission_reports_what_the_cleaning_would_drop_and_never_raises(tmp_path):
+    good = _ok_photo(1, answers=[{"question": "room_in_full", "value": "most_of_room", "cue": "c"}])
+    assert dr.check_submission(dict(SUBMIT, photos=[good]), 1) == []
+    cases = {
+        "rooms": _ok_photo(1, rooms=["hallway"]),                         # a common-area room in a unit photo
+        "no rooms": _ok_photo(1, rooms=[]),
+        "not asked": _ok_photo(1, answers=[{"question": "street", "value": "busy_avenue", "cue": "c"}]),
+        "not an answer": _ok_photo(1, answers=[{"question": "room_in_full", "value": "present", "cue": "c"}]),
+        "panel room": _ok_photo(1, panels=[{"name": "left", "photo_class": "unit_room", "rooms": ["lobby"],
+                                            "area_m2": [], "description": "d", "description_zh": "z"}]),
+        "panels object": _ok_photo(1, panels={"name": "left"}),
+        "rooms number": _ok_photo(1, rooms=1),
+        "flags number": _ok_photo(1, flags=1),
+    }
+    for name, photo in cases.items():
+        assert dr.check_submission(dict(SUBMIT, photos=[photo]), 1), name
+    assert "photo number 2.0 is not one of 1-1" in dr.check_submission(dict(SUBMIT, photos=[_ok_photo(2.0)]), 1)
+    assert dr.check_submission(dict(SUBMIT, photos=3), 1)                 # a malformed submission: reported
+    assert dr.check_submission([1, 2], 1) == ["the submission is not an object"]
+
+
+def test_an_unknown_listing_era_stays_unknown_and_its_cue_is_kept(tmp_path):
+    summary = dr.to_summary(dict(SUBMIT["listing"], building_era="unknown",
+                                 era_cue="No facade; the radiators could be prewar or postwar."))
+    saved = ll.clean_listing_summary(summary)
+    assert saved["building_era"] == "unknown" and "radiators" in saved["era_text"]
+    assert ll.clean_listing_summary({"building_era": "unknown. but prewar radiators"})["building_era"] == "unknown"
+    assert ll.clean_listing_summary({"building_era": "prewar. Cues: brick"})["building_era"] == "prewar"
+
+
+def test_the_prefill_shows_its_own_cue_never_the_earlier_readers(tmp_path):
+    item = {"ai": {"answers": {"dishwasher": {"answer": "present", "cue": "the earlier reader's words"}}}}
+    rec = {"label": {"photo_class": "unit_room", "rooms": ["kitchen"], "answers": {"dishwasher": "present"},
+                     "cues": {"dishwasher": "panel left of the sink"}}}
+    assert ll.shown_label(item, rec)["answers"]["dishwasher"]["cue"] == "panel left of the sink"
+    rec["label"].pop("cues")
+    assert ll.shown_label(item, rec)["answers"]["dishwasher"]["cue"] == ""
+
+
+def test_a_listing_the_human_labeled_gets_no_phrase_from_their_labels(tmp_path):
+    text = dr.handbook_text(worked=False)
+    for phrase in ("squeezed into two parts", "two rooms in one collage", "brick outside", "no oven visible",
+                   "another room", "a small single kitchen"):
+        assert phrase not in text, phrase
+    assert "Dare to judge" in text and "## 3." in text
+
+
+def test_a_resent_call_keeps_the_first_ones_worst_case_and_calls_pair_by_uid(tmp_path):
+    lab, items = _lab(tmp_path)
+    base = {"run": "R", "reader": "claude-opus-5-5", "batch": "t", "listing_id": 7, "round": 0}
+    dr._append(lab, dr.CALLS_FILE, dict(base, event="send", worst_usd=0.4))               # killed, no line after
+    dr._append(lab, dr.CALLS_FILE, dict(base, event="send", uid="u1", worst_usd=0.4))     # the resumed run
+    dr._append(lab, dr.CALLS_FILE, dict(base, event="done", uid="u1", cost_usd=0.1))
+    assert dr.spend(lab)["R"]["claude-opus-5-5"] == {"known": 0.1, "unknown_max": 0.4}
+    assert dr.run_spent(lab, "R") == 0.5
+
+
+def test_a_stopped_run_saves_the_held_reading_and_logs_the_call_in_flight(tmp_path):
+    lab, items = _lab(tmp_path)
+    half = ([("submit_reading", dict(SUBMIT, photos=[_photo(1), _photo(2)]))], "tool_use")
+    budget = dr.Budget(50)
+    with pytest.raises(KeyboardInterrupt):
+        dr.read_listing(lab, items, "t", 7, "claude-opus-5-5", run="r1", budget=budget,
+                        client=FakeAnthropic([half, KeyboardInterrupt()]), log=_quiet)
+    line = dr.latest_reader_listings(lab)[("t", 7)]["claude-opus-5-5"]
+    assert line["status"] == "kept_incomplete" and set(dr.latest_readings(lab)) == {"t:100", "t:101"}
+    calls = dr._lines(lab, dr.CALLS_FILE)
+    assert calls[-1]["event"] == "interrupted" and calls[-1]["cost_usd_max"] > 0
+    assert dr.spend(lab)["r1"]["claude-opus-5-5"]["unknown_max"] == pytest.approx(calls[-1]["cost_usd_max"], abs=1e-4)
+
+
+def test_an_unfinished_photo_is_not_saved_as_a_reading(tmp_path):
+    lab, items = _lab(tmp_path)
+    cut = ([("submit_reading", dict(SUBMIT, photos=[_photo(1), _photo(2), {"photo": 3}]))], "max_tokens")
+    out = dr.read_listing(lab, items, "t", 7, "claude-opus-5-5", run="r1", budget=dr.Budget(50),
+                          client=FakeAnthropic([cut, Timeout("lost")]), log=_quiet)
+    assert out["status"] == "kept_incomplete" and out["missing"] == ["t:102"]
+    assert set(dr.latest_readings(lab)) == {"t:100", "t:101"}
+
+
+def test_a_missing_key_sends_nothing_and_a_refused_connection_costs_nothing(tmp_path, monkeypatch):
+    lab, items = _lab(tmp_path)
+    monkeypatch.setattr("nest.config.get_secret", lambda *a, **k: None)
+    with pytest.raises(RuntimeError):
+        dr.read_listing(lab, items, "t", 7, "gpt-6-astra", run="r1", budget=dr.Budget(50), log=_quiet)
+    assert dr._lines(lab, dr.CALLS_FILE) == []
+
+    class ConnectError(Exception):
+        pass
+
+    class APIConnectionError(Exception):
+        pass
+
+    e = APIConnectionError("connection refused")
+    e.__cause__ = ConnectError("refused")
+    budget = dr.Budget(50)
+    dr.read_listing(lab, items, "t", 7, "claude-opus-5-5", run="r2", budget=budget, client=FakeAnthropic([e]),
+                    log=_quiet)
+    assert budget.spent == 0.0
+
+
+def test_an_incomplete_side_is_marked_and_left_out_of_the_votes_and_the_agreement(repo, tmp_path, monkeypatch):
+    from starlette.testclient import TestClient
+
+    from nest.web.app import app
+
+    human = {"t:100": {"photo_class": "unit_room", "rooms": ["studio_main"], "description": "x", "touched": ["class"],
+                       "answers": {}}}
+    lab, items = _lab(tmp_path, human=human)
+    monkeypatch.setenv(ll.ENV, str(lab))
+    _read_both(lab, items)
+    half = ([("submit_reading", dict(SUBMIT, photos=[_photo(1), _photo(2)]))], "tool_use")
+    dr.read_listing(lab, items, "t", 7, "claude-opus-5-5", run="r2", budget=dr.Budget(50),
+                    client=FakeAnthropic([half, Timeout("lost")]), log=_quiet)
+    pair, recs, ids = dr.current_pair(lab, "t:100")
+    dr.save_vote(lab, "t:100", "A", "", pair, ids, blind=True)
+    assert dr.tally(lab)["incomplete"] == 1 and dr.tally(lab)["n"] == 0
+    dr.reveal(lab)
+    assert "claude-opus-5-5" not in dr.truth_agreement(lab)                # its reading of t:100 did not finish
+    with TestClient(app) as c:
+        assert "did not finish every photo" in c.get("/develop/photo-lab/item", params={"key": "t:100"}).text
+
+
+def test_a_pair_seen_named_stays_named_and_a_new_pair_is_shuffled_anew(tmp_path):
+    lab, items = _lab(tmp_path)
+    _read_both(lab, items)
+    dr.reveal(lab)
+    one = ([("submit_reading", dict(SUBMIT, photos=[_photo(n) for n in (1, 2, 3)]))], "tool_use")
+    dr.read_listing(lab, items, "t", 7, "claude-opus-5-5", run="r2", budget=dr.Budget(50),
+                    client=FakeAnthropic([one]), log=_quiet)
+    _p, recs, _i = dr.current_pair(lab, "t:100")
+    assert dr.is_revealed(lab, recs.values())       # the other side was shown named: no longer blind (r2 C17)
+    _read_both(lab, items, run="r3")
+    _p, recs, _i = dr.current_pair(lab, "t:100")
+    assert not dr.is_revealed(lab, recs.values())
+    epochs = [dr.View(lab).pair("t:%d" % k)[0] for k in (100, 101, 102)]
+    assert all(e is not None for e in epochs)
+
+
+def test_reading_ids_name_neither_model_nor_run(tmp_path):
+    lab, items = _lab(tmp_path)
+    _read_both(lab, items)
+    _p, _r, ids = dr.current_pair(lab, "t:100")
+    for v in ids.values():
+        assert len(v) == 16 and "r1" not in v and "claude" not in v and "gpt" not in v
+
+
+def test_the_agreement_names_no_model_on_photos_still_hidden(tmp_path):
+    human = {"t:100": {"photo_class": "unit_room", "rooms": ["studio_main"], "description": "x", "touched": ["class"],
+                       "answers": {}}}
+    lab, items = _lab(tmp_path, human=human)
+    _read_both(lab, items)
+    t = dr.truth_agreement(lab)
+    assert t["hidden"] == 1 and set(t) == {"hidden"}
+    dr.reveal(lab)
+    t = dr.truth_agreement(lab)
+    assert t["hidden"] == 0 and set(t) - {"hidden"} == set(MODELS)
+
+
+def test_one_cutoff_per_photo_for_every_model(tmp_path):
+    lab, items = _lab(tmp_path)
+    _read_both(lab, items)
+    with open(lab / ll.LABELS_FILE, "a", encoding="utf-8") as fh:              # labeled after seeing the pair
+        fh.write(json.dumps({"key": "t:100", "saved_at": dr.stamp(), "human": {
+            "photo_class": "unit_room", "rooms": ["studio_main"], "touched": ["class"], "answers": {},
+            "description": "seen"}}) + "\n")
+    one = ([("submit_reading", dict(SUBMIT, photos=[_photo(n) for n in (1, 2, 3)]))], "tool_use")
+    dr.read_listing(lab, items, "t", 7, "claude-opus-5-5", run="r2", budget=dr.Budget(50),
+                    client=FakeAnthropic([one]), log=_quiet)
+    dr.reveal(lab)
+    assert [k for k in dr.truth_agreement(lab) if k != "hidden"] == []      # no model is scored on that label
+
+
+def test_label_before_takes_the_newest_label_before_and_skips_unusable(tmp_path):
+    hist = [{"key": "k", "saved_at": "2026-10-21T01:00:00Z", "human": {"photo_class": "street"}},
+            {"key": "k", "saved_at": "2026-10-21T02:00:00Z", "human": {"photo_class": "exterior"}},
+            {"key": "k", "saved_at": "2026-10-21T09:00:00Z", "human": {"photo_class": "unclear"}}]
+    assert dr.label_before(hist, "k", "2026-10-21T05:00:00.000000Z")["human"]["photo_class"] == "exterior"
+    human = {"t:100": {"photo_class": "unit_room", "rooms": ["studio_main"], "description": "x", "touched": ["class"],
+                       "answers": {}, "unusable": True}}
+    lab, items = _lab(tmp_path, human=human)
+    _read_both(lab, items)
+    dr.reveal(lab)
+    assert [k for k in dr.truth_agreement(lab) if k != "hidden"] == []
+
+
+def test_a_draft_keeps_what_the_human_had_touched():
+    draft = ll.draft_from_form({"touched": "class,description,bogus", "photo_class": "common_area"})
+    assert draft["touched"] == ["class", "description"]
+
+
+def test_a_stale_vote_comes_back_without_its_choice_and_a_lost_pair_still_says_so(repo, tmp_path, monkeypatch):
+    from starlette.testclient import TestClient
+
+    from nest.web.app import app
+
+    lab, items = _lab(tmp_path)
+    monkeypatch.setenv(ll.ENV, str(lab))
+    _read_both(lab, items)
+    with TestClient(app) as c:
+        r = c.post("/develop/photo-lab/vote", data={"key": "t:100", "choice": "B", "vote_note": "MY REASON",
+                                                    "a_id": "old", "b_id": "old"})
+        assert r.status_code == 409 and "MY REASON" in r.text
+        assert 'value="B" checked' not in r.text
+        # a third reader: no pair any more; the refusal and the note still show
+        third = dict(dr._lines(lab, dr.LABELS_FILE)[0], reader="third-model", labeled_at=dr.stamp())
+        dr._append(lab, dr.LABELS_FILE, third)
+        r = c.post("/develop/photo-lab/vote", data={"key": "t:100", "choice": "A", "vote_note": "STILL MINE"})
+        assert r.status_code == 422 and "STILL MINE" in r.text and "not saved" in r.text
+
+
+def test_the_page_names_no_model_beside_a_blind_pair_even_with_a_claude_prefill(repo, tmp_path, monkeypatch):
+    from starlette.testclient import TestClient
+
+    from nest.web.app import app
+
+    lab, items = _lab(tmp_path)
+    monkeypatch.setenv(ll.ENV, str(lab))
+    item = [i for i in items if i["key"] == "t:100"][0]
+    ll.save_claude_label(lab, item, dr.to_label(item, _photo(1)), "claude-opus-5-5", run="cc")
+    ll.save_claude_listing(lab, "t", 7, dr.to_summary(SUBMIT["listing"]), "claude-opus-5-5", run="cc")
+    _read_both(lab, items)
+    with TestClient(app) as c:
+        page = c.get("/develop/photo-lab/item", params={"key": "t:100"}).text
+        assert _no_names(page) and "Claude" not in page
+        dr.reveal(lab)
+        page = c.get("/develop/photo-lab/item", params={"key": "t:100"}).text
+        assert "claude-opus-5-5" in page

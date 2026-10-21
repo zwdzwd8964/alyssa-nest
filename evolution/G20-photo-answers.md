@@ -616,6 +616,18 @@ and why; git history keeps every earlier wording (I6). This section records the 
   could be lost; failed calls were charged $0 while the SDKs retried; votes were not tied to readings and the
   reveal was global and permanent.
 
+- **Review round 2 of the deep reader** (Workflow, 4 lenses, 3 skeptics per finding, 94 agents): **28 findings
+  confirmed (+1 split), 1 refuted; all fixed** with tests (deep reader 46 tests; all G20 + access suites 216 pass).
+  The new Claude Code path was the main target: `cc-import` now matches photos by the pack's own order (media ids),
+  imports only a reading that passes `cc-check` (or, with `--accept-incomplete`, its finished photos, marked), and
+  one bad listing stops nothing else; `check_submission` reports everything the cleaning would drop and never
+  raises; an unknown era stays unknown with its cue. Also: the handbook's sections 2 and 4 still quoted the
+  Human's labels (now left out for listings they labeled; the six affected listings are read again); a stopped
+  run keeps the held reading and logs the call in flight; a photo the model did not finish is never saved as a
+  reading; a reveal names a pair any of whose readings was shown named, and a pair written after it is shuffled
+  anew; reading ids are opaque; the agreement table names no model on photos still hidden and uses one cut-off
+  per photo; a refused save keeps what the Human had touched.
+
 ### Fossil record (NORTH_STAR §6)
 
 | Entrant | Gold: present precision · unsupported absent · answer accuracy | Audit (upheld): false presence · wrong absence · class/room · invented summary | $ / listing | Why it lost | Revive when |

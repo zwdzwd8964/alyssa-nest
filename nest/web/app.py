@@ -2798,19 +2798,23 @@ def _lab_blind(d, item):
     and whether the sides have been revealed. Empty unless exactly two models read the photo."""
     from ..vision import deep_reader as _dr
 
-    pair, recs, ids = _dr.current_pair(d, item["key"])
+    view = _dr.View(d)
+    pair, recs, ids = view.pair(item["key"])
     if pair is None:
         return {"blind": None, "revealed": False}
-    times = _dr.reveal_times(d)
     lkey = (item.get("batch"), item.get("listing_id"))
     lsum = _dr.latest_reader_listings(d).get(lkey) or {}
-    lpair = _dr.blind_pair(d, "listing:%s:%s" % lkey, list(lsum))
+    lpair = None
+    if len(lsum) == 2:
+        oldest = min(_dr._t(r.get("labeled_at")) for r in lsum.values())
+        lpair = _dr.blind_pair(d, "listing:%s:%s" % lkey, list(lsum), salt=view.salt,
+                               epoch=sum(1 for t in view.times if t < oldest))
     vote, stale = _dr.vote_for(d, item["key"], recs, ids)
     return {"blind": {"A": recs["A"], "B": recs["B"], "pair": pair, "ids": ids},
             "blind_listing": {"A": lsum[lpair["A"]], "B": lsum[lpair["B"]], "pair": lpair,
-                              "revealed": _dr.is_revealed(d, [lsum[lpair["A"]], lsum[lpair["B"]]], times)}
+                              "revealed": view.revealed([lsum[lpair["A"]], lsum[lpair["B"]]])}
             if lpair else None,
-            "vote": vote, "vote_stale": stale, "revealed": _dr.is_revealed(d, recs.values(), times)}
+            "vote": vote, "vote_stale": stale, "revealed": view.revealed(recs.values())}
 
 
 def _lab_item_page(request, d, items, labels, item, batch, *, saved="", err="", draft=None, base=None,
@@ -2827,6 +2831,10 @@ def _lab_item_page(request, d, items, labels, item, batch, *, saved="", err="", 
     claude = _ll.latest_claude(d).get(key)
     shown = _ll.shown_label(item, claude)
     summary = _ll.latest_claude_listings(d).get((item.get("batch"), item.get("listing_id")))
+    blind = _lab_blind(d, item)
+    if blind.get("blind") and not blind.get("revealed"):
+        # the pre-fill may share a model with a blind side: no model id reaches the page (review r2 C18)
+        shown = {k: v for k, v in (shown or {}).items() if k != "model"}
     return _lab_render(
         request, d, status_code=status_code, mode="item", lab=str(d), item=item, label=label,
         shown=shown, claude=claude, listing_summary=(summary or {}).get("summary"),
@@ -2838,7 +2846,7 @@ def _lab_item_page(request, d, items, labels, item, batch, *, saved="", err="", 
         index=[i["key"] for i in in_scope].index(key) + 1 if item in in_scope else 0, total=len(in_scope),
         done=sum(1 for i in in_scope if i["key"] in labels),
         batch=batch, saved=saved, err=err, history=[r for r in _ll.label_history(d) if r["key"] == key],
-        voted=voted, vote_err=vote_err, vote_draft=vote_draft, **_lab_blind(d, item))
+        voted=voted, vote_err=vote_err, vote_draft=vote_draft, **blind)
 
 
 @app.get("/develop/photo-lab/item", response_class=HTMLResponse)
@@ -2873,8 +2881,9 @@ async def photo_lab_vote(request: Request):
         return _lab_item_page(request, d, items, labels, item, batch, vote_err=_ll.VOTE_NO_PAIR,
                               vote_draft=draft, status_code=422)
     if (form.get("a_id") or "") != ids["A"] or (form.get("b_id") or "") != ids["B"]:
+        # the note comes back; the choice does not: it judged other readings (review r2 C21)
         return _lab_item_page(request, d, items, labels, item, batch, vote_err=_ll.VOTE_STALE,
-                              vote_draft=draft, status_code=409)
+                              vote_draft={"choice": "", "note": draft["note"]}, status_code=409)
     try:
         _dr.save_vote(d, key, draft["choice"], draft["note"], pair, ids,
                       blind=not _dr.is_revealed(d, recs.values()))
@@ -2971,8 +2980,11 @@ def photo_lab_agreement(request: Request):
     d, items, labels = _lab()
     deep = None
     if d is not None and _dr.latest_readings(d):
-        deep = {"tally": _dr.tally(d), "revealed": _dr.revealed(d), "truth": _dr.truth_agreement(d),
-                "spend": _dr.spend(d), "photos": len(_dr.latest_readings(d)), "hidden": _dr.unrevealed_pairs(d)}
+        view = _dr.View(d)
+        truth = _dr.truth_agreement(d, view)
+        deep = {"tally": _dr.tally(d, view), "revealed": _dr.revealed(d), "truth_hidden": truth.pop("hidden", 0),
+                "truth": truth, "spend": _dr.spend(d), "photos": len(view.readings),
+                "hidden": _dr.unrevealed_pairs(d, view)}
     return _lab_render(request, d, mode="agreement", lab=str(d) if d else None,
                        agree=_ll.agreement(items, labels), batches=_ll.progress(items, labels),
                        vs_claude=_ll.claude_agreement(labels), deep=deep)
