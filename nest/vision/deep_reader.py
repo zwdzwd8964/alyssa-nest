@@ -145,10 +145,11 @@ def contract_text() -> str:
     lines += ["", "BUILDING ERA: " + "; ".join("%s = %s" % kv for kv in ll.ERA_TEXT.items()),
               "EVIDENCE: " + "; ".join("%s = %s" % kv for kv in ll.EVIDENCE_TEXT.items()),
               "FLAGS (every one that applies): " + "; ".join("%s = %s" % kv for kv in ll.FLAG_TEXT.items()),
-              "AREA: area_m2 = [low, high] in square metres for the room the photo shows (estimate the whole room, "
-              "not the frame; widen the range when a wall is out of view), with area_basis naming the reference "
-              "objects. [] when there is no room to measure (an exterior, a notice), and [] for a collage: give "
-              "each panel's area instead.",
+              "AREA (the Human's ruling, D32): give two ranges. area_seen_m2 = [low, high] in square metres for "
+              "the part of the room this photo shows; area_m2 = the WHOLE room, an estimate where walls are out of "
+              "view (say so in area_basis, and widen the range). area_basis names the reference objects. Both [] "
+              "when there is no room to measure (an exterior, a notice), and both [] for a collage: give each "
+              "panel's area instead.",
               "PANELS: [] unless the image is a collage or shows clearly separate rooms.",
               "VERDICT: one sentence on what this photo says about living here.",
               "THE LISTING: total_area_m2 is the whole unit, from all the photos together (and the listing's "
@@ -206,7 +207,10 @@ def submit_schema() -> dict:
         "answers": {"type": "array", "items": answer},
         "scores": scores,
         "era": {"type": "string", "enum": list(ll.ERAS)}, "era_cue": _S,
-        "area_m2": _AREA, "area_basis": _S,
+        "area_m2": _AREA,
+        "area_seen_m2": {"type": "array", "items": {"type": "number"},
+                         "description": "[low, high] square metres of the part of the room this photo shows, or []"},
+        "area_basis": _S,
         "evidence": {"type": "string", "enum": list(ll.EVIDENCE)},
         "flags": {"type": "array", "items": {"type": "string", "enum": list(ll.FLAGS)}},
         "panels": {"type": "array", "items": panel},
@@ -279,7 +283,8 @@ def listing_items(items, batch, listing_id) -> list:
     return sorted(out, key=lambda i: (i.get("position") or 0, i.get("media_id") or 0))
 
 
-JUDGMENT_TOUCHES = ("era", "area", "evidence", "flags", "panels", "verdict") + tuple("j_" + d for d in ll.SCORE_DIMS)
+JUDGMENT_TOUCHES = ("era", "area", "area_seen", "evidence", "flags", "panels", "verdict") + tuple(
+    "j_" + d for d in ll.SCORE_DIMS)
 
 
 def human_examples(directory, items, exclude, limit=EXAMPLES_MAX) -> list:
@@ -340,8 +345,8 @@ def example_shown(human) -> dict:
               if "j_" + d in touched and isinstance(s, dict) and s.get("score")}
     if scores:
         mine["scores"] = scores
-    for field, touch in (("era", "era"), ("area_m2", "area"), ("area_basis", "area"), ("evidence", "evidence"),
-                         ("flags", "flags")):
+    for field, touch in (("era", "era"), ("area_m2", "area"), ("area_seen_m2", "area_seen"), ("area_basis", "area"),
+                         ("evidence", "evidence"), ("flags", "flags")):
         if touch in touched and j.get(field) not in (None, "", [], {}):
             mine[field] = j[field]
     if "panels" in touched and human.get("panels"):
@@ -656,6 +661,7 @@ def to_label(item, p) -> dict:
            "description": p.get("description"), "description_zh": p.get("description_zh"),
            "judgments": {"scores": _scores(p.get("scores")),
                          "era": {"value": p.get("era"), "cue": p.get("era_cue")}, "area_m2": p.get("area_m2"),
+                         "area_seen_m2": p.get("area_seen_m2"),
                          "area_basis": p.get("area_basis"), "evidence": p.get("evidence"), "flags": p.get("flags"),
                          "verdict": p.get("verdict"), "verdict_zh": p.get("verdict_zh")},
            "panels": p.get("panels") or [], "note": p.get("note")}
@@ -795,6 +801,7 @@ def _photo_extra(p, n) -> list:
     for f in _strings(out, where + " flags", p.get("flags")):
         _vocab(out, where + " flag", f, ll.FLAGS)
     _area_ok(out, where, p.get("area_m2"))
+    _area_ok(out, where + " (area_seen_m2)", p.get("area_seen_m2"))
     panels = p.get("panels")
     if not isinstance(panels, list):
         out.append(where + ": panels must be a list")

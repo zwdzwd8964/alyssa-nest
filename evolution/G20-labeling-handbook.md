@@ -31,6 +31,20 @@
 5. Judgments (section 2), each with a short note naming what in the photo shows it.
 6. The description (section 4).
 
+## 1a. The Human's rulings (2026-10-21, D32)
+
+Where the readers and the Human labeled the same photo differently, the Human ruled:
+
+- **Area: give two.** The part of the room the photo shows, and the whole room as an estimate (say it is an
+  estimate where walls are out of view). A photo shot from one end of a studio shows that end; the whole studio
+  is larger.
+- **Windows: count this room's windows only.** A window of another room seen through a door is not this room's
+  light.
+- **A studio's one main room is studio_main**, even when it is furnished like a living room (the questionnaire
+  then asks about its sleeping area, and an absence it cannot show stays "not in view").
+- **A semi-basement window that looks into a window well looks onto a close wall** (wall_close). "Unclear" is only
+  for panes that show nothing that can be made out.
+
 ## 2. Judgments (scores 1–5, anchors in the lab; null = this photo cannot show it)
 
 | Dimension | What the Human looks at |
@@ -66,7 +80,8 @@ Estimate from objects of known size, then say which ones you used:
 
 Sanity ranges for New York: a bathroom about 3.5–5 m2; a galley kitchen about 4–8 m2; a bedroom about
 9–14 m2; a studio about 25–45 m2 in total; a one-bedroom about 45–65 m2. A photo taken from a corner shows
-only part of a room — estimate the room, not the frame, and widen the range when you cannot see a wall.
+only part of a room: give the part shown and, as an estimate, the whole room (section 1a), widening the
+whole room's range when you cannot see a wall.
 
 ## 4. The description (how the Human writes)
 

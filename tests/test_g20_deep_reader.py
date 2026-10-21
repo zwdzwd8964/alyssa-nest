@@ -53,7 +53,8 @@ def _photo(n, **kw):
          "scores": dict({d: {"score": 3, "note": "n"} for d in ll.SCORE_DIMS},
                         light={"score": 4, "note": "two windows"}, finish={"score": 9, "note": "?"},
                         layout={"score": 0, "note": "cannot tell"}),
-         "era": "prewar", "era_cue": "radiator", "area_m2": [25, 30], "area_basis": "a full bed",
+         "era": "prewar", "era_cue": "radiator", "area_m2": [25, 30], "area_seen_m2": [20, 25],
+         "area_basis": "a full bed",
          "evidence": "direct", "flags": ["wide_angle"], "panels": [], "description": "A bright studio.",
          "description_zh": "ZH", "verdict": "Fine for one.", "verdict_zh": "VZH", "note": ""}
     p.update(kw)
@@ -821,7 +822,7 @@ def test_the_prefill_shows_its_own_cue_never_the_earlier_readers(tmp_path):
 def test_a_listing_the_human_labeled_gets_no_phrase_from_their_labels(tmp_path):
     text = dr.handbook_text(worked=False)
     for phrase in ("squeezed into two parts", "two rooms in one collage", "brick outside", "no oven visible",
-                   "another room", "a small single kitchen"):
+                   "cannot tell whether there is another room", "a small single kitchen"):
         assert phrase not in text, phrase
     assert "Dare to judge" in text and "## 3." in text
 
@@ -1201,3 +1202,23 @@ def test_read_deep_resumes_by_its_own_runs_complete_readings(tmp_path, monkeypat
     queue.append(whole)
     script.main(base + ["--run", "K"])                 # read again
     assert len(made) == 4 and "kept incomplete, to be read again: 1" in capsys.readouterr().out
+
+
+# --- D32: the Human's rulings -------------------------------------------------------------------------------------
+def test_two_areas_travel_from_the_reading_and_the_form_into_the_label():
+    j = ll.clean_judgments({"area_m2": [20, 28], "area_seen_m2": [12, 15]})
+    assert j["area_seen_m2"] == [12.0, 15.0] and j["area_seen_sqft"] == [130, 160] and j["area_m2"] == [20.0, 28.0]
+    form = ll.judgments_from_form({"seen_lo": "12", "seen_hi": "15", "area_lo": "20", "area_hi": "28"})
+    assert form["area_seen_m2"] == [12.0, 15.0] and form["area_m2"] == [20.0, 28.0]
+    assert "area_seen_m2" in dr.submit_schema()["properties"]["photos"]["items"]["required"]
+    label = dr.to_label({}, _ok_photo(1, area_seen_m2=[12, 15]))
+    assert label["judgments"]["area_seen_m2"] == [12.0, 15.0]
+    assert any("area_seen_m2" in x for x in dr.check_submission(dict(SUBMIT, photos=[_ok_photo(1, area_seen_m2=[9])]), 1))
+
+
+def test_the_rulings_reach_every_reading_even_of_a_listing_the_human_labeled():
+    for worked in (True, False):
+        text = dr.system_text(worked=worked)
+        assert "The Human's rulings" in text and "count this room's windows only" in text and "wall_close" in text
+    assert "D32" in dr.contract_text() and "area_seen_m2" in dr.contract_text()
+    assert "not another room's" in ll.QUESTION_TEXT["windows"]

@@ -41,7 +41,7 @@ QUESTION_TEXT = {
     "dishwasher": "Is there a dishwasher?",
     "bedroom_window": "Does the bedroom have a window?",
     "residential_washer_or_dryer": "Is there a washer or dryer inside the apartment?",
-    "windows": "How many windows can you see?",
+    "windows": "How many windows does this room have in view? (not another room's, seen through a door)",
     "outlook": "What is outside the window?",
     "daytime_lights_on": "Are lights on although it is daytime?",
     "natural_light": "How much natural light?",
@@ -277,7 +277,7 @@ def _rooms(photo_class):
 
 
 def touch_names():
-    return ({"class", "room", "description", "era", "area", "evidence", "flags", "panels", "verdict"}
+    return ({"class", "room", "description", "era", "area", "area_seen", "evidence", "flags", "panels", "verdict"}
             | {"q_" + q for q in qa.QUESTION_ORDER} | {"j_" + d for d in SCORE_DIMS})
 
 
@@ -752,10 +752,12 @@ def clean_judgments(raw) -> dict:
     era = raw.get("era") if isinstance(raw.get("era"), dict) else {"value": raw.get("era")}
     area = raw.get("area_m2")
     area = area_of(area)
+    seen = area_of(raw.get("area_seen_m2"))           # D32: the part the photo shows, beside the whole room
     return {"scores": scores,
             "era": {"value": era.get("value") if era.get("value") in ERAS else "unknown",
                     "cue": _clean(era.get("cue"), NOTE_TEXT_MAX)},
-            "area_m2": area, "area_sqft": sqft(area), "area_basis": _clean(raw.get("area_basis"), NOTE_TEXT_MAX),
+            "area_m2": area, "area_sqft": sqft(area), "area_seen_m2": seen, "area_seen_sqft": sqft(seen),
+            "area_basis": _clean(raw.get("area_basis"), NOTE_TEXT_MAX),
             "evidence": raw.get("evidence") if raw.get("evidence") in EVIDENCE else None,
             "flags": [f for f in FLAGS if f in (raw.get("flags") or [])],
             "verdict": _clean(raw.get("verdict"), 1000)}
@@ -787,6 +789,7 @@ def judgments_from_form(form) -> dict:
         "scores": {d: {"score": form.get("j_" + d), "note": form.get("jn_" + d)} for d in SCORE_DIMS},
         "era": {"value": form.get("era"), "cue": form.get("era_cue")},
         "area_m2": [form.get("area_lo"), form.get("area_hi")], "area_basis": form.get("area_basis"),
+        "area_seen_m2": [form.get("seen_lo"), form.get("seen_hi")],
         "evidence": form.get("evidence"), "flags": _picked(form, "flags"), "verdict": form.get("verdict")})
 
 
@@ -980,6 +983,9 @@ def diff_shown(shown, human) -> list:
             out.append("era")
         if (sj.get("area_m2") or hj.get("area_m2")) and not _overlap(sj.get("area_m2"), hj.get("area_m2")):
             out.append("area")
+        if (sj.get("area_seen_m2") or hj.get("area_seen_m2")) and \
+                not _overlap(sj.get("area_seen_m2"), hj.get("area_seen_m2")):
+            out.append("area_seen")
         if sj.get("evidence") != hj.get("evidence"):
             out.append("evidence")
         if set(sj.get("flags") or []) != set(hj.get("flags") or []):

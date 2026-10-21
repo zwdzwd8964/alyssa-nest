@@ -364,7 +364,12 @@
         <input class="note" name="era_cue" placeholder="{{ tp('What shows the era (your note, optional)') }}" value="{{ (cur.judgments.era or {}).get('cue', '') if cur and cur.judgments else '' }}">
       </div>
       <div class="jrow">
-        <div class="jname">{{ t("Area of the room shown (m2)") }}</div>
+        <div class="jname">{{ t("Area of the part this photo shows (m2)") }}</div>
+        {% set sv = (jv.area_seen_m2 if jv else none) or [] %}
+        <input class="area-in" type="number" step="0.5" min="0" name="seen_lo" id="seen_lo" value="{{ sv[0] if sv else '' }}"> &ndash;
+        <input class="area-in" type="number" step="0.5" min="0" name="seen_hi" id="seen_hi" value="{{ sv[1] if sv|length > 1 else '' }}"> m&sup2;
+        {% if cj.area_seen_m2 %}<div class="chint">{{ src }}: {{ cj.area_seen_m2[0] }}&ndash;{{ cj.area_seen_m2[1] }} m&sup2; ({{ cj.area_seen_sqft[0] }}&ndash;{{ cj.area_seen_sqft[1] }} sqft)</div>{% endif %}
+        <div class="jname">{{ t("Area of the whole room (an estimate where walls are out of view) (m2)") }}</div>
         {% set av = (jv.area_m2 if jv else none) or [] %}
         <input class="area-in" type="number" step="0.5" min="0" name="area_lo" id="area_lo" value="{{ av[0] if av else '' }}"> &ndash;
         <input class="area-in" type="number" step="0.5" min="0" name="area_hi" id="area_hi" value="{{ av[1] if av|length > 1 else '' }}"> m&sup2;
@@ -478,6 +483,7 @@
       <table class="agree">
         {% for dname, sc in (j.scores or {})|dictsort %}{% if sc.score %}<tr><td>{{ tcode("dim:" + dname) }}</td><td>{{ sc.score }}/5</td><td class="muted">{{ sc.note }}</td></tr>{% endif %}{% endfor %}
         {% if j.era %}<tr><td>{{ t("Building era") }}</td><td>{{ tcode("era:" + j.era.value) }}</td><td class="muted">{{ j.era.cue }}</td></tr>{% endif %}
+        {% if j.area_seen_m2 %}<tr><td>{{ t("Area shown") }}</td><td>{{ j.area_seen_m2[0] }}&ndash;{{ j.area_seen_m2[1] }} m&sup2; ({{ j.area_seen_sqft[0] }}&ndash;{{ j.area_seen_sqft[1] }} sqft)</td><td></td></tr>{% endif %}
         {% if j.area_m2 %}<tr><td>{{ t("Area") }}</td><td>{{ j.area_m2[0] }}&ndash;{{ j.area_m2[1] }} m&sup2; ({{ j.area_sqft[0] }}&ndash;{{ j.area_sqft[1] }} sqft)</td><td class="muted">{{ j.area_basis }}</td></tr>{% endif %}
       </table>
       {% if j.flags %}<div class="small">{{ t("Flags") }}: {% for f in j.flags %}{{ tcode("flag:" + f) }}{% if not loop.last %}; {% endif %}{% endfor %}</div>{% endif %}
@@ -683,6 +689,7 @@
     if (n.indexOf('j_') === 0) { touched[n] = true; }
     else if (n === 'era' || n === 'evidence' || n === 'flags') { touched[n] = true; }
     else if (n === 'area_lo' || n === 'area_hi') { touched['area'] = true; }
+    else if (n === 'seen_lo' || n === 'seen_hi') { touched['area_seen'] = true; }
     else if (n === 'verdict') { touched['verdict'] = true; }
   });
   function showSqft() {
