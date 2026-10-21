@@ -918,13 +918,18 @@ def read_listing(directory, items, batch, listing_id, model, *, run, budget, cli
             worst = worst_case(model, est_in, allowance)
             if not final:
                 # a zoom round is worth paying only with room for the submission after it; otherwise this round
-                # submits, so the cap never strands paid zoom rounds (review C4, r2 C12)
-                after = worst_case(model, est_in + allowance + 4000 + CROPS_PER_ROUND * TOKENS_PER_CROP, allowance)
+                # submits, so the cap never strands paid zoom rounds (review C4, r2 C12). Claude cannot be forced
+                # (it may zoom or answer in text once more): its zoom round also keeps room for that extra call,
+                # reserved here, before anything of the listing is paid (review r3 C10, r4 C1)
+                after_in = est_in + allowance + 4000 + CROPS_PER_ROUND * TOKENS_PER_CROP
+                after = worst_case(model, after_in, allowance)
+                if reader.provider == "anthropic":
+                    after += worst_case(model, after_in + allowance + 5000, allowance)
                 if budget.spent + worst + after > budget.cap and budget.spent + worst <= budget.cap:
                     final = forced = True
                     reader.force_submit()
-                    if reader.provider == "anthropic":
-                        # Claude may still zoom or answer in text: room for one more submission-sized call too
+                    if reader.provider == "anthropic" and rounds == 0:
+                        # nothing paid yet: start only with room for the told submission and one more call
                         budget.check(worst + worst_case(model, est_in + allowance + 5000, allowance))
             budget.check(worst)
             uid = secrets.token_hex(6)

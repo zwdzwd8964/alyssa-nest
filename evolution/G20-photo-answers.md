@@ -641,6 +641,12 @@ and why; git history keeps every earlier wording (I6). This section records the 
   records the pre-fill the page showed; every submission is logged on arrival (a killed run loses nothing);
   stamps are strictly increasing (the Windows clock ticks every ~15 ms); a re-pack moves old readings aside.
 
+- **Review round 4 (convergence)** (Workflow, 2 lenses, 3 skeptics per finding, 11 agents; material defects
+  only): **1 confirmed, low** (+1 split on the same point, 1 refuted): Claude's extra reserve was checked only when
+  a later round was forced, so a paid zoom round could be stranded. Fixed: the reserve is part of the zoom-round
+  look-ahead, and a round after a paid one is never refused for it; a cap sweep test proves a Claude listing either
+  never starts or ends with a saved reading. **The loop is dry at the materiality bar.**
+
 ### Fossil record (NORTH_STAR §6)
 
 | Entrant | Gold: present precision · unsupported absent · answer accuracy | Audit (upheld): false presence · wrong absence · class/room · invented summary | $ / listing | Why it lost | Revive when |

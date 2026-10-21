@@ -1222,3 +1222,29 @@ def test_the_rulings_reach_every_reading_even_of_a_listing_the_human_labeled():
         assert "The Human's rulings" in text and "count this room's windows only" in text and "wall_close" in text
     assert "D32" in dr.contract_text() and "area_seen_m2" in dr.contract_text()
     assert "not another room's" in ll.QUESTION_TEXT["windows"]
+
+
+
+def test_a_paid_claude_zoom_round_is_never_stranded_by_its_reserve(tmp_path):
+    """Review round 4: with any fixed cap, a Claude listing either never starts or ends with a saved reading."""
+    lab, items = _lab(tmp_path)
+    zoom = ("zoom", {"photo": 1, "box": [0, 0, 500, 500], "why": "floor"})
+    whole = ([("submit_reading", dict(SUBMIT, photos=[_photo(n) for n in (1, 2, 3)]))], "tool_use")
+    probe = FakeAnthropic([([zoom], "tool_use"), whole])
+    dr.read_listing(lab, items, "t", 7, "claude-opus-5-5", run="probe", budget=dr.Budget(50), client=probe,
+                    log=_quiet)
+    first = [c for c in dr._lines(lab, dr.CALLS_FILE) if c["event"] == "send" and c["run"] == "probe"][0]["worst_usd"]
+    for k in range(1, 40):
+        cap = first * (1 + k * 0.1)
+        run = "cap%d" % k
+        fake = FakeAnthropic([([zoom], "tool_use"), whole, whole])
+        try:
+            out = dr.read_listing(lab, items, "t", 7, "claude-opus-5-5", run=run, budget=dr.Budget(cap), client=fake,
+                                  log=_quiet)
+        except dr.SpendCapReached:
+            out = None
+        sent = [c for c in dr._lines(lab, dr.CALLS_FILE) if c["event"] == "send" and c["run"] == run]
+        if out is None:
+            assert sent == [], (cap, "stopped after paying")             # refused before anything was paid
+        else:
+            assert out["status"] == "ok", (cap, out)
