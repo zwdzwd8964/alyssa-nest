@@ -1016,6 +1016,9 @@ def _rent_history(observations) -> list:
 _FACT_TOASTS = {
     "saved": "Saved — set by hand. No capture or description reading will change it; Undo puts it back.",
     "undone": "Undone — the earlier value and its source are back.",
+    # the earlier value was put back, then the description / photos as they are NOW moved it (G20)
+    "undone-moved": ("Undone — the hand-set value is gone. The field follows its sources again, and what they "
+                     "say now differs from the earlier value: see the field below."),
     "moved": "this value changed since; nothing was undone",
     "stale": "The reading changed since this page was loaded, so nothing was saved. Look again and retry.",
     "bad": "Nothing was saved — that choice does not fit this fact.",
@@ -1048,9 +1051,38 @@ def _review_toast(rv: str) -> tuple:
     return "", "", None
 
 
+# G20 (§3.7, D20): what the photo-answer route says back on the listing page (?pa=...). Approving a
+# photo answer IS setting the field by hand (G18's Approve), so it reaches the score — and says so.
+PHOTO_ANSWER_VERDICTS = ("approve", "reject", "unreject", "undo")
+_PA_TOASTS = {
+    "approved": "Approved — set by hand from the photos' answer. It counts in the score now; Undo removes "
+                "the hand-set value.",
+    "rejected": "Rejected — this answer is not used; any value it had filled was taken back.",
+    # Undoing a rejection re-applies the answer under the same rules; what that gives is read from the
+    # field's photo status afterwards — "used" only when the answer really fills the field (G20 review).
+    "unrejected": "Rejection undone — the photos' answer is considered again; its row shows where it stands.",
+    "unrejected-used": "Rejection undone — the photos' answer is used again.",
+    "unrejected-held": "Rejection undone — the photos' answer is back to waiting for your approval; it is "
+                       "not used until you approve it.",
+    "unrejected-disputed": "Rejection undone — the photos' answer is considered again; it disagrees with the "
+                           "description, so the field is left unknown until you settle it.",
+    "unrejected-kept": "Rejection undone — the photos' answer is considered again; another source is kept, so "
+                       "it is not used.",
+    "undone": ("Undone — the hand-set value is gone; the field follows the description and the photos "
+               "again under the usual rules."),
+    "moved": "this value changed since; nothing was undone",
+    "stale": "The photos' answer changed since this page was loaded, so nothing was saved. Look again and retry.",
+    "bad": "Nothing was saved — that action does not apply to this answer now. Reload the page to see where it stands.",
+}
+_PA_PAST = {"approve": "approved", "reject": "rejected", "unreject": "unrejected", "undo": "undone"}
+# The photo status an undone rejection lands on -> its toast (anything else: the neutral one).
+_PA_UNREJECTED = {"filled": "unrejected-used", "corroborated": "unrejected-used", "held": "unrejected-held",
+                  "disputed": "unrejected-disputed", "kept": "unrejected-kept"}
+
+
 @app.get("/listings/{listing_id}", response_class=HTMLResponse)
 def listing_detail(request: Request, listing_id: int, fb: str = "", fx: str = "", view: str = "",
-                   rv: str = ""):
+                   rv: str = "", pa: str = ""):
     r = repo()
     listing = r.get_listing(listing_id)
     if listing is None:
@@ -1080,6 +1112,14 @@ def listing_detail(request: Request, listing_id: int, fb: str = "", fx: str = ""
     finally:
         conn.close()
     review_where, review_key, review_toast = _review_toast(rv)
+    from . import photo_answers_view as _pav
+    pa_empty = _pav.EMPTY
+    try:                                                # G20 (§3.7): "What the photos answer" ($0, attributes only)
+        photo_answers = _pav.panel(listing, photos)
+    except Exception:                                   # a malformed record: the page still renders (S3)
+        import logging
+        logging.getLogger("nest").exception("G20: the photo record of listing %s could not be shown", listing_id)
+        photo_answers, pa_empty = None, _pav.UNREADABLE
     chips = _chips.chip_states(listing)                 # G15: the four tri-state chips (display-only)
     prefs = {p.key: p for p in r.list_preferences()}
     return templates.TemplateResponse(request, "listing_detail.html", _ctx(
@@ -1091,6 +1131,8 @@ def listing_detail(request: Request, listing_id: int, fb: str = "", fx: str = ""
         facts=facts, unknown_hints=_facts.unknown_hints(listing, score, prefs, facts),  # G18
         fact_toast=_FACT_TOASTS.get(fx), fact_toast_key=fx if fx in _FACT_TOASTS else "",
         review_toast=review_toast, review_key=review_key, review_where=review_where,   # G19 (§3.3)
+        photo_answers=photo_answers, pa_empty=pa_empty,                               # G20 (§3.7)
+        pa_toast=_PA_TOASTS.get(pa), pa_toast_key=pa if pa in _PA_TOASTS else "",
         groups=_breakdown_by_tier(score),
         # G16: how the listing changed over its captures (newest-wins history + kept conflicts)
         rent_history=_rent_history(r.list_observations([listing_id]).get(listing_id, [])),
@@ -1250,7 +1292,73 @@ async def undo_listing_fact(listing_id: int, request: Request):
     if not out["ok"]:
         return _facts_back(listing_id, "moved")
     services.score_and_store(r, r.get_listing(listing_id), log=False)
-    return _facts_back(listing_id, "undone")
+    return _facts_back(listing_id, "undone-moved" if out.get("moved") else "undone")
+
+
+def _photo_answers_back(listing_id: int, key: str, target: str = "") -> RedirectResponse:
+    """Back to the field's row (on success) or the panel (on a refusal) — both in Full."""
+    anchor = f"pa-{target}" if target else "photo-answers"
+    return RedirectResponse(f"/listings/{listing_id}?pa={key}#{anchor}", status_code=303)
+
+
+@app.post("/listings/{listing_id}/photo-answers")
+async def photo_answer_verdict(listing_id: int, request: Request):
+    """G20 (§3.7, D20): a person's verdict on what the photos answer about one field — ``approve``
+    (= setting the field by hand to the photos' answer, exactly G18's Approve: a ``from: 'human'``
+    value that counts in the score), ``reject`` (the answer is not used; a value it filled is taken
+    back), ``unreject`` (``at`` = the rejection's time) or ``undo`` (G18's Undo of the hand-set value,
+    ``at`` = its time; a compare-and-swap). ``seen`` = the answer's ``reading_token`` the page showed:
+    an answer that changed since is refused. One BEGIN IMMEDIATE transaction; on success only this
+    listing is rescored. PUBLIC like /facts (the Human's G15.3 access model), so this handler refuses
+    a form posted by another site itself; the G17 middleware checks the page's dataset stamp. It
+    never follows a posted ``next``."""
+    if not auth.same_origin(request):
+        return JSONResponse({"ok": False, "error": "cross-site request refused"}, status_code=403)
+    form = await request.form()
+    r = repo()
+    if r.get_listing(listing_id) is None:
+        return RedirectResponse(f"/listings/{listing_id}", status_code=303)
+    from .. import data_foundation as _df
+    from ..enrichment import photo_evidence as _pe
+
+    target = (form.get("target") or "").strip()
+    verdict = (form.get("verdict") or "").strip()
+    if target not in _pe.FIELDS or verdict not in PHOTO_ANSWER_VERDICTS:
+        return _photo_answers_back(listing_id, "bad")
+    seen = form.get("seen")
+    at = (form.get("at") or "").strip()
+    conn = r._conn()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        if verdict == "approve":
+            out = _df.confirm_photo_answer(conn, listing_id, target, seen=seen)
+        elif verdict == "reject":
+            out = _df.reject_photo_answer(conn, listing_id, target, seen=seen)
+        elif verdict == "unreject":
+            out = _df.unreject_photo_answer(conn, listing_id, target, at)
+        else:
+            out = _df.undo_fact_correction(conn, listing_id, target, at)
+        if out.get("ok") is False:            # a compare-and-swap that found the value moved
+            conn.rollback()
+            return _photo_answers_back(listing_id, "moved")
+        conn.commit()
+    except _df.CorrectionError as exc:
+        conn.rollback()
+        return _photo_answers_back(listing_id, "stale" if "changed since" in str(exc) else "bad")
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+    listing = r.get_listing(listing_id)
+    services.score_and_store(r, listing, log=False)
+    key = _PA_PAST[verdict]
+    if verdict == "unreject":                 # say what the re-applied answer does now, never more
+        st = out.get("status") if isinstance(out, dict) else None
+        if st is None and listing is not None:
+            st = _pe.status(listing.attributes or {}).get(target)
+        key = _PA_UNREJECTED.get(st, key)
+    return _photo_answers_back(listing_id, key, target)
 
 
 @app.post("/listings/{listing_id}/reconsider")
@@ -1682,6 +1790,8 @@ def preferences(request: Request):
 async def update_preferences(request: Request):
     form = await request.form()
     r = repo()
+    old_limit = r.get_settings().get("walkup_floor_limit")
+    limit_changed = False
     # Update weights + active flags for each preference.
     for pref in r.list_preferences():
         weight_raw = form.get(f"weight_{pref.id}")
@@ -1697,9 +1807,15 @@ async def update_preferences(request: Request):
     for key in ("budget_min", "budget_max", "income_annual", "sqft_min", "sqft_max", "walkup_floor_limit"):
         if form.get(key) not in (None, ""):
             try:
-                r.set_setting(key, float(form.get(key)))
+                value = float(form.get(key))
             except ValueError:
-                pass
+                continue
+            if key == "walkup_floor_limit":
+                try:
+                    limit_changed = float(old_limit) != value
+                except (TypeError, ValueError):
+                    limit_changed = True
+            r.set_setting(key, value)
     for key in ("commute_anchor", "living_setup", "unit_type", "target_area"):
         if form.get(key) is not None:
             r.set_setting(key, str(form.get(key)).strip())
@@ -1710,6 +1826,21 @@ async def update_preferences(request: Request):
     r.log_decision(DecisionLog(
         event_type="preference_edit", summary="Preferences / settings updated by hand.", payload={},
     ))
+    if limit_changed:
+        # G20 (D19): an elevator the photos saw waits for approval at or above this limit, so a new
+        # limit re-applies every stored photo record ($0, no photo is read) before the rescore.
+        from .. import data_foundation as _df
+
+        conn = r._conn()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            _df.reapply_photo_records(conn, log=True)
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
     services.rescore_all(r, reason="preferences edited")
     return RedirectResponse("/preferences", status_code=303)
 
@@ -2436,6 +2567,459 @@ def notes_status():
     from ..enrichment import note_jobs
 
     return JSONResponse(note_jobs.status() or {"status": "idle"})
+
+
+# ---------------------------------------------------------------------------
+# G20 — what the photos answer (the maker's side). The paid reading (the survivor, D18) and the $0
+# apply run as single-flight background jobs on the vision job runner (nest/vision/jobs.py). These
+# pages make NO provider call on GET; a paid run starts only after the count and the ESTIMATED
+# cost are confirmed (I3).
+# ---------------------------------------------------------------------------
+def _photo_model(value) -> str:
+    """The model a photo-answer run uses: a supported one named by the form, else the survivor's."""
+    from ..vision import photo_answers as _pa
+    from ..vision import provider as _vp
+
+    value = (value or "").strip()
+    return value if value in _vp.SUPPORTED_MODELS else _pa.READ_MODEL
+
+
+_PA_PAGE_FLAGS = ("busy", "stale", "unconfirmed", "nokey", "nothing", "changed", "started")
+
+
+@app.get("/develop/photo-answers", response_class=HTMLResponse)
+def photo_answers_page(request: Request, model: str = ""):
+    """The photo answers of the active dataset: how many listings hold a photo record and what was
+    done with each answer, how many listings have readings / unread gallery photos for the survivor
+    at its current version, the ESTIMATED cost of reading the rest, the running job, the $0 'Apply'
+    and the confirmed 'Read' buttons. GET makes no provider call ($0)."""
+    from ..enrichment import photo_evidence as _pe
+    from ..vision import jobs as _vjobs
+    from ..vision import photo_answers as _pa
+    from ..vision import provider as _vp
+    from . import photo_answers_view as _pav
+
+    r = repo()
+    settings = r.get_settings()
+    model = _photo_model(model)
+    conn = r._conn()
+    try:
+        summary = _pa.summary(conn, _pa.SURVIVOR)
+        est = _pa.estimate(conn, _pa.SURVIVOR, model)
+        with_readings = len(_pa.listings_with_readings(conn, _pa.SURVIVOR))
+    finally:
+        conn.close()
+    flags = {k: request.query_params.get(k) for k in _PA_PAGE_FLAGS}
+    return templates.TemplateResponse(request, "photo_answers.html", _ctx(
+        request, summary=summary, est=est, with_readings=with_readings,
+        statuses=[(s, summary.get(s, 0), _pav.SUMMARY_WORDS.get(s, s)) for s in _pe.STATUSES],
+        job=_vjobs.status(), dataset_label=databases.current_label(), model=model,
+        models=list(_vp.SUPPORTED_MODELS), vision_available=_vp.available_vision(settings), **flags))
+
+
+@app.post("/develop/photo-answers/apply")
+async def photo_answers_apply(request: Request):
+    """Apply the survivor's STORED readings to the six fields ($0: no photo is read, no provider is
+    called) for every listing that has them, as a single-flight background job (cancellable between
+    listings). Each changed listing is rescored."""
+    from ..vision import jobs, photo_answers as _pa
+
+    r0 = repo()
+    conn = r0._conn()
+    try:
+        ids = _pa.listings_with_readings(conn, _pa.SURVIVOR)
+    finally:
+        conn.close()
+    if not ids:
+        return RedirectResponse("/develop/photo-answers?nothing=1", status_code=303)
+
+    def run(cancel, bump):
+        out = _pa.apply_all(repo(), listing_ids=ids, cancel=cancel, progress=bump)
+        jobs.note(*_pa.run_note(out))         # the counts, and any failed listings (never a silent 'done')
+
+    ok, snap = await run_in_threadpool(jobs.start, "photo-apply", f"apply photo answers · {len(ids)} listing(s) · $0",
+                                       len(ids), run)
+    if not ok:
+        return RedirectResponse("/develop/photo-answers?" + ("stale=1" if snap == "dataset-changed" else "busy=1"),
+                                status_code=303)
+    return RedirectResponse("/develop/photo-answers?started=1", status_code=303)
+
+
+@app.post("/develop/photo-answers/read")
+async def photo_answers_read(request: Request):
+    """PAID: read every unread gallery photo of the active dataset with the survivor (cache-first,
+    every call logged at send time and ledgered), then apply what the photos answer — a single-flight
+    background job that stops between listings on Stop. Requires the ``confirm`` box (the estimate
+    was shown), a configured vision key, and no more unread photos than the page showed (``unread``).
+    The run is bounded by the unread photos snapshotted HERE (``unread_plan``): it never sends a photo
+    outside that snapshot — one that lands mid-run waits for the next confirmed run."""
+    from ..vision import jobs, photo_answers as _pa
+    from ..vision import provider as _vp
+
+    form = await request.form()
+    if not form.get("confirm"):
+        return RedirectResponse("/develop/photo-answers?unconfirmed=1", status_code=303)
+    r0 = repo()
+    model = _photo_model(form.get("model"))
+    if not _vp.available_vision(r0.get_settings()):
+        return RedirectResponse("/develop/photo-answers?nokey=1", status_code=303)
+    conn = r0._conn()
+    try:
+        plan = _pa.unread_plan(conn, _pa.SURVIVOR, model)   # the photos this confirm covers, and no others
+    finally:
+        conn.close()
+    n_photos = sum(len(v) for v in plan.values())
+    if not plan:
+        return RedirectResponse("/develop/photo-answers?nothing=1", status_code=303)
+    if n_photos > (_int(form.get("unread")) or 0):
+        return RedirectResponse("/develop/photo-answers?changed=1&model=" + model, status_code=303)
+
+    def run(cancel, bump):
+        out = _pa.read_and_apply(repo(), plan, model, cancel=cancel, progress=bump)
+        jobs.note(*_pa.run_note(out, read=True))
+
+    ok, snap = await run_in_threadpool(
+        jobs.start, "photo-read", f"read photo answers · {n_photos} photo(s) in {len(plan)} listing(s) · {model}",
+        len(plan), run)
+    if not ok:
+        return RedirectResponse("/develop/photo-answers?" + ("stale=1" if snap == "dataset-changed" else "busy=1"),
+                                status_code=303)
+    return RedirectResponse("/develop/photo-answers?started=1&model=" + model, status_code=303)
+
+
+@app.post("/develop/photo-answers/stop")
+async def photo_answers_stop(request: Request):
+    """Ask the running vision job to stop (between listings; what was read is kept and applied)."""
+    from ..vision import jobs
+
+    jobs.stop()
+    return RedirectResponse("/develop/photo-answers", status_code=303)
+
+
+@app.get("/develop/photo-answers/status")
+def photo_answers_status():
+    """Live progress of the vision job runner for the page's poller (JSON). No provider call."""
+    from ..vision import jobs
+
+    return JSONResponse(jobs.status() or {"status": "idle"})
+
+
+# ---------------------------------------------------------------------------
+# G20 — the photo labeling lab (temporary, maker-only; nest/vision/label_lab.py). The Human labels photos
+# against the survivor's pre-analysis; the labels (append-only, in the lab directory) teach the reader.
+# Only when NEST_PHOTO_LAB_DIR is set (its own instance on a scratch copy); no provider call, no DB write.
+# ---------------------------------------------------------------------------
+def _lab_render(request, d, status_code=200, **ctx):
+    """Render the lab page with its interface language (D25): ``t`` (markup), ``tp`` (plain, for
+    attributes and the page script), ``tf`` (with %(name)s values) and ``tcode`` (a code / question,
+    whose code stays visible). The translations come from the lab directory's local file; the English
+    original is the key, and is shown alone when a string has no translation or the mode is English."""
+    from markupsafe import Markup, escape
+
+    from ..vision import label_lab as _ll
+
+    # a "translation" identical to the original (a name such as Claude) is shown once, not twice
+    locale = {k: v for k, v in _ll.load_locale(d).items() if v.strip() != k.split(":", 1)[-1].strip() and v.strip() != k}
+    mode = _ll.lang_mode(request.cookies.get(_ll.LANG_COOKIE, ""), locale)
+
+    def tp(en):
+        tr = locale.get(en)
+        if mode == "en" or not tr:
+            return en
+        return tr if mode == _ll.LOCALE_LANG else "%s / %s" % (tr, en)
+
+    def t(en):
+        tr = locale.get(en)
+        if mode == "en" or not tr:
+            return escape(en)
+        if mode == _ll.LOCALE_LANG:
+            return escape(tr)
+        return Markup('%s<span class="te">%s</span>') % (tr, en)
+
+    def tf(en, **kw):
+        tr = locale.get(en)
+        vals = {k: escape(v) for k, v in kw.items()}       # escape() keeps safe markup (a translated name) as it is
+        if mode == "en" or not tr:
+            return Markup(escape(en)) % vals
+        if mode == _ll.LOCALE_LANG:
+            return Markup(escape(tr)) % vals
+        return Markup('%s<span class="te">%s</span>') % (Markup(escape(tr)) % vals, Markup(escape(en)) % vals)
+
+    english = _ll.code_keys()
+
+    def tcode(key):
+        en = english.get(key, key.split(":", 1)[-1])
+        tr = locale.get(key)
+        sentence = key.split(":", 1)[0] in _ll.SENTENCE_KINDS
+        if mode == "en" or not tr:
+            return escape(en)
+        if sentence:
+            return escape(tr) if mode == _ll.LOCALE_LANG else Markup('%s<span class="te">%s</span>') % (tr, en)
+        return Markup("%s (%s)") % (tr, en) if mode == _ll.LOCALE_LANG else Markup("%s &middot; %s") % (tr, en)
+
+    ctx.update(t=t, tp=tp, tf=tf, tcode=tcode, lang_mode=mode, has_locale=bool(locale),
+               locale_lang=_ll.LOCALE_LANG, lang_cookie=_ll.LANG_COOKIE,
+               codes_html={k: str(tcode(k)) for k in english})
+    return templates.TemplateResponse(request, "photo_lab.html", _ctx(request, **ctx), status_code=status_code)
+
+
+def _lab():
+    """(lab directory, items, latest labels), or (None, [], {}) when the lab is not set up."""
+    from ..vision import label_lab as _ll
+
+    d = _ll.lab_dir()
+    if d is None or not d.is_dir():
+        return None, [], {}
+    return d, _ll.load_items(d), _ll.latest_labels(d)
+
+
+@app.get("/develop/photo-lab", response_class=HTMLResponse)
+def photo_lab_index(request: Request, batch: str = "", show: str = ""):
+    """The lab's start page: progress per batch, and every photo with its state."""
+    from ..vision import label_lab as _ll
+
+    d, items, labels = _lab()
+    batches = _ll.progress(items, labels)
+    if batch:
+        items = [i for i in items if i["batch"] == batch]
+    if show == "todo":
+        items = [i for i in items if i["key"] not in labels]
+    elif show == "changed":
+        items = [i for i in items if _ll.differs(labels.get(i["key"]))]
+    first = _ll.neighbour(items, labels, None, 1, unlabeled_only=True) if items else None
+    return _lab_render(
+        request, d, mode="index", lab=str(d) if d else None, batches=batches, items=items, labels=labels,
+        batch=batch, show=show, first=first, unreadable=_ll.unreadable_lines(d) if d else 0,
+        differs={k: _ll.differs(r) for k, r in labels.items()})
+
+
+def _lab_blind(d, item):
+    """The deep readers' readings of this photo and of its listing as blind sides A / B (D30), the Human's vote,
+    and whether the sides have been revealed. Empty unless exactly two models read the photo."""
+    from ..vision import deep_reader as _dr
+
+    view = _dr.View(d)
+    pair, recs, ids = view.pair(item["key"])
+    if pair is None:
+        return {"blind": None, "revealed": False}
+    lkey = (item.get("batch"), item.get("listing_id"))
+    lsum = _dr.latest_reader_listings(d).get(lkey) or {}
+    lpair = None
+    if len(lsum) == 2:
+        oldest = min(_dr._t(r.get("labeled_at")) for r in lsum.values())
+        lpair = _dr.blind_pair(d, "listing:%s:%s" % lkey, list(lsum), salt=view.salt,
+                               epoch=sum(1 for t in view.times if t < oldest))
+    vote, stale = _dr.vote_for(d, item["key"], recs, ids)
+    return {"blind": {"A": recs["A"], "B": recs["B"], "pair": pair, "ids": ids},
+            "blind_listing": {"A": lsum[lpair["A"]], "B": lsum[lpair["B"]], "pair": lpair,
+                              "revealed": view.revealed([lsum[lpair["A"]], lsum[lpair["B"]]])}
+            if lpair else None,
+            "vote": vote, "vote_stale": stale, "revealed": view.revealed(recs.values())}
+
+
+def _lab_item_page(request, d, items, labels, item, batch, *, saved="", err="", draft=None, base=None,
+                   status_code=200, voted="", vote_err="", vote_draft=None):
+    """The labeling page for ``item``: the newest label (or, after a refused or conflicting save, the
+    ``draft`` exactly as it was typed, so nothing typed is ever lost)."""
+    from ..vision import label_lab as _ll
+
+    key = item["key"]
+    scope = batch or None
+    in_scope = [i for i in items if scope is None or i["batch"] == scope]
+    newest = labels.get(key)
+    label = {"human": draft} if draft is not None else newest
+    claude = _ll.latest_claude(d).get(key)
+    shown = _ll.shown_label(item, claude)
+    summary = _ll.latest_claude_listings(d).get((item.get("batch"), item.get("listing_id")))
+    blind = _lab_blind(d, item)
+    if blind.get("blind") and not blind.get("revealed"):
+        # the pre-fill may share a model with a blind side: no model id reaches the page (review r2 C18)
+        shown = {k: v for k, v in (shown or {}).items() if k != "model"}
+    return _lab_render(
+        request, d, status_code=status_code, mode="item", lab=str(d), item=item, label=label,
+        shown=shown, claude=claude, listing_summary=(summary or {}).get("summary"),
+        listing_summary_at=(summary or {}).get("labeled_at"), saved_at=(newest or {}).get("saved_at"),
+        spec=_ll.form_spec(), base=(newest or {}).get("saved_at", "") if base is None else base,
+        prev_key=_ll.neighbour(items, labels, key, -1, batch=scope),
+        next_key=_ll.neighbour(items, labels, key, 1, batch=scope),
+        next_todo=_ll.neighbour(items, labels, key, 1, unlabeled_only=True, batch=scope),
+        index=[i["key"] for i in in_scope].index(key) + 1 if item in in_scope else 0, total=len(in_scope),
+        done=sum(1 for i in in_scope if i["key"] in labels),
+        batch=batch, saved=saved, err=err, history=[r for r in _ll.label_history(d) if r["key"] == key],
+        voted=voted, vote_err=vote_err, vote_draft=vote_draft, **blind)
+
+
+@app.get("/develop/photo-lab/item", response_class=HTMLResponse)
+def photo_lab_item(request: Request, key: str = "", batch: str = "", saved: str = "", voted: str = ""):
+    """One photo to label: the photo, its listing's other photos, the pre-analysis and the form."""
+    d, items, labels = _lab()
+    item = next((i for i in items if i["key"] == key), None)
+    if d is None or item is None:
+        return RedirectResponse("/develop/photo-lab", status_code=303)
+    return _lab_item_page(request, d, items, labels, item, batch, saved=saved, voted=voted)
+
+
+@app.post("/develop/photo-lab/vote")
+async def photo_lab_vote(request: Request):
+    """The Human's blind vote on the two deep readings of one photo (D30): a new line; the newest counts."""
+    from ..vision import deep_reader as _dr
+    from ..vision import label_lab as _ll
+
+    if not auth.same_origin(request):
+        return JSONResponse({"ok": False, "error": "cross-site request refused"}, status_code=403)
+    form = await request.form()
+    d, items, labels = _lab()
+    key = (form.get("key") or "").strip()
+    batch = (form.get("batch") or "").strip()
+    item = next((i for i in items if i["key"] == key), None)
+    if d is None or item is None:
+        return RedirectResponse("/develop/photo-lab", status_code=303)
+    pair, recs, ids = _dr.current_pair(d, key)
+    draft = {"choice": form.get("choice") or "", "note": form.get("vote_note") or ""}
+    # a refused vote comes back inside the comparison with what was typed; the label form is not touched
+    if pair is None:
+        return _lab_item_page(request, d, items, labels, item, batch, vote_err=_ll.VOTE_NO_PAIR,
+                              vote_draft=draft, status_code=422)
+    if (form.get("a_id") or "") != ids["A"] or (form.get("b_id") or "") != ids["B"]:
+        # the note comes back; the choice does not: it judged other readings (review r2 C21)
+        return _lab_item_page(request, d, items, labels, item, batch, vote_err=_ll.VOTE_STALE,
+                              vote_draft={"choice": "", "note": draft["note"]}, status_code=409)
+    try:
+        _dr.save_vote(d, key, draft["choice"], draft["note"], pair, ids,
+                      blind=not _dr.is_revealed(d, recs.values()))
+    except _ll.LabError as exc:
+        return _lab_item_page(request, d, items, labels, item, batch, vote_err=str(exc), vote_draft=draft,
+                              status_code=422)
+    return RedirectResponse("/develop/photo-lab/item?" + urlencode({"key": key, "batch": batch, "voted": key})
+                            + "#blind", status_code=303)
+
+
+@app.post("/develop/photo-lab/reveal")
+async def photo_lab_reveal(request: Request):
+    """Name the blind sides from now on (D30): a line in the votes file; the votes themselves are unchanged."""
+    from ..vision import deep_reader as _dr
+
+    if not auth.same_origin(request):
+        return JSONResponse({"ok": False, "error": "cross-site request refused"}, status_code=403)
+    d, _items, _labels = _lab()
+    if d is not None:
+        _dr.reveal(d)
+    return RedirectResponse("/develop/photo-lab/agreement#blind", status_code=303)
+
+
+@app.post("/develop/photo-lab/item")
+async def photo_lab_save(request: Request):
+    """Save one label (a new line; earlier labels stay), then go on to the next unlabeled photo
+    (``go=stay`` keeps this one). A refused save, or one made from a page loaded before a newer save of
+    the same photo (``base``: another tab), is NOT stored: the page comes back with everything as typed."""
+    from ..vision import label_lab as _ll
+
+    if not auth.same_origin(request):
+        return JSONResponse({"ok": False, "error": "cross-site request refused"}, status_code=403)
+    form = await request.form()
+    d, items, labels = _lab()
+    key = (form.get("key") or "").strip()
+    batch = (form.get("batch") or "").strip()
+    item = next((i for i in items if i["key"] == key), None)
+    if d is None or item is None:
+        return RedirectResponse("/develop/photo-lab", status_code=303)
+    newest = (labels.get(key) or {}).get("saved_at", "")
+    if (form.get("base") or "") != newest:
+        return _lab_item_page(
+            request, d, items, labels, item, batch, draft=_ll.draft_from_form(form), base=newest,
+            err=_ll.STALE_SAVE, status_code=409)
+    try:
+        human = _ll.parse_form(item, form)
+    except _ll.LabError as exc:
+        return _lab_item_page(request, d, items, labels, item, batch, draft=_ll.draft_from_form(form),
+                              err=str(exc), status_code=422)
+    try:
+        seconds = float(form.get("seconds") or "")
+    except ValueError:
+        seconds = None
+    # record as 'shown' the pre-fill this page displayed, not a newer one written while it was open (r3 C4)
+    shown_at = (form.get("shown_at") or "").strip()
+    claude_rec = next((r for r in reversed(_ll.claude_history(d)) if r["key"] == key and r.get("labeled_at") == shown_at),
+                      None) if shown_at else None
+    if claude_rec is None and not shown_at:
+        claude_rec = None if (form.get("shown_none") or "") == "1" else _ll.latest_claude(d).get(key)
+    _ll.save_label(d, item, human, seconds, shown=_ll.shown_label(item, claude_rec))
+    labels[key] = True
+    back = "/develop/photo-lab/item?" + urlencode({"key": key, "batch": batch})
+    if form.get("go") == "stay":
+        return RedirectResponse(back + "&" + urlencode({"saved": key}), status_code=303)
+    nxt = _ll.neighbour(items, labels, key, 1, unlabeled_only=True, batch=batch or None)
+    if nxt is None:
+        return RedirectResponse(back + "&saved=all", status_code=303)
+    return RedirectResponse("/develop/photo-lab/item?" + urlencode({"key": nxt, "batch": batch, "saved": key}),
+                            status_code=303)
+
+
+@app.get("/develop/photo-lab/image")
+def photo_lab_image(key: str = "", m: int = 0):
+    """A photo of an item's listing — only a file or a CDN url the manifest names (never any other path)."""
+    d, items, _labels = _lab()
+    item = next((i for i in items if i["key"] == key), None)
+    if d is None or item is None:
+        return JSONResponse({"error": "no such item"}, status_code=404)
+    files = item["image"] if not m or m == item["media_id"] else next(
+        (p for p in (item.get("listing") or {}).get("photos") or [] if p.get("media_id") == m), None)
+    if not files:
+        return JSONResponse({"error": "not a photo of this listing"}, status_code=404)
+    local = files.get("local")
+    if local and os.path.isfile(local):
+        import mimetypes
+        kind = mimetypes.guess_type(local)[0] or ("image/webp" if local.lower().endswith(".webp") else None)
+        return FileResponse(local, media_type=kind, headers={"Cache-Control": "private, max-age=3600"})
+    if (files.get("url") or "").lower().startswith("https://"):
+        return RedirectResponse(files["url"], status_code=302)
+    return JSONResponse({"error": "no file for this photo"}, status_code=404)
+
+
+@app.get("/develop/photo-lab/agreement", response_class=HTMLResponse)
+def photo_lab_agreement(request: Request):
+    """How the pre-analysis agrees with the Human's labels, per item and per question."""
+    from ..vision import label_lab as _ll
+
+    from ..vision import deep_reader as _dr
+
+    d, items, labels = _lab()
+    deep = None
+    if d is not None and _dr.latest_readings(d):
+        view = _dr.View(d)
+        truth = _dr.truth_agreement(d, view)
+        counts = {k: truth.pop(k, 0) for k in ("hidden", "not_compared", "over_prefill")}
+        deep = {"tally": _dr.tally(d, view), "revealed": _dr.revealed(d), "truth_hidden": counts["hidden"],
+                "truth_not_compared": counts["not_compared"], "truth_over_prefill": counts["over_prefill"],
+                "truth": truth, "spend": _dr.spend(d), "photos": len(view.readings),
+                "hidden": _dr.unrevealed_pairs(d, view)}
+    return _lab_render(request, d, mode="agreement", lab=str(d) if d else None,
+                       agree=_ll.agreement(items, labels), batches=_ll.progress(items, labels),
+                       vs_claude=_ll.claude_agreement(labels), deep=deep)
+
+
+@app.get("/develop/photo-lab/strings", response_class=HTMLResponse)
+def photo_lab_strings(request: Request):
+    """Every interface string of the lab beside its translation, for the Human's one-time review (D25)."""
+    from ..vision import label_lab as _ll
+
+    d, _items, _labels = _lab()
+    locale = _ll.load_locale(d)
+    rows = [{"key": k, "en": en, "tr": locale.get(k, ""), "missing": k not in locale}
+            for k, en in _ll.ui_strings()]
+    return _lab_render(request, d, mode="strings", lab=str(d) if d else None, strings=rows)
+
+
+@app.get("/develop/photo-lab/export")
+def photo_lab_export():
+    """Every label line (the full append-only history) as JSON, for a download."""
+    from ..vision import label_lab as _ll
+
+    d = _ll.lab_dir()
+    if d is None:
+        return JSONResponse({"error": "the lab is not set up"}, status_code=404)
+    return JSONResponse({"exported_at": _ll.now_iso(), "labels": _ll.label_history(d)},
+                        headers={"Content-Disposition": "attachment; filename=photo-labels.json"})
 
 
 @app.get("/develop/costs", response_class=HTMLResponse)

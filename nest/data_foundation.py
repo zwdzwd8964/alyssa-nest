@@ -36,6 +36,7 @@ from fractions import Fraction
 
 from . import normalize
 from .enrichment import note_evidence as _ne
+from .enrichment import photo_evidence as _pe
 from .models import utcnow_iso
 
 # The gate marker for the one-time destructive half (the is_no_fee backfill).
@@ -1632,7 +1633,8 @@ TEXT_SOURCE = "listing_text"
 MTA_SOURCE = "mta_stations"
 HUMAN_SOURCE = "human"
 STRUCTURED_SOURCE = "structured"           # a page field that replaced a weaker value
-WEAK_SOURCES = frozenset({TEXT_SOURCE, MTA_SOURCE})
+# G20: the photos sit on the text's rung, so a page field or an amenity slug replaces them too.
+WEAK_SOURCES = frozenset({TEXT_SOURCE, MTA_SOURCE, _pe.SOURCE})
 DERIVED_SOURCES = frozenset({"amenities", "transit_proximity", "attributes.application_fee"})
 SUGGESTIONS_KEY = "lock_suggestions"       # attributes key: what disagreeing sources said
 SUPERSEDED_CAP = 20
@@ -1693,7 +1695,7 @@ def is_current(entry, stored) -> bool:
 
 def weak_held(attrs, target, stored) -> bool:
     """True when ``target``'s stored value is held, still current, by a WEAK source (the
-    listing text or the MTA map estimate): a stronger source may replace it."""
+    listing text, the MTA map estimate or the photos): a stronger source may replace it."""
     entry = provenance(attrs, target)
     return entry is not None and entry.get("from") in WEAK_SOURCES and is_current(entry, stored)
 
@@ -2037,7 +2039,7 @@ def _strip_times(ne_):
 
 
 def apply_note_evidence(conn, listing_id, text=None, live=False, llm=None, *, snapshot_id=None,
-                        captured_at=None, log=True) -> dict:
+                        captured_at=None, log=True, photos=True, only=None) -> dict:
     """G18 §3.6 — read ONE listing's description and write what it states into the scored
     fields (columns or attributes, where ``get_field`` reads them), under the ladder, the
     currency rule and the human lock.
@@ -2062,6 +2064,14 @@ def apply_note_evidence(conn, listing_id, text=None, live=False, llm=None, *, sn
     value (derived, structured, parsed at intake) -> kept, a contradiction becomes a conflict;
     a hand-set value -> never touched (a suggestion). A text subway minute count fills only a
     listing with no coordinates and no StreetEasy row.
+
+    G20 (D6, the photos are the text's equal): a value the PHOTOS hold that the text contradicts is
+    not kept as a stronger source's would be — the photo pass decides (the field goes unknown with a
+    dispute); a field an open photo dispute left unknown is not refilled from a reading that still
+    disagrees. ``photos`` re-applies the stored photo record at $0 after a write, so the two writers
+    settle in one pass (``apply_listing_evidence`` does that itself, after the derivation).
+    ``only`` (a set of targets) re-decides just those targets — every other target keeps its stored
+    value, fact, rejections and conflicts as they were (the photo pass's $0 settle, an Undo).
 
     Writes nothing when nothing changes. ``log`` appends ONE decision_log entry when a field
     changed or a conflict opened. Returns ``{listing_id, read, changes: {target: [prior, new,
@@ -2120,7 +2130,10 @@ def apply_note_evidence(conn, listing_id, text=None, live=False, llm=None, *, sn
 
     def restore(t, entry):
         sup = entry.get("supersedes")
-        if isinstance(sup, dict) and sup.get("from") != TEXT_SOURCE and not is_unknown(t, sup.get("value")):
+        # G20: a superseded PHOTO value is the text's equal, never restored blindly — the photo pass that
+        # follows every write re-applies what the photos still say (a rejected answer stays out).
+        if isinstance(sup, dict) and sup.get("from") not in (TEXT_SOURCE, PHOTO_SOURCE) \
+                and not is_unknown(t, sup.get("value")):
             put(t, sup["value"], dict(sup))
             return sup["value"]
         put(t, None, None)
@@ -2149,7 +2162,15 @@ def apply_note_evidence(conn, listing_id, text=None, live=False, llm=None, *, sn
         conflicts.append(c)
         return "conflict"
 
+    old_facts = ne_old.get("facts") if isinstance(ne_old.get("facts"), dict) else {}
     for t in _ne.TARGETS:
+        if only is not None and t not in only:   # not re-decided: carried exactly as stored
+            if isinstance(old_facts.get(t), dict):
+                facts[t] = old_facts[t]
+            rejected.extend(r for r in ne_old.get("rejected") or [] if isinstance(r, dict) and r.get("target") == t)
+            conflicts.extend(dict(c) for c in ne_old.get("conflicts") or []
+                             if isinstance(c, dict) and c.get("target") == t)
+            continue
         d = decisions.get(t)
         stored = _field_value(row, attrs, t)
         entry = provenance(attrs, t)
@@ -2196,7 +2217,10 @@ def apply_note_evidence(conn, listing_id, text=None, live=False, llm=None, *, sn
                     else:
                         state = why
             elif is_unknown(t, stored):
-                if accept and v is not None:
+                disp = _pe.text_dispute(attrs, t)
+                if accept and v is not None and disp is not None and _against(t, disp.get("photos"), v):
+                    state = "disputed"        # G20 D6: the photos say otherwise; unknown until settled
+                elif accept and v is not None:
                     put(t, v, _text_entry(t, d, v, thash, llm_state, None, rent, now))
                     changes[t] = [stored, v, d.method, d.rule]
                     state = "applied"
@@ -2213,7 +2237,7 @@ def apply_note_evidence(conn, listing_id, text=None, live=False, llm=None, *, sn
                 if accept and v is not None:
                     if same_value(stored, v):
                         state = "agrees"
-                    elif t == "laundry" and held is not None and held.get("from") == "amenities" \
+                    elif t == "laundry" and held is not None and held.get("from") in ("amenities", PHOTO_SOURCE) \
                             and stored == "in_building" and v == "in_unit":
                         # D5: a more specific statement upgrades a derived value; kept under supersedes.
                         put(t, v, _text_entry(t, d, v, thash, llm_state, _flat(held), rent, now))
@@ -2221,6 +2245,8 @@ def apply_note_evidence(conn, listing_id, text=None, live=False, llm=None, *, sn
                         state = "applied"
                     elif t == "laundry" and {stored, v} == {"in_unit", "in_building"}:
                         state = "kept"        # same direction, no contradiction
+                    elif held is not None and held.get("from") == PHOTO_SOURCE:
+                        state = "photos"      # G20 D6: equal rungs; the photo pass below settles it
                     elif t == "utilities_included":
                         state = "kept"        # free text, display only
                     elif t == "other_move_in_fees":
@@ -2266,6 +2292,8 @@ def apply_note_evidence(conn, listing_id, text=None, live=False, llm=None, *, sn
              payload={"changes": changes, "conflicts": report["conflicts_new"], "text_hash": thash,
                       "live": bool(live), "rules_version": _ne.RULES_VERSION},
              listing_id=listing_id)
+    if photos and _pe.record(new_attrs):
+        report["photo"] = apply_photo_evidence(conn, listing_id, None, log=log)
     return report
 
 
@@ -2323,7 +2351,7 @@ def apply_listing_evidence(conn, listing_id, text=None, live=False, llm=None, *,
     derived = apply_derived_signals(conn, listing_id) if derive else []
     mta_changes = apply_mta_estimate(conn, listing_id)
     note = apply_note_evidence(conn, listing_id, text, live, llm, snapshot_id=snapshot_id,
-                               captured_at=captured_at, log=False)
+                               captured_at=captured_at, log=False, photos=False)
     after = _evidence_state(conn, listing_id)
     changes = _evidence_diff(before, after, note["changes"])
     if log and (changes or note["conflicts_new"]):
@@ -2331,8 +2359,13 @@ def apply_listing_evidence(conn, listing_id, text=None, live=False, llm=None, *,
              payload={"changes": changes, "conflicts": note["conflicts_new"], "live": bool(live),
                       "rules_version": _ne.RULES_VERSION},
              listing_id=listing_id)
+    # G20: then the stored photo answers, re-applied at $0 (an amenity or the text may have moved a
+    # field; D6 is settled here). They ALWAYS log their own entry when they move something, after the
+    # step above (I6) — an archive replay moving a photo-held field is a real change too.
+    photo = apply_photo_evidence(conn, listing_id, None, log=True)
     return {"listing_id": listing_id, "changes": changes, "conflicts_new": note["conflicts_new"],
-            "note": note, "wrote": bool(changes or derived or mta_changes or note["wrote"])}
+            "note": note, "photo": photo,
+            "wrote": bool(changes or derived or mta_changes or note["wrote"] or photo["wrote"])}
 
 
 # --- the one-time pass (§3.15) ----------------------------------------------------------- #
@@ -2376,7 +2409,7 @@ def run_g18_migration(conn, force=False, backup=None) -> dict:
     if waiting:
         return {"deferred": True, "waiting": waiting, "changed": 0}
     try:
-        per_listing, counts, by_source = {}, {}, {"text": 0, "map": 0, "derived": 0, "retract": 0}
+        per_listing, counts, by_source = {}, {}, {"text": 0, "map": 0, "derived": 0, "retract": 0, "photos": 0}
         read = skipped = conflicts_open = 0
         for (lid,) in conn.execute("SELECT id FROM listings ORDER BY id").fetchall():
             res = apply_listing_evidence(conn, int(lid), derive=True, log=False)
@@ -2384,14 +2417,19 @@ def run_g18_migration(conn, force=False, backup=None) -> dict:
             read += 1 if note.get("read") else 0
             skipped += 1 if note.get("skipped") else 0
             conflicts_open += len(res["conflicts_new"])
-            if not res["changes"]:
+            photo = _photo_changes(res.get("photo"))
+            conflicts_open += len((res.get("photo") or {}).get("conflicts_new") or [])
+            if not res["changes"] and not photo:
                 continue
-            per_listing[str(lid)] = res["changes"]
+            per_listing[str(lid)] = {**res["changes"], **{f"photos:{t}": c for t, c in photo.items()}}
             for t, (_p, _n, how, _r) in res["changes"].items():
                 counts[t] = counts.get(t, 0) + 1
                 src = ("retract" if how == "retract" else "map" if how == MTA_SOURCE
                        else "text" if how in ("rule", "llm", "rule+llm") else "derived")
                 by_source[src] += 1
+            for t in photo:                   # G20: what the photo pass moved in the same pass
+                counts[t] = counts.get(t, 0) + 1
+                by_source["photos"] += 1
         changed = len(per_listing)
         conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)",
                      (G18_MARKER, json.dumps(_ne.RULES_VERSION)))
@@ -2450,7 +2488,7 @@ def retract_note_evidence(conn, method=None, dry_run=True) -> dict:
                 continue                      # currency: not ours any more
             sup = e.get("supersedes")
             value = sup.get("value") if isinstance(sup, dict) and sup.get("from") not in sources \
-                and not is_unknown(t, sup.get("value")) else None
+                and sup.get("from") != PHOTO_SOURCE and not is_unknown(t, sup.get("value")) else None
             if value is None:
                 derived.pop(t)
             else:
@@ -2478,6 +2516,8 @@ def retract_note_evidence(conn, method=None, dry_run=True) -> dict:
              f"{'description by the LLM' if method == 'llm' else 'description / map estimate'} "
              f"({', '.join(sorted(changes))}); the value each replaced is restored, else unknown.",
              payload={"retracted": changes, "method": method or "all"}, listing_id=int(r["id"]))
+        # G20: what the photos still say (and the Human rejected) is re-applied — never the text again
+        apply_photo_evidence(conn, int(r["id"]), None, log=True, settle=False)
     if not dry_run:
         conn.commit()
     return {"listings": out, "fields": sum(len(c) for c in out.values()), "dry_run": bool(dry_run),
@@ -2642,8 +2682,9 @@ def correct_fact(conn, listing_id, target, verdict, value=None, *, seen=None, wh
     Stored: the value in its real field AND ``attributes.derived[target] = {from: 'human',
     value, verdict, prior, at}`` — every writer then leaves it alone (``human_locked``).
     ``prior`` = ``{value, entry, conflicts, fact_status}`` is exactly what Undo restores. The
-    target's open conflicts close (they move into ``prior``; decision_log keeps them, I6). One
-    ``correction`` decision_log entry. Never commits. Raises ``CorrectionError``."""
+    target's open conflicts close (they move into ``prior``; decision_log keeps them, I6), and so
+    do the photos' (G20: ``prior.photo``). One ``correction`` decision_log entry. Never commits.
+    Raises ``CorrectionError``."""
     if target not in _ne.TARGETS:
         raise CorrectionError("not a fact read from the description")
     if verdict not in VERDICTS:
@@ -2690,6 +2731,9 @@ def correct_fact(conn, listing_id, target, verdict, value=None, *, seen=None, wh
                            "conflicts": closed_by[t],
                            "fact_status": facts[t].get("status") if isinstance(facts.get(t), dict) else None},
                  "at": now}
+        photo_prior = _pe.close_for_hand(attrs_out, t)
+        if photo_prior is not None:
+            entry["prior"]["photo"] = photo_prior
         if pair:
             entry.update({"paired": pair[0]} if t == target else {"paired_with": target})
         derived[t] = entry
@@ -2719,6 +2763,7 @@ def correct_fact(conn, listing_id, target, verdict, value=None, *, seen=None, wh
          payload={"target": target, "verdict": verdict, "value": new, "prior": stored,
                   "reading": reading, "closed_conflicts": closed, "paired": paired, "at": now},
          listing_id=listing_id)
+    _reapply_photos(conn, listing_id, now)   # G20: e.g. a corrected floor moves D19
     return {"listing_id": listing_id, "target": target, "verdict": verdict, "value": new,
             "prior": stored, "closed": len(closed), "paired": pair[0] if pair else None, "at": now}
 
@@ -2729,7 +2774,9 @@ def undo_fact_correction(conn, listing_id, target, at, *, when=None) -> dict:
     prior value AND its prior provenance entry, reopen the conflicts the correction closed and
     log one ``correction`` entry; otherwise nothing changes and the result says
     "this value changed since; nothing was undone". Never commits.
-    Returns ``{ok, reason, listing_id, target, value}``."""
+    Returns ``{ok, reason, listing_id, target, value}`` — ``value`` the field's value at the end; on
+    success also ``restored`` (the prior value put back) and ``moved`` (the current description or the
+    photo answers, applied again afterwards, changed it)."""
     out = {"ok": False, "reason": UNDO_REFUSED, "listing_id": listing_id, "target": target, "value": None}
     if target not in _ne.TARGETS:
         return out
@@ -2776,6 +2823,7 @@ def undo_fact_correction(conn, listing_id, target, at, *, when=None) -> dict:
                       if isinstance(c, dict) and _conflict_key(c) not in have]
         if isinstance(facts.get(t), dict):
             facts[t] = {**facts[t], "status": pr.get("fact_status")}
+        _pe.reopen_after_undo(attrs_out, t, pr.get("photo"))
         _write_field(attrs_out, col_sets, t, pr.get("value"))
     attrs_out["derived"] = derived
     if ne_:
@@ -2793,11 +2841,579 @@ def undo_fact_correction(conn, listing_id, target, at, *, when=None) -> dict:
          f"({_ne.show_value(entry.get('value'), target)}); {_ne.show_value(prior.get('value'), target)} and its "
          "earlier source are back"
          + (f", and {_ne.TARGET_LABELS.get(undo[1][0], undo[1][0])} is "
-            f"{_ne.show_value(undo[1][1].get('value'))} again" if restored_pair else "") + ".",
+            f"{_ne.show_value(undo[1][1].get('value'))} again" if restored_pair else "")
+         + "; the current description" + (" and photo answers are" if _pe.record(attrs_out) else " is")
+         + " then applied to it again.",
          payload={"target": target, "undo_of": at, "restored": prior.get("value"),
                   "restored_from": prior_entry.get("from"),
                   "reopened_conflicts": sum(len(pr.get("conflicts") or []) for _t, pr in undo),
                   "restored_pair": restored_pair, "at": when or utcnow_iso()},
          listing_id=listing_id)
-    out.update(ok=True, reason=None, value=prior.get("value"))
+    # The restored entry is what the description said THEN: G18 re-decides the undone field(s) against
+    # what it says NOW (a recapture may have changed it), then — G20 — the photo record is re-applied
+    # from what the photos say now (never a snapshot).
+    if ne_:
+        apply_note_evidence(conn, listing_id, log=True, photos=False, only={t for t, _pr in undo})
+    _reapply_photos(conn, listing_id, when)
+    row = conn.execute("SELECT * FROM listings WHERE id = ?", (listing_id,)).fetchone()
+    now_attrs = _load_attrs(row["attributes"]) if row is not None else None
+    final = _field_value(row, now_attrs, target) if now_attrs is not None else prior.get("value")
+    out.update(ok=True, reason=None, value=final, restored=prior.get("value"),
+               moved=not (same_value(final, prior.get("value"))
+                          or (is_unknown(target, final) and is_unknown(target, prior.get("value")))))
     return out
+
+
+# --- G20: what the photos answer (§3.6) -------------------------------------------------- #
+# The photos are one more source on the SAME ladder: human > structured page field / amenity slug
+# > the listing text = the photos > nothing. Approving a photo answer is a hand-set value (D20:
+# ``confirm_photo_answer`` writes ``{from: 'human'}``, undone by ``undo_fact_correction``), so no
+# "approved" rung exists. The writer never reads a photo: the vision job (``nest/vision/photo_answers``)
+# hands in ``answers.aggregate`` and the media_vision ids; everything else is re-applied at $0 from the
+# record ``attributes.photo_evidence`` (``rollup=None``).
+PHOTO_SOURCE = _pe.SOURCE
+PHOTO_EVENT = _pe.EVENT
+_PHOTO_READ_KEYS = ("engine", "model", "engine_version", "read_at", "photos", "light")
+_TEXT_KEPT_FROM = "from the listing text"
+
+
+def _text_says(attrs, target):
+    """The description's ACCEPTED reading of ``target``, typed as the field stores it, else None.
+    D6 compares the photos with it whether or not it holds the field right now."""
+    ne_ = attrs.get("note_evidence") if isinstance(attrs, dict) else None
+    facts = ne_.get("facts") if isinstance(ne_, dict) else None
+    f = facts.get(target) if isinstance(facts, dict) else None
+    if not isinstance(f, dict) or f.get("outcome") != "accept":
+        return None
+    v = f.get("stored_as") if f.get("stored_as") is not None else f.get("value")
+    v = _scored_form(target, v, None)
+    return None if is_unknown(target, v) else v
+
+
+def _text_quote(attrs, target):
+    ne_ = attrs.get("note_evidence") if isinstance(attrs, dict) else None
+    f = (ne_.get("facts") or {}).get(target) if isinstance(ne_, dict) and isinstance(ne_.get("facts"), dict) else None
+    return f.get("quote") if isinstance(f, dict) else None
+
+
+def _compatible(target, a, b) -> bool:
+    """Laundry in-unit vs in-building: the same direction, never a contradiction."""
+    return target == "laundry" and a != b and {a, b} <= _pe.COMPATIBLE
+
+
+def _against(target, text_value, value) -> bool:
+    """Does the description's reading contradict the photos' value (D6)?"""
+    return (text_value is not None and not same_value(text_value, value)
+            and not _compatible(target, text_value, value))
+
+
+def _walkup_limit(conn) -> float:
+    """D19's floor: the high walk-up deal-breaker's own limit (the Preferences setting, read the way
+    ``nyc_rules.is_high_walkup`` reads it — any finite number, else the default), never above 5."""
+    row = conn.execute("SELECT value FROM settings WHERE key = 'walkup_floor_limit'").fetchone()
+    try:
+        val = json.loads(row["value"]) if row is not None else None
+    except (TypeError, ValueError):
+        val = None
+    ok = isinstance(val, (int, float)) and not isinstance(val, bool) and math.isfinite(float(val))
+    return min(float(val), _pe.HIGH_WALKUP_FLOOR) if ok else _pe.HIGH_WALKUP_FLOOR
+
+
+def _photo_changes(rep) -> dict:
+    """Every field a photo pass moved, the description's refill after it included (``refilled``)."""
+    if not isinstance(rep, dict):
+        return {}
+    return {**(rep.get("changes") or {}), **(rep.get("refilled") or {})}
+
+
+def _reapply_photos(conn, listing_id, when=None, targets=None):
+    """Re-apply ``listing_id``'s stored photo record at $0 when it has one (after a hand correction,
+    its Undo, or a Preferences change): statuses, D6 and D19 follow the CURRENT state. ``targets``
+    (an Undo): G18 first re-decides those fields, so a description entry the Undo restored as it was
+    is refreshed to what the description says NOW before the photos compare against it."""
+    row = conn.execute("SELECT attributes FROM listings WHERE id = ?", (listing_id,)).fetchone()
+    attrs = _load_attrs(row["attributes"]) if row is not None else None
+    if attrs is None or not _pe.record(attrs):
+        return None
+    if targets and isinstance(attrs.get("note_evidence"), dict):
+        apply_note_evidence(conn, listing_id, log=True, photos=False, only=set(targets))
+    return apply_photo_evidence(conn, listing_id, None, when=when, log=True)
+
+
+def reapply_photo_records(conn, log=True) -> list:
+    """Re-apply EVERY listing's stored photo record at $0 (e.g. after the walk-up limit changes: D19).
+    Never commits; returns the ids of the listings that were rewritten."""
+    out = []
+    for (lid,) in conn.execute("SELECT id FROM listings WHERE attributes LIKE ? ORDER BY id",
+                               ("%" + _pe.KEY + "%",)).fetchall():
+        rep = apply_photo_evidence(conn, int(lid), None, log=log)
+        if rep["wrote"] or (rep.get("text") or {}).get("wrote"):
+            out.append(int(lid))
+    return out
+
+
+def _high_or_unknown_floor(floor, limit) -> bool:
+    known = isinstance(floor, (int, float)) and not isinstance(floor, bool) and math.isfinite(float(floor))
+    return not known or floor >= limit
+
+
+def _photo_conflict_key(c):
+    return (c.get("target"), c.get("kind"), json.dumps(c.get("photos"), sort_keys=True, default=str),
+            json.dumps(c.get("kept"), sort_keys=True, default=str))
+
+
+def apply_photo_evidence(conn, listing_id, rollup=None, *, engine=None, model=None, engine_version=None,
+                         mv_ids=None, read_at=None, when=None, log=True, settle=True) -> dict:
+    """G20 §3.6 — write what ONE listing's photos answer into the six fields, under the ladder, the
+    currency rule, the human lock and the Human's rules D4–D6, D19.
+
+    ``rollup`` is ``answers.aggregate`` of the listing's newest readings (with ``engine`` / ``model`` /
+    ``engine_version`` / ``read_at`` = the newest reading's time, and ``mv_ids`` = {media_id:
+    media_vision id}); ``None`` re-applies the stored record at $0 (after a verdict, or after G18 has
+    re-read the description).
+
+    Per field: a hand-set value is never touched (a disagreeing answer becomes a suggestion, I7). A
+    value the photos hold is refreshed while the photos still say it, else retracted — the flat
+    ``supersedes`` value comes back (never a description reading: the description is re-read instead,
+    so a quote it no longer contains is never cited), else unknown. A HELD answer (D4 absence, D5 deal-breaker, light,
+    D19: an elevator when the floor is unknown or at the high walk-up limit — the Preferences setting,
+    never above 5) never reaches the field; it waits in
+    the record for approval. A FILL: an unknown field takes it, unless the description says otherwise
+    (D6 — the field stays unknown and a dispute opens); the same value elsewhere is corroboration; a
+    value the description holds that disagrees goes UNKNOWN with a dispute (D6, neither side
+    approved); laundry in-unit upgrades a building-level value from the amenity list or the text
+    (the old one kept under ``supersedes``); a stronger source (a page field, an amenity slug, a value
+    recorded at intake) keeps its value and the disagreement is shown. A rejected answer is not used;
+    a proposal whose state is neither ``fill`` nor ``hold`` is not used either (fail closed).
+
+    ``settle``: on the fields this pass touched, G18 re-decides its reading at $0 (``only``) and the
+    record is re-applied once, so the two writers settle in ONE call — a field the photos let go of
+    goes back to what the description states, and G18's statuses and conflicts follow.
+
+    Never commits; writes nothing when nothing changes; ``log`` appends ONE ``photo_evidence``
+    decision_log entry when a field changed, a dispute opened or closed, or an answer was newly held.
+    Returns ``{listing_id, changes: {field: [prior, new, how, reason]}, conflicts_new, conflicts_closed,
+    held_new, wrote, refilled}`` (``refilled``: the description's re-read, by field)."""
+    report = {"listing_id": listing_id, "changes": {}, "conflicts_new": [], "conflicts_closed": [],
+              "held_new": [], "wrote": False, "refilled": {}}
+    row = conn.execute("SELECT * FROM listings WHERE id = ?", (listing_id,)).fetchone()
+    if row is None:
+        return report
+    attrs = _load_attrs(row["attributes"])
+    if attrs is None:
+        return report                         # an unreadable bag is never rewritten
+    old = _pe.record(attrs)
+    now = when or utcnow_iso()
+    if rollup is None:
+        if not old:
+            return report
+        rec = {k: old[k] for k in _PHOTO_READ_KEYS if k in old}
+        props = _pe.proposals(attrs)
+        disagree = {k: v for k, v in (old.get("disagree") or {}).items() if k in _pe.FIELDS} \
+            if isinstance(old.get("disagree"), dict) else {}
+    else:
+        mv = {int(k): int(v) for k, v in (mv_ids or {}).items()}
+        props = {}
+        for t, p in (rollup.get("proposals") or {}).items():
+            if t in _pe.FIELDS and isinstance(p, dict):
+                props[t] = {**p, "media_vision_ids": [mv[m] for m in p.get("media_ids") or [] if m in mv]}
+        disagree = {t: dict(c) for t, c in (rollup.get("conflicts") or {}).items()
+                    if t in _pe.FIELDS and isinstance(c, dict)}
+        rec = {"engine": engine, "model": model, "engine_version": engine_version,
+               "read_at": read_at or now, "photos": rollup.get("photos"), "light": rollup.get("light")}
+    rejected = _pe.rejected(attrs)
+    old_status = _pe.status(attrs)
+    old_props = _pe.proposals(attrs)
+    old_conf = {_photo_conflict_key(c): c for c in _pe.conflicts(attrs)}
+    floor = row["floor"] if "floor" in row.keys() else None
+    limit = _walkup_limit(conn)
+
+    new_attrs = dict(attrs)
+    derived = dict(attrs["derived"]) if isinstance(attrs.get("derived"), dict) else {}
+    col_sets, changes, st, against, confl = {}, {}, {}, {}, []
+    superseded = [e for e in (old.get("superseded") or []) if isinstance(e, dict)]
+    ne_out = None                             # G18's facts panel, when a status there must follow
+
+    def text_status(t, status):
+        nonlocal ne_out
+        ne_ = ne_out if ne_out is not None else attrs.get("note_evidence")
+        facts = ne_.get("facts") if isinstance(ne_, dict) else None
+        if not isinstance(facts, dict) or not isinstance(facts.get(t), dict) or facts[t].get("status") == status:
+            return
+        ne_out = dict(ne_)
+        ne_out["facts"] = {**facts, t: {**facts[t], "status": status}}
+
+    def put(t, value, entry):
+        if t in _ne.ATTRIBUTE_TARGETS:
+            if value is None:
+                new_attrs.pop(t, None)
+            else:
+                new_attrs[t] = value
+        else:
+            col_sets[t] = _UNKNOWN_COLUMN.get(t) if value is None else _column_value(t, value)
+        if entry is None:
+            derived.pop(t, None)
+        else:
+            derived[t] = entry
+
+    def unknown(t):
+        return None if t in _ne.ATTRIBUTE_TARGETS else _UNKNOWN_COLUMN.get(t)
+
+    def restore(t, entry):
+        sup = entry.get("supersedes")
+        # a superseded DESCRIPTION reading is never put back as it was: the text may have changed since
+        # (it would cite a quote no longer there) — the field goes unknown and ``settle`` re-reads it
+        if isinstance(sup, dict) and sup.get("from") not in (PHOTO_SOURCE, TEXT_SOURCE) \
+                and not is_unknown(t, sup.get("value")):
+            put(t, sup["value"], dict(sup))
+            return sup["value"]
+        put(t, None, None)
+        return unknown(t)
+
+    def dispute(t, p, kind, kept, kept_from, quote=None, text_entry=None):
+        c = {"target": t, "kind": kind, "photos": p.get("value"), "kept": kept, "kept_from": kept_from,
+             "media_ids": list(p.get("media_ids") or []), "cues": list(p.get("cues") or [])}
+        if quote:
+            c["text_quote"] = quote
+        prev = old_conf.get(_photo_conflict_key(c))
+        if text_entry is not None:
+            c["text_entry"] = _flat(text_entry)
+        elif prev and isinstance(prev.get("text_entry"), dict):
+            c["text_entry"] = prev["text_entry"]     # kept: the record stays stable pass after pass
+        c["at"] = prev.get("at") if prev and prev.get("at") else now
+        if prev is None:
+            report["conflicts_new"].append(c)
+        if kind == "text":
+            text_status(t, "disputed")       # G18's panel says the reading is not used (D6)
+        confl.append(c)
+
+    for t in _pe.FIELDS:
+        p = props.get(t)
+        stored = _field_value(row, attrs, t)
+        entry = provenance(attrs, t)
+        ours = entry is not None and entry.get("from") == PHOTO_SOURCE
+        if ours and not is_current(entry, stored):
+            superseded.append(entry)          # the currency rule: someone changed it since
+            derived.pop(t, None)
+            ours, entry = False, None
+        rej = rejected.get(t)
+        if p is not None and rej is not None and same_value(rej.get("value"), p.get("value")):
+            st[t] = "rejected"
+            p = None
+        state = p.get("state") if p is not None else None
+        if p is not None and state not in ("fill", "hold"):
+            state, p = None, None             # fail closed: an answer of unknown kind is never used
+        if state == "fill" and t == "walkup_or_elevator" and p.get("value") == "elevator" \
+                and _high_or_unknown_floor(floor, limit):
+            state = "hold"                    # D19: it would clear the high walk-up deal-breaker
+        v = p.get("value") if p is not None else None
+        text_v = _text_says(attrs, t)
+
+        if human_locked(attrs, t):
+            if p is not None:
+                if not same_value(stored, v):
+                    record_suggestion(new_attrs, t, stored, v, PHOTO_SOURCE, now)
+                st[t] = "locked"
+            continue
+        if ours:
+            if state == "fill" and not _against(t, text_v, v):
+                new = _pe.make_entry(t, p, rec, entry.get("at") or now, entry.get("supersedes"))
+                if not same_value(stored, v):
+                    new["at"] = now
+                    put(t, v, new)
+                    changes[t] = [stored, v, "photos", p.get("reason")]
+                elif not _same_entry(entry, new):
+                    derived[t] = new
+                st[t] = "corroborated" if text_v is not None and same_value(text_v, v) else "filled"
+                continue
+            restored = restore(t, entry)      # the photos no longer hold it
+            changes[t] = [stored, restored, "retract", entry.get("reason")]
+            stored, entry = restored, derived.get(t)
+        if p is None:
+            continue
+        if state == "hold":
+            st[t] = "held"
+            if not is_unknown(t, stored) and not same_value(stored, v):
+                against[t] = {"value": stored, "from": (entry or {}).get("from") if is_current(entry, stored) else None}
+            if old_status.get(t) != "held" or not same_value((old_props.get(t) or {}).get("value"), v):
+                report["held_new"].append(t)
+            continue
+        if is_unknown(t, stored):
+            if _against(t, text_v, v):        # D6: the description says otherwise; neither approved
+                dispute(t, p, "text", text_v, _TEXT_KEPT_FROM, _text_quote(attrs, t))
+                st[t] = "disputed"
+                continue
+            put(t, v, _pe.make_entry(t, p, rec, now))
+            changes[t] = [stored, v, "photos", p.get("reason")]
+            st[t] = "corroborated" if text_v is not None and same_value(text_v, v) else "filled"
+            continue
+        held_from = entry.get("from") if is_current(entry, stored) else None
+        if same_value(stored, v):
+            st[t] = "corroborated" if held_from == TEXT_SOURCE else "agrees"
+        elif _compatible(t, stored, v):
+            if v == "in_unit" and held_from in ("amenities", TEXT_SOURCE) and not _against(t, text_v, v):
+                # the D5 twin: a washer seen in the unit is more specific than a building's laundry
+                put(t, v, _pe.make_entry(t, p, rec, now, _flat(entry)))
+                changes[t] = [stored, v, "photos", p.get("reason")]
+                st[t] = "filled"
+                if held_from == TEXT_SOURCE:
+                    text_status(t, "kept")    # G18's reading is kept beside it, compatible
+            else:
+                st[t] = "compatible"
+        elif held_from == TEXT_SOURCE:
+            # D6: the photos and the description disagree and neither is approved -> unknown
+            put(t, None, None)
+            changes[t] = [stored, unknown(t), "dispute", p.get("reason")]
+            dispute(t, p, "text", stored, _TEXT_KEPT_FROM, entry.get("quote"), entry)
+            st[t] = "disputed"
+        else:
+            kept_from = _KEPT_FROM.get(held_from, f"from {held_from}") if held_from \
+                else "recorded at intake, source not recorded"
+            dispute(t, p, "kept", stored, kept_from)
+            st[t] = "kept"
+
+    new_rec = dict(rec)
+    new_rec.update({"proposals": props, "disagree": disagree, "status": st, "against": against,
+                    "conflicts": confl, "superseded": superseded[-SUPERSEDED_CAP:], "rejected": rejected})
+    new_attrs[_pe.KEY] = new_rec
+    if derived or "derived" in attrs:
+        new_attrs["derived"] = derived
+    if ne_out is not None:
+        new_attrs["note_evidence"] = ne_out
+    report["changes"] = changes
+    kept_keys = {_photo_conflict_key(c) for c in confl}
+    report["conflicts_closed"] = [c for k, c in old_conf.items() if k not in kept_keys]
+    if col_sets or json.dumps(new_attrs, sort_keys=True, default=str) != \
+            json.dumps(attrs, sort_keys=True, default=str):
+        _save(conn, listing_id, col_sets, new_attrs)
+        report["wrote"] = True
+        if log and (changes or report["conflicts_new"] or report["conflicts_closed"] or report["held_new"]):
+            _log(conn, PHOTO_EVENT, _photo_summary(listing_id, changes, report["conflicts_new"],
+                                                   report["held_new"], props, report["conflicts_closed"]),
+                 payload={"changes": changes, "conflicts": report["conflicts_new"],
+                          "closed": report["conflicts_closed"],
+                          "held": {t: props[t].get("value") for t in report["held_new"]},
+                          "engine": rec.get("engine"), "model": rec.get("model"),
+                          "engine_version": rec.get("engine_version"), "read_at": rec.get("read_at")},
+                 listing_id=listing_id)
+    # Settle: on every field this pass TOUCHED (a value moved, a status or a dispute changed) G18
+    # re-decides its own reading at $0, against the new state — a field the photos let go of goes back
+    # to what the description states (D6 needs a live disagreement to leave it unknown), and G18's
+    # statuses and its own conflicts (e.g. the text against an amenity value) follow. Only those
+    # fields: an unrelated verdict never re-reads the rest of the description. Then this record is
+    # re-applied once (statuses follow), never looping.
+    # "Touched" = the field's value moved, or a dispute with the description opened or closed. A bare
+    # status change (an answer newly held, or rejected while it was held) moves nothing, so it never
+    # re-reads the description — after the G18 rollback tool that would bring a retracted value back.
+    old_sig = _conflict_sig(c for c in old_conf.values() if c.get("kind") == "text")
+    new_sig = _conflict_sig(c for c in confl if c.get("kind") == "text")
+    touched = {t for t in _pe.FIELDS if t in changes or old_sig.get(t) != new_sig.get(t)}
+    if settle and touched:
+        # the amenity list first (a value the photos were shadowing comes back), then the description
+        derived_now = apply_derived_signals(conn, listing_id)
+        note = apply_note_evidence(conn, listing_id, log=log, photos=False, only=touched) \
+            if _text_facts(new_attrs) & touched else {"changes": {}, "wrote": False}
+        if not derived_now and not note.get("wrote"):
+            return report                     # nothing else moved: the record above is settled
+        if derived_now and log:
+            _log(conn, NOTE_EVENT,
+                 f"Listing {listing_id}: "
+                 + ", ".join(_ne.TARGET_LABELS.get(t, t.replace("_", " ")) for t in derived_now)
+                 + " filled from the amenity list / station rows after the photos let go of a field.",
+                 payload={"derived": list(derived_now), "after": "photo_evidence"}, listing_id=listing_id)
+        again = apply_photo_evidence(conn, listing_id, None, when=now, log=log, settle=False)
+        report["refilled"] = dict(note.get("changes") or {})
+        report["derived"] = list(derived_now)
+        report["text"] = note
+        report["wrote"] = bool(report["wrote"] or derived_now or note.get("wrote") or again["wrote"])
+        for k in ("changes",):
+            for t, c in again[k].items():
+                report[k].setdefault(t, c)
+    return report
+
+
+def _conflict_sig(conflicts) -> dict:
+    out = {}
+    for c in conflicts:
+        out.setdefault(c.get("target"), []).append(json.dumps(_photo_conflict_key(c), default=str))
+    return {t: sorted(v) for t, v in out.items()}
+
+
+def _text_facts(attrs) -> set:
+    """The photo fields G18 holds a reading for (any outcome)."""
+    ne_ = attrs.get("note_evidence") if isinstance(attrs, dict) else None
+    facts = ne_.get("facts") if isinstance(ne_, dict) else None
+    return {t for t in _pe.FIELDS if isinstance(facts, dict) and isinstance(facts.get(t), dict)}
+
+
+def _photo_summary(listing_id, changes, conflicts_new, held_new, props, closed=()) -> str:
+    def name(t):
+        return _ne.TARGET_LABELS.get(t, t.replace("_", " "))
+    parts = [f"{name(t)} {_ne.show_value(p, t)} → {_ne.show_value(n, t)}"
+             for t, (p, n, *_rest) in sorted(changes.items())]
+    text = f"Listing {listing_id}: " + ("; ".join(parts) if parts else "no field changed")
+    if held_new:
+        text += "; held for approval: " + ", ".join(
+            f"{name(t)} ({_ne.show_value(props[t].get('value'), t)})" for t in held_new)
+    if conflicts_new:
+        text += f"; {len(conflicts_new)} disagreement(s) shown (" + ", ".join(
+            sorted({name(c['target']) for c in conflicts_new})) + ")"
+    if closed:
+        text += f"; {len(closed)} disagreement(s) closed (" + ", ".join(
+            sorted({name(c['target']) for c in closed})) + ")"
+    return (text + " (read from the listing's photos).")[:500]
+
+
+def _photo_answer(conn, listing_id, target, seen):
+    """(row, attrs, proposal) for a verdict on the photos' answer about ``target``; raises."""
+    if target not in _pe.FIELDS:
+        raise CorrectionError("not a field the photos answer")
+    row = conn.execute("SELECT * FROM listings WHERE id = ?", (listing_id,)).fetchone()
+    if row is None:
+        raise CorrectionError("no such listing")
+    attrs = _load_attrs(row["attributes"])
+    if attrs is None:
+        raise CorrectionError("this listing's stored data could not be read")
+    p = _pe.proposals(attrs).get(target)
+    if p is None:
+        raise CorrectionError("the photos give no answer about this")
+    if seen is not None and seen != reading_token(p.get("value")):
+        raise CorrectionError("the reading changed since the page was loaded")
+    if human_locked(attrs, target):
+        raise CorrectionError("already set by hand; Undo that first")
+    return row, attrs, p
+
+
+def confirm_photo_answer(conn, listing_id, target, seen=None, *, when=None) -> dict:
+    """D20 — approving a photo answer IS a person confirming it by hand, the same as G18's Approve:
+    the value goes into its real field with ``attributes.derived[target] = {from: 'human', value,
+    verdict: 'confirm', via: 'photos', photos: {...}, prior, at}``; every writer then leaves it alone
+    and ``undo_fact_correction`` restores the prior value, its source, the description's conflicts
+    and the photo record's status and disputes. Works on a held, filled, disputed or kept answer;
+    refused on a rejected one (undo the rejection first). ``seen`` = ``reading_token`` of the value
+    the page showed. One ``correction`` entry. Never commits. Raises ``CorrectionError``."""
+    row, attrs, p = _photo_answer(conn, listing_id, target, seen)
+    if _pe.status(attrs).get(target) == "rejected":
+        raise CorrectionError("you rejected this answer; undo the rejection first")
+    new = p.get("value")
+    stored = _field_value(row, attrs, target)
+    now = when or utcnow_iso()
+    attrs_out = dict(attrs)
+    derived = dict(attrs["derived"]) if isinstance(attrs.get("derived"), dict) else {}
+    ne_ = dict(attrs["note_evidence"]) if isinstance(attrs.get("note_evidence"), dict) else {}
+    conflicts = [c for c in (ne_.get("conflicts") or []) if isinstance(c, dict)]
+    facts = dict(ne_["facts"]) if isinstance(ne_.get("facts"), dict) else {}
+    closed = [c for c in conflicts if c.get("target") == target]
+    photo_prior = _pe.close_for_hand(attrs_out, target)
+    rec = _pe.record(attrs)
+    derived[target] = {
+        "from": HUMAN_SOURCE, "value": new, "verdict": "confirm", "via": PHOTO_SOURCE,
+        "photos": {**{k: p.get(k) for k in ("reason", "media_ids", "media_vision_ids", "cues")},
+                   "engine": rec.get("engine"), "model": rec.get("model")},
+        "prior": {"value": stored, "entry": provenance(attrs, target), "conflicts": closed,
+                  "fact_status": facts[target].get("status") if isinstance(facts.get(target), dict) else None,
+                  "photo": photo_prior},
+        "at": now}
+    col_sets = {}
+    _write_field(attrs_out, col_sets, target, new)
+    attrs_out["derived"] = derived
+    if ne_:
+        if closed:
+            ne_["conflicts"] = [c for c in conflicts if c.get("target") != target]
+        if isinstance(facts.get(target), dict):
+            facts[target] = {**facts[target], "status": "locked"}
+            ne_["facts"] = facts
+        attrs_out["note_evidence"] = ne_
+    _save(conn, listing_id, col_sets, attrs_out)
+    label = _ne.TARGET_LABELS.get(target, target)
+    _log(conn, CORRECTION_EVENT,
+         f"Listing {listing_id}: {label} set by hand to {_ne.show_value(new, target)} (approved the "
+         f"photos' answer); it was {_ne.show_value(stored, target)}"
+         + (f"; {len(closed)} disagreement(s) with the description closed" if closed else "") + ".",
+         payload={"target": target, "verdict": "confirm", "via": PHOTO_SOURCE, "value": new, "prior": stored,
+                  "reading": new, "media_ids": p.get("media_ids"), "media_vision_ids": p.get("media_vision_ids"),
+                  "closed_conflicts": closed, "closed_photo": photo_prior, "paired": None, "at": now},
+         listing_id=listing_id)
+    return {"listing_id": listing_id, "target": target, "verdict": "confirm", "value": new,
+            "prior": stored, "closed": len(closed), "at": now}
+
+
+def reject_photo_answer(conn, listing_id, target, seen=None, *, when=None) -> dict:
+    """The Human says the photos' answer about ``target`` is wrong: it is recorded under
+    ``photo_evidence.rejected`` and never used — a value the photos hold is retracted (the
+    ``supersedes`` value, else unknown), a held answer is dropped, a dispute closes (the
+    description's reading then fills the field again). A rejection says "not this answer", never
+    the opposite value. One ``photo_evidence`` entry. Never commits. Raises ``CorrectionError``."""
+    row, attrs, p = _photo_answer(conn, listing_id, target, seen)
+    now = when or utcnow_iso()
+    was = _pe.status(attrs).get(target)
+    if was == "rejected":
+        raise CorrectionError("already rejected")
+    attrs_out = dict(attrs)
+    rec = dict(_pe.record(attrs))
+    rej = dict(_pe.rejected(attrs))
+    rej[target] = {"value": p.get("value"), "media_ids": list(p.get("media_ids") or []), "at": now}
+    rec["rejected"] = rej
+    attrs_out[_pe.KEY] = rec
+    _save(conn, listing_id, {}, attrs_out)
+    rep = apply_photo_evidence(conn, listing_id, None, when=now, log=False)   # settles: the description
+    after = conn.execute("SELECT * FROM listings WHERE id = ?", (listing_id,)).fetchone()
+    now_value = _field_value(after, _load_attrs(after["attributes"]) or {}, target)
+    stored = _field_value(row, attrs, target)
+    label = _ne.TARGET_LABELS.get(target, target)
+    _log(conn, PHOTO_EVENT,
+         f"Listing {listing_id}: rejected the photos' answer about {label} "
+         f"({_ne.show_value(p.get('value'), target)})"
+         + (f"; {label} {_ne.show_value(stored, target)} → {_ne.show_value(now_value, target)}"
+            if not same_value(stored, now_value) and not (is_unknown(target, stored) and is_unknown(target, now_value))
+            else "; no field changed") + ".",
+         payload={"target": target, "verdict": "reject", "value": p.get("value"), "was": was,
+                  "media_ids": p.get("media_ids"), "media_vision_ids": p.get("media_vision_ids"),
+                  "prior": stored, "now": now_value, "changes": rep["changes"],
+                  "refilled": rep.get("refilled"), "at": now},
+         listing_id=listing_id)
+    return {"listing_id": listing_id, "target": target, "verdict": "reject", "value": p.get("value"),
+            "prior": stored, "now": now_value, "at": now}
+
+
+def unreject_photo_answer(conn, listing_id, target, at, *, when=None) -> dict:
+    """Undo a rejection (a compare-and-swap on its ``at``): the answer is used again, re-applied at
+    $0 under the same rules. Returns ``{ok, reason, listing_id, target}``. Never commits."""
+    out = {"ok": False, "reason": UNDO_REFUSED, "listing_id": listing_id, "target": target}
+    if target not in _pe.FIELDS:
+        return out
+    row = conn.execute("SELECT * FROM listings WHERE id = ?", (listing_id,)).fetchone()
+    attrs = _load_attrs(row["attributes"]) if row is not None else None
+    if attrs is None:
+        return out
+    rej = dict(_pe.rejected(attrs))
+    mine = rej.get(target)
+    if not isinstance(mine, dict) or not at or mine.get("at") != at:
+        return out
+    now = when or utcnow_iso()
+    rej.pop(target)
+    attrs_out = dict(attrs)
+    rec = dict(_pe.record(attrs))
+    rec["rejected"] = rej
+    attrs_out[_pe.KEY] = rec
+    _save(conn, listing_id, {}, attrs_out)
+    rep = apply_photo_evidence(conn, listing_id, None, when=now, log=False)
+    after = conn.execute("SELECT attributes FROM listings WHERE id = ?", (listing_id,)).fetchone()
+    status = _pe.status(_load_attrs(after["attributes"]) or {}).get(target) if after is not None else None
+    label = _ne.TARGET_LABELS.get(target, target)
+    _log(conn, PHOTO_EVENT,
+         f"Listing {listing_id}: undid the rejection of the photos' answer about {label} "
+         f"({_ne.show_value(mine.get('value'), target)}); it is considered again: "
+         f"{_UNREJECT_WORDS.get(status, 'the photos give no answer now')}.",
+         payload={"target": target, "verdict": "clear", "undo_of": at, "value": mine.get("value"),
+                  "status": status, "changes": rep["changes"], "at": now},
+         listing_id=listing_id)
+    out.update(ok=True, reason=None, status=status)
+    return out
+
+
+_UNREJECT_WORDS = {"filled": "used", "corroborated": "used (it matches the description)",
+                   "agrees": "it matches the value already held", "compatible": "compatible with the value held",
+                   "held": "waiting for approval, not used yet",
+                   "disputed": "it disagrees with the description; the field is unknown until one side is approved",
+                   "kept": "another source is kept", "locked": "the field is set by hand"}

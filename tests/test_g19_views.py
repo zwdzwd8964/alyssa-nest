@@ -35,6 +35,7 @@ SECTIONS = {
     "What we know about this unit": BOTH,
     "What the photos actually show": FULL,
     "What each photo shows": FULL,
+    "What the photos answer": FULL,       # G20 (§3.7): the photos' answers and their review
     "The real numbers": BOTH,
     "How this listing changed": FULL,
     "What to know — the good and the bad": BOTH,

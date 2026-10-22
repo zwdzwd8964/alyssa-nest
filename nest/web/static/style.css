@@ -1267,3 +1267,28 @@ td.unk .cval, dd.unk .cval { color: var(--muted); border-bottom: 1px dotted var(
 @media (max-width: 560px) {
   .fact-fix .fix-q { flex-basis: 100%; }
 }
+
+/* ── G20 "What the photos answer" (§3.7): one row per field, the photos each answer rests on ── */
+.photo-answers .pa-head { margin: 0 0 6px; color: var(--muted); font-size: .86rem; overflow-wrap: anywhere; }
+.photo-answers .pa-wait { margin: 0 0 8px; color: #7a5326; font-size: .88rem; }
+.pa-row.pa-rejected .fact-name, .pa-row.pa-rejected .fact-val { color: var(--muted); }
+.pa-row.pa-rejected .pa-thumb { filter: grayscale(1); opacity: .6; }
+.pa-row .pa-conflict { color: #7a5326; }
+.pa-photos { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0 2px; }
+.pa-ph { display: inline-flex; flex-direction: column; align-items: center; gap: 2px; text-decoration: none;
+  color: var(--muted); font-size: .7rem; }
+.pa-thumb { width: 74px; height: 56px; object-fit: cover; border-radius: 7px; background: #f1e9dc;
+  border: 1px solid var(--line); }
+.pa-thumb.sm { width: 40px; height: 30px; vertical-align: middle; border-radius: 5px; }
+.pa-cues { font-style: normal; }
+.pa-dissent { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin: 4px 0 0; font-size: .82rem;
+  color: var(--muted); }
+.pa-against { display: inline-flex; align-items: center; gap: 5px; overflow-wrap: anywhere; }
+.pa-form { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 6px; font-size: .82rem; }
+.pa-form .fix-q { color: var(--muted); margin-right: 2px; }
+.pa-undo { display: inline-block; margin: 6px 10px 0 0; }
+.photo-answers .pa-how { margin-top: 10px; }
+#photo-answers, .pa-row { scroll-margin-top: 150px; }
+@media (max-width: 560px) {
+  .pa-form .fix-q { flex-basis: 100%; }
+}

@@ -5,7 +5,12 @@ tournament finalists coexist without clobbering each other).
 Cache discipline: a result is keyed by (media_id, engine, model) — the image content_hash is a
 preferred but NOT required part of the key, because it is HOST-DEPENDENT (see get_cached).
 Each image is analyzed once per engine+model and a re-run reuses it (cost + determinism).
-Additive + append-only (I6): a re-analysis mints a new row; nothing is trimmed. The listing
+Additive + append-only (I6): a re-analysis mints a new row; nothing is trimmed. One exception, by
+design (G20): a ``raw_only`` row is a placeholder for a FAILED read, not a reading, and a successful
+retry replaces it in place (the cache key is UNIQUE). The failure is never lost: a
+``vision_retry_replaced`` event is appended to ``decision_log`` before the placeholder is replaced. The row
+keeps its id, so a reader that takes "the highest id" across several models or hashes of one photo can
+see an older reading first; readers that need one model's newest reading filter by model. The listing
 profile in attributes is a REBUILDABLE rollup.
 """
 from __future__ import annotations
@@ -44,18 +49,23 @@ def get_cached(conn, media_id, engine, model, content_hash):
     row — the image under a media_id does not change. A forced re-analysis is still available via
     ``use_cache=False``.
     """
-    row = conn.execute(
+    exact = conn.execute(
         "SELECT * FROM media_vision WHERE media_id=? AND engine=? AND model=? AND content_hash=? "
         "ORDER BY id DESC LIMIT 1",
         (media_id, engine, model, content_hash or ""),
     ).fetchone()
-    if row is None:                                  # host-independent fallback (never re-bill)
-        row = conn.execute(
-            "SELECT * FROM media_vision WHERE media_id=? AND engine=? AND model=? "
-            "AND parse_status='analyzed' ORDER BY id DESC LIMIT 1",
-            (media_id, engine, model),
-        ).fetchone()
-    return row_to_result(row) if row else None
+    if exact is not None and exact["parse_status"] == "analyzed":
+        return row_to_result(exact)
+    # host-independent fallback (never re-bill) — an ANALYZED reading under another host's hash wins
+    # over a failed placeholder under this host's hash (G20 review: the placeholder used to hide it)
+    row = conn.execute(
+        "SELECT * FROM media_vision WHERE media_id=? AND engine=? AND model=? "
+        "AND parse_status='analyzed' ORDER BY id DESC LIMIT 1",
+        (media_id, engine, model),
+    ).fetchone()
+    if row is not None:
+        return row_to_result(row)
+    return row_to_result(exact) if exact else None
 
 
 def row_to_result(row):
@@ -84,9 +94,16 @@ def row_to_result(row):
 
 def write_vision(conn, media_id, listing_id, engine, model, content_hash, result, engine_version=""):
     """Persist one per-image VisionResult (idempotent on the cache key). Returns the
-    stored VisionResult (fresh or pre-existing)."""
+    stored VisionResult (fresh or pre-existing).
+
+    A ``raw_only`` row (a failed read) is a placeholder, not a result: the analyzer treats it as a cache
+    miss and retries, so a retry that SUCCEEDS replaces the placeholder in place (the cache key is UNIQUE,
+    so a second row cannot be added). Before G20 the stale placeholder was returned instead and the photo
+    stayed unreadable forever. Nothing is lost (I6): the failed attempt stays in ``decision_log`` as its
+    ``outbound_vision`` event, logged at send time. An analyzed row is never overwritten."""
     existing = get_cached(conn, media_id, engine, model, content_hash)
-    if existing is not None:
+    if existing is not None and (existing.get("parse_status") == "analyzed"
+                                 or result.get("parse_status") != "analyzed"):
         return existing
     now = utcnow_iso()
     # red_flags are stored inside features_json tagged with _red, so one column round-trips both
@@ -94,6 +111,29 @@ def write_vision(conn, media_id, listing_id, engine, model, content_hash, result
     for rf in result.get("red_flags") or []:
         r = dict(rf); r["_red"] = True; merged.append(r)
     appeal = result.get("appeal") or {}
+    placeholder = conn.execute(
+        "SELECT id FROM media_vision WHERE media_id=? AND engine=? AND model=? AND content_hash=? "
+        "AND parse_status='raw_only'", (media_id, engine, model, content_hash or "")).fetchone()
+    if placeholder is not None:
+        # The failure is recorded for good before its placeholder is replaced (I6): the send-time
+        # outbound_vision events look the same for failed and successful calls, so without this event
+        # nothing would show that this photo's first read failed.
+        conn.execute(
+            "INSERT INTO decision_log (event_type, summary, listing_id, payload, created_at) VALUES (?,?,?,?,?)",
+            ("vision_retry_replaced",
+             "A failed photo read (media %s, %s / %s) was retried successfully; the failure placeholder was "
+             "replaced by the reading." % (media_id, engine, model), listing_id,
+             json.dumps({"media_id": media_id, "engine": engine, "model": model,
+                         "media_vision_id": placeholder["id"], "replaced": "raw_only",
+                         "engine_version": engine_version}), now))
+        conn.execute(
+            "UPDATE media_vision SET listing_id=?, room_type=?, caption=?, features_json=?, appeal=?, "
+            "appeal_cues=?, parse_status='analyzed', engine_version=?, analyzed_at=? WHERE id=?",
+            (listing_id, result.get("room_type") or "", result.get("caption") or "",
+             json.dumps(merged, ensure_ascii=False), appeal.get("score"),
+             json.dumps(appeal.get("cues") or [], ensure_ascii=False), engine_version, now, placeholder["id"]))
+        conn.commit()
+        return get_cached(conn, media_id, engine, model, content_hash)
     conn.execute(
         "INSERT INTO media_vision (media_id, listing_id, engine, model, content_hash, room_type, "
         "caption, features_json, appeal, appeal_cues, parse_status, engine_version, analyzed_at, "
@@ -123,22 +163,40 @@ def list_listing_vision(conn, listing_id, engine, model=None):
 def write_listing_profile(conn, listing_id, engine, profile):
     """Write the aggregated visual profile into listings.attributes under
     ``vision_profile.<engine>`` (a rebuildable rollup; namespaced so finalists coexist).
-    Never wired to scoring this gen — it just sits there, inspectable."""
-    row = conn.execute("SELECT attributes FROM listings WHERE id=?", (listing_id,)).fetchone()
-    if row is None:
-        return
+    Never wired to scoring this gen — it just sits there, inspectable.
+
+    Atomic (G20 review): the read-modify-write of the attributes cell runs inside ``BEGIN
+    IMMEDIATE`` (when the connection has no transaction open), so a verdict another connection
+    commits meanwhile — a person's approval, set by hand (I7) — is re-read here, never written over
+    with a stale copy. A cell that does not parse as a JSON object is SKIPPED, never rewritten (the
+    profile is rebuildable; the cell may hold what nothing else can rebuild). Returns True when the
+    profile was written."""
+    own = not conn.in_transaction
+    if own:
+        conn.execute("BEGIN IMMEDIATE")
     try:
-        attrs = json.loads(row["attributes"] or "{}")
-    except (TypeError, ValueError):
-        attrs = {}
-    vp = attrs.get("vision_profile")
-    if not isinstance(vp, dict):
-        vp = {}
-    vp[engine] = profile
-    attrs["vision_profile"] = vp
-    conn.execute("UPDATE listings SET attributes=? WHERE id=?",
-                 (json.dumps(attrs, ensure_ascii=False), listing_id))
-    conn.commit()
+        row = conn.execute("SELECT attributes FROM listings WHERE id=?", (listing_id,)).fetchone()
+        try:
+            attrs = json.loads(row["attributes"] or "{}") if row is not None else None
+        except (TypeError, ValueError):
+            attrs = None
+        if not isinstance(attrs, dict):             # no listing, or an unreadable cell: leave it alone
+            if own:
+                conn.rollback()
+            return False
+        vp = attrs.get("vision_profile")
+        if not isinstance(vp, dict):
+            vp = {}
+        vp[engine] = profile
+        attrs["vision_profile"] = vp
+        conn.execute("UPDATE listings SET attributes=? WHERE id=?",
+                     (json.dumps(attrs, ensure_ascii=False), listing_id))
+        conn.commit()
+        return True
+    except Exception:
+        if own:
+            conn.rollback()
+        raise
 
 
 def coverage(conn):

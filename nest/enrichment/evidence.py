@@ -16,13 +16,16 @@ Nothing here writes, scores or ranks. Labels:
   with the quote trimmed around its cue;
 - the MTA map estimate: "est. from map distance · <station>";
 - a StreetEasy station row (G15.3): the unchanged "est. from station distance";
-- a hand-set value: "set by hand on <date>" (never "you" — the correction route is public).
+- a hand-set value: "set by hand on <date>" (never "you" — the correction route is public);
+  an approved photo answer (G20 D20) is a hand-set value: "set by hand on <date> (from the photos)";
+- the photos (G20): "from photos: <the visual cue>" — what in the photo shows it.
 """
 from __future__ import annotations
 
 from .. import data_foundation as _df
 from ..models import get_field
 from . import note_evidence as _ne
+from . import photo_evidence as _pe
 
 # The stored fields a rule-condition preference reads (deal-breaker evidence and conflicts).
 RULE_FIELDS = {"high_walkup": ("walkup_or_elevator", "floor")}
@@ -33,7 +36,8 @@ STATION_LABEL = "est. from station distance"   # G15.3's exact string, kept (pin
 MAP_LABEL = "est. from map distance"
 
 # kinds of evidence (``evidence(...)["kind"]``)
-TEXT, MAP, STATION, HUMAN = "text", "map", "station", "human"
+TEXT, MAP, STATION, HUMAN, PHOTO = "text", "map", "station", "human", "photo"
+CUE_WIDTH = 60                         # characters of a photo cue shown inline
 
 
 # --------------------------------------------------------------------------- #
@@ -114,7 +118,7 @@ def _date(at) -> str:
 
 def evidence(listing, field):
     """What the CURRENT provenance of ``field`` says, for display, or None:
-    ``{kind: text|map|station|human, source, label, tag, quote, short, cue, inferred,
+    ``{kind: text|map|station|human|photo, source, label, tag, quote, short, cue, inferred,
     estimate, at, method, entry}``. ``label`` is the full phrase (with the quote); ``tag`` the
     short one that does not repeat the quote (chips, Compare). Structured page fields and
     amenity slugs carry no label (they are the listing's own data, shown as before)."""
@@ -141,7 +145,12 @@ def evidence(listing, field):
         return out
     if src == _df.HUMAN_SOURCE:
         day = _date(entry.get("at"))
-        out.update(kind=HUMAN, label=f"set by hand on {day}" if day else "set by hand", tag="set by hand")
+        via = " (from the photos)" if entry.get("via") == _pe.SOURCE else ""
+        out.update(kind=HUMAN, label=(f"set by hand on {day}" if day else "set by hand") + via, tag="set by hand")
+        return out
+    if src == _pe.SOURCE:
+        cue = trim_quote(_pe.entry_cue(entry), width=CUE_WIDTH) or None
+        out.update(kind=PHOTO, cue=cue, label=f"from photos: {cue}" if cue else "from photos", tag="from photos")
         return out
     return None
 
@@ -195,6 +204,8 @@ def reason_tag(listing, field):
     ev = evidence(listing, field)
     if not ev or ev["kind"] == STATION:
         return None
+    if ev["kind"] == PHOTO:
+        return "seen in the photos"
     if ev["kind"] == TEXT:
         entry = ev["entry"]
         if field == "is_rent_stabilized" and entry.get("value") is True:
@@ -239,16 +250,32 @@ def pref_fields(pref) -> tuple:
 # --------------------------------------------------------------------------- #
 def open_conflict(listing, field):
     """The open G18 conflict on ``field`` (the description disagrees with the stored value, or
-    the rule and the AI disagree), or None."""
-    for c in _ne.open_conflicts(getattr(listing, "attributes", None)):
+    the rule and the AI disagree), else the open G20 photo conflict (the photos disagree with the
+    description or with a kept value), or None."""
+    attrs = getattr(listing, "attributes", None)
+    for c in _ne.open_conflicts(attrs):
+        if c.get("target") == field:
+            return c
+    for c in _pe.open_conflicts(attrs):
         if c.get("target") == field:
             return c
     return None
 
 
+def is_photo_conflict(c) -> bool:
+    return isinstance(c, dict) and c.get("kind") in _pe.CONFLICT_KINDS and "photos" in c
+
+
+def conflict_message(c: dict) -> str:
+    """The sentence a disputed chip shows, for a G18 or a G20 conflict."""
+    return _pe.conflict_message(c) if is_photo_conflict(c) else _ne.conflict_message(c)
+
+
 def disputed_note(c: dict) -> str:
     """A conflict as a breakdown-line suffix: "disputed: the listing text says none; we kept
-    in building (from the amenity list)"."""
+    in building (from the amenity list)" — or the photos' twin (G20)."""
+    if is_photo_conflict(c):
+        return _pe.disputed_note(c)
     if c.get("kind") == "reading":
         return f"disputed: the description is ambiguous ({c.get('reason') or 'the readings disagree'})"
     t = c.get("target")

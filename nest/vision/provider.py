@@ -96,14 +96,22 @@ class OpenAIVisionProvider:
         return get_secret(VISION_KEY, s) is not None
 
     def complete_vision(self, repo, purpose, image_paths, system, user_text,
-                        schema=None, listing_id=None, media_id=None):
+                        schema=None, listing_id=None, media_id=None, image_labels=None):
         """Send one or more LOCAL images + a prompt to GPT-5 vision and return the
         parsed JSON dict (or None on degrade/error). Logs the attempt AT SEND TIME (I3).
 
         ``image_paths`` is a list of local file paths (the engine decides how many —
-        single-image or whole-listing). Never raises."""
-        paths = [p for p in (image_paths or []) if p]
+        single-image or whole-listing). ``image_labels`` (optional, G20) is one text label per
+        image, sent immediately before it (e.g. ``"PHOTO 3"``), so a multi-image prompt can refer to
+        each image by a label the model actually sees. Never raises."""
+        labels = list(image_labels or [])
+        pairs = [(p, labels[i] if i < len(labels) else None)
+                 for i, p in enumerate(image_paths or []) if p]
+        paths = [p for p, _ in pairs]
         n_url = sum(1 for p in paths if _is_url(p))
+        key = get_secret(VISION_KEY, self._settings)
+        if not key or not paths:
+            return None                                 # nothing leaves the machine, so nothing is logged
         if repo is not None:
             repo.log_decision(DecisionLog(              # AT SEND TIME (before the request)
                 event_type="outbound_vision",
@@ -115,14 +123,13 @@ class OpenAIVisionProvider:
                          "listing_id": listing_id, "media_id": media_id, "images": len(paths),
                          "images_local": len(paths) - n_url, "images_url": n_url},
             ))
-        key = get_secret(VISION_KEY, self._settings)
-        if not key or not paths:
-            return None
         try:
             from openai import OpenAI
 
             content = [{"type": "text", "text": user_text}]
-            for p in paths:
+            for p, label in pairs:
+                if label:
+                    content.append({"type": "text", "text": label})
                 content.append({"type": "image_url", "image_url": {"url": _image_content_url(p)}})
             messages = []
             if system:
@@ -147,21 +154,23 @@ class OpenAIVisionProvider:
         except Exception:
             return None                                 # the attempt was logged; caller degrades
 
-    def complete_text(self, repo, purpose, system, user_text, listing_id=None, media_id=None):
+    def complete_text(self, repo, purpose, system, user_text, listing_id=None, media_id=None,
+                      step="vision-caption"):
         """A TEXT-ONLY completion (no image leaves the machine) — used for the image-blind
         caption graft (render prose from the surviving features so it cannot outrun the
-        evidence). Logged as an outbound_vision call with images=0. Returns text or None."""
+        evidence) and, under its own ``step`` (G20), for the Ledger entrant's text reading.
+        Logged as an outbound_vision call with images=0. Returns text or None."""
+        key = get_secret(VISION_KEY, self._settings)
+        if not key or not (user_text or "").strip():
+            return None                                 # nothing leaves the machine, so nothing is logged
         if repo is not None:
             repo.log_decision(DecisionLog(
                 event_type="outbound_vision",
-                summary=f"Text-only vision-caption render ({self.model}) for {purpose} (no image sent).",
+                summary=f"Text-only call ({self.model}, {step}) for {purpose} (no image sent).",
                 listing_id=listing_id,
-                payload={"provider": "openai", "model": self.model, "purpose": purpose,
+                payload={"provider": "openai", "model": self.model, "purpose": purpose, "step": step,
                          "listing_id": listing_id, "media_id": media_id, "images": 0},
             ))
-        key = get_secret(VISION_KEY, self._settings)
-        if not key or not (user_text or "").strip():
-            return None
         try:
             from openai import OpenAI
 
@@ -171,7 +180,7 @@ class OpenAIVisionProvider:
             messages.append({"role": "user", "content": user_text})
             client = OpenAI(api_key=key, timeout=120.0, max_retries=1)   # bounded (freeze fix)
             resp = client.chat.completions.create(model=self.model, messages=messages)
-            _record_openai_usage(repo, "vision-caption", self.model, resp, purpose, listing_id, 0, self._settings)
+            _record_openai_usage(repo, step, self.model, resp, purpose, listing_id, 0, self._settings)
             return (resp.choices[0].message.content or "").strip() or None
         except Exception:
             return None

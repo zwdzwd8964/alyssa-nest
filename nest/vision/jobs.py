@@ -48,6 +48,21 @@ def stop():
         return False
 
 
+def note(text, error=None):
+    """G20: attach a short summary of what the RUNNING job did (``status()`` carries it as ``note``),
+    e.g. "3 listings applied, 1 field changed". A run that catches its own per-unit failures (so
+    nothing escapes ``run``) passes ``error`` — how many units failed and the first message — and the
+    job then ends ``done with errors`` (or ``stopped``) with that text as its ``error``, never a clean
+    ``done``. Ignored when no job runs. Returns True when attached."""
+    with _lock:
+        if _job and _job["status"] == "running":
+            _job["note"] = str(text or "")[:400] or None
+            if error:
+                _job["error"] = str(error)[:240]
+            return True
+        return False
+
+
 def new_pass(total):
     """Re-baseline the running job's progress: done -> 0, total -> ``total``.
 
@@ -65,7 +80,10 @@ def start(kind, label, total, run):
     """Run ``run(cancel, bump)`` in a daemon thread IF no job is running.
 
     ``run`` does the work, checking ``cancel.is_set()`` between units and calling
-    ``bump(n=1)`` to advance progress. Returns ``(True, snapshot)`` or ``(False, 'busy')``.
+    ``bump(n=1)`` to advance progress (and, optionally, ``note(...)`` to leave a summary). Returns
+    ``(True, snapshot)`` or ``(False, 'busy')``. Terminal statuses: ``done``, ``done with errors``
+    (``run`` returned after reporting failures through ``note``), ``stopped`` and ``error`` (an
+    exception escaped ``run``).
     """
     global _job
     # G17: the job keeps the database it started on, even if the active one changes; and a
@@ -84,7 +102,7 @@ def start(kind, label, total, run):
                 return False, "busy"
             cancel = threading.Event()
             job = {"kind": kind, "label": label, "total": int(total or 0), "done": 0,
-                   "status": "running", "error": None, "started": time.time(),
+                   "status": "running", "error": None, "note": None, "started": time.time(),
                    "ended": None, "cancel": cancel, "dataset": db_label}
             _job = job                  # captured below so a later job can't be clobbered
 
@@ -98,7 +116,9 @@ def start(kind, label, total, run):
         try:
             with db.pinned(db_path):
                 run(cancel, bump)
-            fin = "stopped" if cancel.is_set() else "done"
+            with _lock:                 # a run that reported failures through note() is not a clean 'done'
+                partial = bool(job["error"])
+            fin = "stopped" if cancel.is_set() else ("done with errors" if partial else "done")
         except Exception as exc:        # surface any failure to the Lab, never crash the thread
             with _lock:
                 job["error"] = str(exc)[:240]

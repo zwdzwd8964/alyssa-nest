@@ -284,13 +284,20 @@ class AtlasVisionEngine(VisionEngine):
                       '"confidence","cue"}]}], "conflicts":[str]}. Cover all photos by index.')
         batch = provider.complete_vision(repo, f"vision:{self.name}:council", paths,
                                          _ATLAS_SYS, atlas_user, None,
-                                         listing_id=idx_media[0].get("listing_id"))
+                                         listing_id=idx_media[0].get("listing_id"),
+                                         # the prompt says each image is preceded by its index: send it
+                                         image_labels=[f"PHOTO {i}" for i in range(len(paths))])
         photos = (batch.get("photos") if isinstance(batch, dict) else None) or []
         by_index = {p.get("photo_index"): p for p in photos if isinstance(p, dict)}
 
         results = []
         for i, m in enumerate(idx_media):
-            p = by_index.get(i) or {}
+            p = by_index.get(i)
+            if not isinstance(p, dict):
+                # the council never read this photo (a failed or partial reply): an honest raw_only, retried
+                # later — never an empty reading dressed up by a billed image-blind caption (G20 review)
+                results.append(normalize_result(None, m.get("id")))
+                continue
             room = _norm_room(p.get("room_type"))
             feats = [_feat(f.get("name"), f.get("value"), f.get("basis"), f.get("confidence"), f.get("cue"))
                      for f in (p.get("features") or []) if isinstance(f, dict) and f.get("name")]

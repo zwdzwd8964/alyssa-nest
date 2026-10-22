@@ -41,10 +41,15 @@ STATUS_WORDS = {
     "locked": "set by hand — the description is not used",
     "no_rent": "stated in months; no rent known to turn it into dollars",
     "untyped": "could not be used",
+    # G20 (D6): the photos and the description disagree; neither is used until one side is approved
+    "disputed": "not used — the photos say otherwise; the field is unknown until you approve one side "
+                "(see 'What the photos answer')",
+    "photos": "not used — the photos hold this field (see 'What the photos answer')",
 }
 SUGGESTION_FROM = {"amenities": "the amenity list", "transit_proximity": "StreetEasy's station list",
                    "detail page": "a detail-page capture", "page capture": "a page capture",
-                   "listing_text": "the description", "mta_stations": "the map estimate"}
+                   "listing_text": "the description", "mta_stations": "the map estimate",
+                   "photos": "the photos"}
 DISPLAY_NAMES = {"below_grade": "Floor", "rent_stabilized_building": "Building",
                  "monthly_utility_fee": "Monthly utility fee"}
 VERDICT_WORDS = {"confirm": "confirmed", "wrong": "corrected", "unknown": "marked unknown"}

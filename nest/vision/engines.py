@@ -43,7 +43,15 @@ def get_vision_engine(name):
 
 
 def available_vision_engines():
-    return sorted(_ENGINES.keys())
+    """The G10-contract engines the Vision Lab lists, analyzes with "all engines" and measures. The G20
+    questionnaire entrants are left out: they are scored by their own gold set, and an "all engines"
+    click must not spend on them unasked (I3). They run by name (``questionnaire_engines``)."""
+    return sorted(n for n, e in _ENGINES.items() if getattr(e, "contract", "") != "questionnaire")
+
+
+def questionnaire_engines():
+    """The G20 tournament entrants (the shared questionnaire contract), by name."""
+    return sorted(n for n, e in _ENGINES.items() if getattr(e, "contract", "") == "questionnaire")
 
 
 def _resolve_path(local_path):
@@ -108,6 +116,11 @@ class VisionEngine:
             schema=VISION_SCHEMA, listing_id=media.get("listing_id"), media_id=media.get("id"))
         return normalize_result(raw, media.get("id"))
 
+    def rollup(self, per_image):
+        """The listing-level profile of this engine's per-image results. The G10 engines roll up into
+        the room-coverage profile; the G20 questionnaire engines override it with field proposals."""
+        return aggregate(per_image)
+
 
 @register
 class BaselineVisionEngine(VisionEngine):
@@ -161,6 +174,10 @@ def mine_library(repo, engine_name, model, k=8, cancel=None, progress=None, opts
 
     ``new_pass(total)`` (optional) re-baselines the progress bar each pass, because the scope grows
     as captures land.
+
+    A pass that makes calls but stores no NEW analyzed reading also ends the run (G20 review): a photo
+    that fails every time (a dead CDN url, a rejected image) is retried each pass as a cache miss, so
+    "no calls" alone never arrived and the mine billed that photo forever.
     """
     done = 0
     while True:
@@ -177,21 +194,24 @@ def mine_library(repo, engine_name, model, k=8, cancel=None, progress=None, opts
         if new_pass is not None:
             new_pass(survivors)                      # progress is per-pass, not cumulative
 
-        calls = 0
+        calls = fresh = 0
         for lid in listing_ids:
             if cancel is not None and cancel.is_set():
                 return done
             res = analyze_listing(repo, lid, engine_name=engine_name, model=model, prefilter_k=k,
-                                  prefilter_opts=opts, cancel=cancel, progress=progress)
-            calls += (res or {}).get("calls_made", 0)
+                                  prefilter_opts=opts, cancel=cancel, progress=progress) or {}
+            calls += res.get("calls_made", 0)
+            fresh += res.get("fresh_analyzed", res.get("calls_made", 0))
             done += 1
 
         if calls == 0:                               # drained + nothing new landed -> finished
             return done
+        if fresh == 0:                               # only failures were retried -> stop, do not loop
+            return done
 
 
 def analyze_listing(repo, listing_id, engine_name=None, model=None, use_cache=True, limit=None,
-                    cancel=None, progress=None, prefilter_k=None, prefilter_opts=None):
+                    cancel=None, progress=None, prefilter_k=None, prefilter_opts=None, media_ids=None):
     """Analyze a listing's gallery photos with one engine (cache-first) and roll the
     per-image results into a listing visual profile. Returns
     ``{per_image, profile, calls_made, cached}``. Degrades to a no-op result set when
@@ -200,7 +220,11 @@ def analyze_listing(repo, listing_id, engine_name=None, model=None, use_cache=Tr
     ``cancel`` (a threading.Event) stops the run BETWEEN photos; ``progress`` (a
     ``bump(n)`` callable) advances the Lab progress bar — so a long run stays background,
     cancellable, and observable (G10 freeze fix). Cancelled-before photos are left
-    un-analyzed (never cached as a stub), so a later run finishes them."""
+    un-analyzed (never cached as a stub), so a later run finishes them.
+
+    ``media_ids`` (G20: the snapshot a confirmed paid read was confirmed for) is an allowlist of
+    the gallery photos that may be SENT: a photo outside it is never read here (it waits for a later
+    run), while a cached reading of it still counts at $0. None (the default) = every photo."""
     settings = repo.get_settings()
     engine = get_vision_engine(engine_name or DEFAULT_ENGINE)
     model = model or settings.get("vision_model") or DEFAULT_MODEL
@@ -238,9 +262,13 @@ def analyze_listing(repo, listing_id, engine_name=None, model=None, use_cache=Tr
             return c if (c and c.get("parse_status") == "analyzed") else None
 
         todo = [m for m in media if not _hit(m["id"])]
+        n_cached = len(media) - len(todo)
+        if media_ids is not None:                # G20: never send a photo the run was not confirmed for
+            allow = set(media_ids)
+            todo = [m for m in todo if m["id"] in allow]
         calls = 0
-        if progress is not None and (len(media) - len(todo)):
-            progress(len(media) - len(todo))     # count already-cached photos toward the bar
+        if progress is not None and n_cached:
+            progress(n_cached)                   # count already-cached photos toward the bar
 
         fresh, attempted = {}, set()
         if todo and engine.per_listing:
@@ -263,7 +291,7 @@ def analyze_listing(repo, listing_id, engine_name=None, model=None, use_cache=Tr
                 if progress is not None:
                     progress(1)
 
-        per_image = []
+        per_image, fresh_analyzed = [], 0
         for m in media:
             res = _hit(m["id"])
             if res is None:
@@ -273,9 +301,10 @@ def analyze_listing(repo, listing_id, engine_name=None, model=None, use_cache=Tr
                                              "features": [], "red_flags": [], "room_type": "", "caption": ""}
                 res = store.write_vision(conn, m["id"], listing_id, engine.name, model,
                                          hashes[m["id"]], res, engine_version=engine.version) or res
+                fresh_analyzed += res.get("parse_status") == "analyzed"
             per_image.append(res)
 
-        profile = aggregate(per_image)
+        profile = engine.rollup(per_image)
         # G12: honest "analyzed K of N" — a pre-filtered (thin) analysis is visible, and
         # every skip is recorded with its reason so "analyze remaining" can recover it.
         profile["analyzed_of_total"] = {"analyzed": len(per_image), "total": n_total,
@@ -283,7 +312,8 @@ def analyze_listing(repo, listing_id, engine_name=None, model=None, use_cache=Tr
         if per_image:
             store.write_listing_profile(conn, listing_id, engine.name, profile)
         return {"per_image": per_image, "profile": profile, "calls_made": calls,
-                "cached": len(media) - len(todo), "engine": engine.name, "model": model}
+                "cached": n_cached, "fresh_analyzed": fresh_analyzed,
+                "engine": engine.name, "model": model}
     finally:
         conn.close()
 
@@ -329,3 +359,4 @@ def aggregate(per_image):
 
 # Register the tournament finalists (imported last so the registry + base class exist).
 from . import finalists  # noqa: E402,F401
+from . import qa_engines  # noqa: E402,F401  (G20: the five questionnaire sub-methods)

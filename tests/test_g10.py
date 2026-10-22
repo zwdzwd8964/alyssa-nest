@@ -40,7 +40,7 @@ class FakeVisionProvider:
         return True
 
     def complete_vision(self, repo, purpose, image_paths, system, user_text, schema=None,
-                        listing_id=None, media_id=None):
+                        listing_id=None, media_id=None, image_labels=None):
         self.calls += 1
         if repo is not None:
             from nest.models import DecisionLog

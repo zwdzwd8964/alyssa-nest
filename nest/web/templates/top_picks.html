@@ -91,7 +91,7 @@
       {% if p.chips %}
       <div class="chiprow">
         {% for c in p.chips.values() %}
-        <a class="chip3 is-{{ c.state }}" href="/listings/{{ l.id }}{{ '#complete' if c.state in ['unknown','unclear','likely'] else ('#facts' if c.state == 'disputed' else '') }}" title="{{ c.label }}{% if c.source %} — {{ c.source }}{% endif %}"><span class="cg" aria-hidden="true"></span><span class="cl">{{ c.name }}</span></a>
+        <a class="chip3 is-{{ c.state }}" href="/listings/{{ l.id }}{{ '#complete' if c.state in ['unknown','unclear','likely'] else ((('#pa-' ~ c.field) if c.dispute_from == 'photos' else '#facts') if c.state == 'disputed' else '') }}" title="{{ c.label }}{% if c.source %} — {{ c.source }}{% endif %}"><span class="cg" aria-hidden="true"></span><span class="cl">{{ c.name }}</span></a>
         {% endfor %}
       </div>
       {% endif %}

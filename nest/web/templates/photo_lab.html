@@ -1,0 +1,757 @@
+{% extends "base.html" %}
+{% block title %}Photo lab{% endblock %}
+{% block content %}
+{# G20 — the photo labeling lab (temporary, maker-only; nest/vision/label_lab.py). The Human labels each
+   photo against the survivor's pre-analysis; every save appends a line in the lab directory. No provider
+   call, no database write. D25: every interface string below is the English original and goes through
+   t() / tp() (the local translation file in the lab directory, side by side by default); the stored
+   codes, the AI's own words and the Human's free text are never translated. #}
+<style>
+ .lab-top{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;margin:4px 0 12px}
+ .lab-top .sp{flex:1}
+ .lab-toast{padding:8px 12px;border-radius:9px;background:#edf6ea;border:1px solid #cfe3c8;margin:0 0 10px;font-size:.9rem}
+ .lab-toast.err{background:#fbecea;border-color:#efc9c3}
+ .lab-wide{width:min(1560px,96vw);position:relative;left:50%;transform:translateX(-50%)}
+ .lab-grid{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:20px;align-items:start}
+ @media (max-width:900px){.lab-grid{grid-template-columns:1fr}.lab-wide{width:auto;left:0;transform:none}}
+ .lab-photo{position:sticky;top:8px}
+ @media (max-width:900px){.lab-photo{position:static}}
+ .lab-photo img{width:100%;max-height:70vh;object-fit:contain;background:#111;border-radius:12px;display:block}
+ .lab-ctx{font-size:.88rem;color:var(--muted,#6b6257);margin:8px 0}
+ .lab-strip{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 10px}
+ .lab-strip a{display:block;border:2px solid transparent;border-radius:7px;overflow:hidden;line-height:0}
+ .lab-strip a.cur{border-color:#b5652b}
+ .lab-strip img{width:76px;height:58px;object-fit:cover}
+ .lab-form fieldset{border:1px solid var(--line,#e6ddd0);border-radius:12px;padding:10px 12px;margin:0 0 12px}
+ .lab-form legend{font-weight:600;padding:0 6px}
+ .opts{display:flex;flex-wrap:wrap;gap:6px 8px;margin:4px 0}
+ .lab-form .opt{display:inline-flex;flex-direction:row;flex-wrap:nowrap;align-items:center;gap:5px;border:1px solid var(--line,#e6ddd0);border-radius:999px;padding:3px 10px;cursor:pointer;font-size:.88rem;background:#fff;width:auto;margin:0}
+ .lab-form .opt input{margin:0;width:auto;flex:none}
+ .lab-form .opt.ai{border-color:#b5652b;box-shadow:inset 0 0 0 1px #b5652b}
+ .lab-form .opt .h{color:var(--muted,#6b6257);font-size:.78rem}
+ .aibox{font-size:.82rem;color:#5b4a36;background:#fbf4ea;border-radius:8px;padding:5px 8px;margin:4px 0}
+ .aibox b{color:#8a4b1f}
+ .aiwords{font-style:italic}
+ .qrow{border-top:1px dashed var(--line,#e6ddd0);padding:8px 0 4px}
+ .qrow:first-child{border-top:0}
+ .qtitle{font-weight:600;font-size:.92rem}
+ .qrow .b-chg,.qrow .b-open{display:none;font-weight:500;font-size:.8rem;margin-left:6px}
+ .qrow.changed .b-chg{display:inline;color:#b5652b}
+ .qrow.unanswered .b-open{display:inline;color:#9a3025}
+ .formmsg{color:#9a3025;font-weight:600;font-size:.9rem;margin:0 0 6px}
+ .note{width:100%;min-height:34px;font:inherit;font-size:.86rem;margin-top:4px;border:1px solid var(--line,#e6ddd0);border-radius:8px;padding:5px 7px;box-sizing:border-box}
+ textarea.desc{min-height:96px}
+ .lab-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center;position:sticky;bottom:0;background:var(--bg,#fffaf3);padding:8px 0}
+ .kbd{font-size:.75rem;color:var(--muted,#6b6257)}
+ .lab-tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:10px}
+ .lab-tile{display:block;text-decoration:none;color:inherit;font-size:.78rem}
+ .lab-tile img{width:100%;height:96px;object-fit:cover;border-radius:9px;display:block;background:#eee}
+ .st{display:inline-block;padding:1px 7px;border-radius:999px;font-size:.72rem;margin-top:3px}
+ .st.todo{background:#f1ebe2} .st.done{background:#e3f0de} .st.chg{background:#fbe3cf}
+ .bar{height:8px;background:#efe7db;border-radius:5px;overflow:hidden;width:220px;display:inline-block;vertical-align:middle}
+ .bar i{display:block;height:8px;background:#7a6a4f}
+ table.agree td,table.agree th{padding:4px 8px;font-size:.86rem;text-align:left;vertical-align:top}
+ details.small{font-size:.85rem;margin:6px 0}
+ .muted{color:var(--muted,#6b6257)}
+ .te{color:var(--muted,#6b6257);font-size:.86em;font-weight:400;margin-left:.35em}
+ .btn .te,.lab-toast .te,legend .te{color:inherit;opacity:.8}
+ .langs{font-size:.85rem}
+ .langs a.on{font-weight:700;text-decoration:none;color:inherit}
+ table.strings td{padding:3px 8px;font-size:.86rem;vertical-align:top;border-top:1px solid var(--line,#e6ddd0)}
+ .claudebox{font-size:.86rem;background:#f3f0fa;border:1px solid #ddd5ef;border-radius:9px;padding:7px 10px;margin:4px 0 6px}
+ .claudebox b{color:#4b3a7a}
+ .claudebox .when{color:var(--muted,#6b6257);font-size:.78rem}
+ .jrow{border-top:1px dashed var(--line,#e6ddd0);padding:6px 0}
+ .jrow:first-child{border-top:0}
+ .jname{font-weight:600;font-size:.9rem}
+ .jname .prop{font-weight:400;font-size:.76rem;color:#7a5326;margin-left:6px}
+ .anchors{font-size:.74rem;color:var(--muted,#6b6257);margin:2px 0}
+ .chint{font-size:.78rem;color:#4b3a7a;margin:2px 0}
+ .area-in{width:5.5em}
+ .panelrow{border:1px solid var(--line,#e6ddd0);border-radius:9px;padding:6px 8px;margin:6px 0}
+ .panelrow input,.panelrow select{font-size:.85rem}
+ .cols{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+ @media (max-width:900px){.cols{grid-template-columns:1fr}}
+ .sumbox{font-size:.86rem;background:#f3f0fa;border:1px solid #ddd5ef;border-radius:10px;padding:8px 10px;margin:8px 0}
+ table.strings td.miss{color:#9a3025}
+ .blindcol{border:1px solid #d6cdea;border-radius:12px;padding:8px 12px;background:#fbfaff}
+ .blindcol h4{margin:2px 0 6px}
+ .blindcol table.agree td{font-size:.82rem}
+ .blindvote{margin-top:10px}
+</style>
+
+<div class="page-head">
+  <h1>{{ t("Photo lab") }} <small>&mdash; {{ t("label photos; the photo reader learns from your labels") }}</small></h1>
+  {% if has_locale %}
+  <p class="langs">{{ t("Language") }}:
+    <a href="#" data-lang="both" class="{{ 'on' if lang_mode == 'both' }}">{{ t("Side by side") }}</a> &middot;
+    <a href="#" data-lang="{{ locale_lang }}" class="{{ 'on' if lang_mode == locale_lang }}">{{ t("Chinese") }}</a> &middot;
+    <a href="#" data-lang="en" class="{{ 'on' if lang_mode == 'en' }}">{{ t("English") }}</a>
+    &nbsp;<a href="/develop/photo-lab/strings">{{ t("Review the translations") }}</a></p>
+  <script>
+  (function () {
+    var links = document.querySelectorAll('.langs a[data-lang]');
+    for (var i = 0; i < links.length; i++) {
+      links[i].addEventListener('click', function (e) {
+        e.preventDefault();
+        document.cookie = '{{ lang_cookie }}=' + this.getAttribute('data-lang') + '; path=/develop/photo-lab; max-age=31536000; samesite=lax';
+        location.reload();
+      });
+    }
+  })();
+  </script>
+  {% endif %}
+</div>
+
+{% if not lab %}
+<section class="panel">
+  <p>{{ t("The lab is not set up on this instance. It runs as its own local instance with NEST_PHOTO_LAB_DIR pointing at a lab directory (built by scripts/g20_label_lab.py).") }}</p>
+</section>
+
+{% elif mode == 'strings' %}
+<section class="panel">
+  <h3>{{ t("Every interface string and its translation") }}</h3>
+  <p class="muted">{{ t("The translations live in a local file in the lab directory, never in the code. The codes you pick are saved as they are; the AI's words and your own notes are never translated.") }}
+    {{ tf("%(n)s string(s), %(m)s without a translation.", n=strings|length, m=strings|selectattr('missing')|list|length) }}</p>
+  <table class="strings">
+    <tr><th>{{ t("Key") }}</th><th>English</th><th>{{ t("Translation") }}</th></tr>
+    {% for s in strings %}
+    <tr><td class="muted">{{ s.key }}</td><td>{{ s.en }}</td><td class="{{ 'miss' if s.missing }}">{{ s.tr or t("(missing: English is shown)") }}</td></tr>
+    {% endfor %}
+  </table>
+  <p><a href="/develop/photo-lab">{{ t("Back to the lab") }}</a></p>
+</section>
+
+{% elif mode == 'index' %}
+<section class="panel">
+  <h3>{{ t("Batches") }}</h3>
+  {% for b in batches %}
+  <p><b>{{ b.batch }}</b> &nbsp;<span class="bar"><i style="width:{{ (100 * b.labeled / b.total)|round|int if b.total else 0 }}%"></i></span>
+     &nbsp;{{ tf("%(done)s of %(total)s labeled", done=b.labeled, total=b.total) }}{% if b.labeled %} &middot; {{ tf("%(n)s differ from the AI", n=b.changed) }}{% endif %}
+     &nbsp;<a href="/develop/photo-lab?batch={{ b.batch }}">{{ t("show") }}</a></p>
+  {% else %}<p class="muted">{{ t("No manifest in the lab directory yet.") }}</p>{% endfor %}
+  {% if unreadable %}<p class="lab-toast err">{{ tf("%(n)s line(s) of the labels file could not be read and are not counted (the file is append-only; tell the maker).", n=unreadable) }}</p>{% endif %}
+  <p>{% if first %}<a class="btn" href="/develop/photo-lab/item?key={{ first|urlencode }}&amp;batch={{ batch|urlencode }}">{{ t("Label the next unlabeled photo") }}</a>{% else %}<span class="muted">{{ t("Every photo here is labeled.") }}</span>{% endif %}
+     &nbsp;<a href="/develop/photo-lab/agreement">{{ t("How the AI agrees with you") }}</a>
+     &nbsp;&middot;&nbsp;<a href="/develop/photo-lab/export">{{ t("Download all labels (JSON)") }}</a></p>
+  <p class="muted">{{ t("Show") }}: <a href="/develop/photo-lab?batch={{ batch|urlencode }}">{{ t("all") }}</a> &middot;
+     <a href="/develop/photo-lab?batch={{ batch|urlencode }}&amp;show=todo">{{ t("not labeled") }}</a> &middot;
+     <a href="/develop/photo-lab?batch={{ batch|urlencode }}&amp;show=changed">{{ t("labeled differently from the AI") }}</a></p>
+</section>
+<section class="panel">
+  <div class="lab-tiles">
+  {% for it in items %}
+    {% set rec = labels.get(it.key) %}
+    {% set chg = differs.get(it.key) %}
+    <a class="lab-tile" href="/develop/photo-lab/item?key={{ it.key|urlencode }}&amp;batch={{ batch|urlencode }}">
+      <img src="/develop/photo-lab/image?key={{ it.key|urlencode }}" loading="lazy" alt="m{{ it.media_id }}">
+      #{{ it.listing_id }} &middot; m{{ it.media_id }}<br>
+      {% if not rec %}<span class="st todo">{{ t("not labeled") }}</span>{% elif chg %}<span class="st chg">{{ t("differs from AI") }}</span>{% else %}<span class="st done">{{ t("agrees with AI") }}</span>{% endif %}
+    </a>
+  {% endfor %}
+  </div>
+</section>
+
+{% elif mode == 'agreement' %}
+{% if deep %}
+<section class="panel" id="blind">
+  <h3>{{ t("The two new readers (blind)") }}</h3>
+  <p class="muted">{{ tf("%(n)s photo(s) read; you voted blind on %(v)s.", n=deep.photos, v=deep.tally.n) }}
+    {{ tf("Both good: %(g)s; both poor: %(p)s.", g=deep.tally.both_good, p=deep.tally.both_poor) }}
+    {% if deep.tally.hidden %}{{ tf("%(n)s decided vote(s) wait for the reveal.", n=deep.tally.hidden) }}{% endif %}
+    {% if deep.tally.sighted %}{{ tf("%(n)s vote(s) cast after the reveal are kept apart.", n=deep.tally.sighted) }}{% endif %}
+    {% if deep.tally.stale %}{{ tf("%(n)s vote(s) judged an earlier reading and are not counted.", n=deep.tally.stale) }}{% endif %}</p>
+  {% if deep.revealed %}
+  <p class="muted">{{ t("Agreement with your labels counts only what you set yourself, in labels saved before the reading; pre-filled values you saved unchanged are counted apart, as agreement with an earlier reader.") }}
+    {% if deep.truth_hidden %}{{ tf("%(n)s labeled photo(s) with hidden sides are left out until you reveal them.", n=deep.truth_hidden) }}{% endif %}
+    {% if deep.truth_not_compared %}{{ tf("%(n)s labeled photo(s) not compared: only one model finished them.", n=deep.truth_not_compared) }}{% endif %}
+    {% if deep.truth_over_prefill %}{{ tf("%(n)s labeled photo(s) left out: you labeled them over one model's own pre-fill, so the fields you changed are exactly where that model was wrong, a comparison biased against it.", n=deep.truth_over_prefill) }}{% endif %}
+    {% if deep.tally.incomplete %}{{ tf("%(n)s vote(s) on a reading that did not finish are not counted.", n=deep.tally.incomplete) }}{% endif %}</p>
+  <table class="agree"><tr><th>{{ t("Model") }}</th><th>{{ t("Won") }}</th><th>{{ t("Lost") }}</th><th>{{ t("Your labels compared") }}</th><th>{{ t("Class") }}</th><th>{{ t("Rooms") }}</th><th>{{ t("Answers") }}</th><th>{{ t("Pre-fill you kept (class / rooms / answers)") }}</th></tr>
+    {% for m in (deep.tally.models.keys()|list + deep.truth.keys()|list)|unique|sort %}{% set w = deep.tally.models.get(m) or {} %}{% set tr = deep.truth.get(m) %}
+    <tr><td>{{ m }}</td><td>{{ w.won or 0 }}</td><td>{{ w.lost or 0 }}</td><td>{{ tr.photos if tr else 0 }}</td>
+      {% for f in ['class', 'rooms', 'answers'] %}<td>{% if tr and tr.mine[f][1] %}{{ tr.mine[f][0] }}/{{ tr.mine[f][1] }}{% else %}&ndash;{% endif %}</td>{% endfor %}
+      <td class="muted">{% if tr %}{% for f in ['class', 'rooms', 'answers'] %}{{ tr.kept[f][0] }}/{{ tr.kept[f][1] }}{% if not loop.last %} &middot; {% endif %}{% endfor %}{% endif %}</td></tr>{% endfor %}
+  </table>
+  {% endif %}
+  {% if deep.hidden %}
+  <p>{{ tf("%(n)s photo(s) still show hidden sides. Reveal only when you are done voting on them: after that they show the model's name. Readings written later are blind again.", n=deep.hidden) }}</p>
+  <form method="post" action="/develop/photo-lab/reveal" onsubmit="return confirm(this.dataset.ask)" data-ask="{{ tp("Reveal which model is A and which is B?") }}">
+    <button class="btn ghost" type="submit">{{ t("Reveal the models") }}</button></form>
+  {% endif %}
+  <h3>{{ t("Spending (estimate)") }}</h3>
+  <table class="agree">{% for run, by in deep.spend|dictsort %}{% for m, v in by|dictsort %}<tr><td>{{ run }}</td><td>{{ m }}</td><td>${{ '%.2f'|format(v.known) }}</td><td class="muted">{% if v.unknown_max %}{{ tf("+ up to $%(usd)s for calls whose cost is unknown", usd='%.2f'|format(v.unknown_max)) }}{% endif %}</td></tr>{% endfor %}{% endfor %}</table>
+</section>
+{% endif %}
+{% if vs_claude and vs_claude.n %}
+<section class="panel">
+  <h3>{{ t("How you corrected Claude's labels") }}</h3>
+  <p class="muted">{{ tf("%(n)s photo(s) saved over a Claude label.", n=vs_claude.n) }}
+    {% if vs_claude.area[1] %}{{ tf("Area ranges overlapped on %(k)s of %(n)s.", k=vs_claude.area[0], n=vs_claude.area[1]) }}{% endif %}</p>
+  <table class="agree">
+    <tr><th>{{ t("What you changed") }}</th><th>{{ t("Photos") }}</th></tr>
+    {% for f, n in vs_claude.fields|dictsort(by='value', reverse=true) %}<tr><td>{{ f }}</td><td>{{ n }}</td></tr>{% endfor %}
+  </table>
+  <table class="agree">
+    <tr><th>{{ t("Score") }}</th><th>{{ t("Mean gap (points)") }}</th><th>{{ t("Photos") }}</th></tr>
+    {% for dim, g in vs_claude.score_gap|dictsort %}<tr><td>{{ tcode("dim:" + dim) }}</td><td>{{ g[0] }}</td><td>{{ g[1] }}</td></tr>{% endfor %}
+  </table>
+  <h3>{{ t("Descriptions side by side") }}</h3>
+  <table class="agree">
+    <tr><th></th><th>{{ t("Claude") }}</th><th>{{ t("You") }}</th></tr>
+    {% for r in vs_claude.rows %}
+    <tr><td><a href="/develop/photo-lab/item?key={{ r.key|urlencode }}">m{{ r.media_id }}</a><br><span class="muted">{{ (r.diff or [])|join(', ') }}</span></td>
+        <td>{% if lang_mode != 'en' and r.claude_description_zh %}{{ r.claude_description_zh }}{% else %}{{ r.claude_description }}{% endif %}{% if r.claude_verdict %}<br><i>{{ r.claude_verdict }}</i>{% endif %}</td>
+        <td>{{ r.human_description or '-' }}{% if r.human_verdict %}<br><i>{{ r.human_verdict }}</i>{% endif %}</td></tr>
+    {% endfor %}
+  </table>
+</section>
+{% endif %}
+<section class="panel">
+  <h3>{{ t("How the AI's pre-analysis agrees with your labels") }}</h3>
+  <p class="muted">{{ t("Counted only where both of you gave an answer (a question you marked skip is left out).") }}
+     {{ tf("%(n)s photo(s) labeled.", n=agree.labeled) }}</p>
+  <table class="agree">
+    <tr><th>{{ t("Item") }}</th><th>{{ t("Agree") }}</th><th>{{ t("Of") }}</th><th>{{ t("Most common: AI -> you") }}</th></tr>
+    <tr><td>{{ t("Photo class") }}</td><td>{{ agree['class'][0] }}</td><td>{{ agree['class'][1] }}</td><td></td></tr>
+    <tr><td>{{ t("Room (same class; the AI's room is among yours)") }}</td><td>{{ agree.room[0] }}</td><td>{{ agree.room[1] }}</td><td></td></tr>
+    {% for q, row in agree.questions|dictsort %}
+    <tr><td>{{ tcode("q:" + q) }} <span class="muted">({{ q }})</span></td><td>{{ row[0] }}</td><td>{{ row[1] }}</td>
+        <td>{% for pair, n in (agree.confusions.get(q) or {})|dictsort(by='value', reverse=true) %}{{ pair }} ({{ n }}){{ '; ' if not loop.last }}{% endfor %}</td></tr>
+    {% endfor %}
+  </table>
+</section>
+<section class="panel">
+  <h3>{{ t("Every photo where you differed, or left a note") }}</h3>
+  <ul>
+  {% for r in agree.rows %}
+    <li><a href="/develop/photo-lab/item?key={{ r.key|urlencode }}">m{{ r.media_id }}</a>
+      &mdash; {{ (r.diff or [])|join(', ') }}{% if r['class'][0] != r['class'][1] %} ({{ r['class'][0] }} &rarr; {{ r['class'][1] }}){% endif %}
+      {% if r.unusable %}<br><span class="muted">{{ t("Marked unusable.") }}</span>{% endif %}
+      {% if r.class_other %}<br><span class="muted">{{ t("Proposed category") }}: {{ r.class_other }}</span>{% endif %}
+      {% if r.room_other %}<br><span class="muted">{{ t("Proposed room") }}: {{ r.room_other }}</span>{% endif %}
+      {% if r.new_question %}<br><span class="muted">{{ t("Proposed question / distinction") }}: {{ r.new_question }}</span>{% endif %}
+      {% if r.note %}<br><span class="muted">{{ t("Note") }}: {{ r.note }}</span>{% endif %}
+      {% for k, v in (r.notes or {})|dictsort %}<br><span class="muted">{{ k }}: {{ v }}</span>{% endfor %}</li>
+  {% else %}<li class="muted">{{ t("Nothing yet.") }}</li>{% endfor %}
+  </ul>
+  <p><a href="/develop/photo-lab">{{ t("Back to the lab") }}</a></p>
+</section>
+
+{% else %}
+{# --- one photo -------------------------------------------------------------------------------- #}
+{% set ai = shown or {} %}
+{# before the reveal, the pre-fill is not named: one blind side shares its model (review C20) #}
+{% set src = ((t("Earlier label") if blind and not revealed else t("Claude")) if ai.get('source') == 'claude' else t("Earlier reader")) %}
+{% set cj = ai.get('judgments') or {} %}
+{# cur first: the Human's saved (or refused-draft) judgments are what the form shows again, never Claude's #}
+{% set cur = (label.human if label else none) %}
+{% set hj = (cur.judgments if cur and cur.judgments else none) %}
+{% set jv = hj or cj %}
+<div class="lab-top">
+  <a href="/develop/photo-lab?batch={{ batch|urlencode }}">&larr; {{ t("Lab") }}</a>
+  <span><b>{{ item.batch }}</b> &middot; {{ tf("photo %(i)s of %(n)s", i=index, n=total) }} &middot; {{ tf("%(n)s labeled", n=done) }}</span>
+  <span class="sp"></span>
+  {% if prev_key %}<a id="prevlink" href="/develop/photo-lab/item?key={{ prev_key|urlencode }}&amp;batch={{ batch|urlencode }}">&#9664; {{ t("previous") }}</a>{% endif %}
+  {% if next_key %}<a id="nextlink" href="/develop/photo-lab/item?key={{ next_key|urlencode }}&amp;batch={{ batch|urlencode }}">{{ t("next") }} &#9654;</a>{% endif %}
+  {% if next_todo and next_todo != item.key %}<a href="/develop/photo-lab/item?key={{ next_todo|urlencode }}&amp;batch={{ batch|urlencode }}">{{ t("next unlabeled") }}</a>{% endif %}
+</div>
+{% if saved == 'all' %}<div class="lab-toast">{{ t("Saved. Every photo in this batch is labeled.") }}</div>
+{% elif saved == item.key %}<div class="lab-toast">{{ t("Saved.") }}</div>
+{% elif saved %}<div class="lab-toast">{{ tf("Saved the previous photo (%(key)s).", key=saved) }}</div>{% endif %}
+{% if err %}<div class="lab-toast err">{{ t("Not saved") }}: {{ t(err) }}.</div>{% endif %}
+{% if voted == item.key %}<div class="lab-toast">{{ t("Your vote is saved.") }} <a href="#blind">{{ t("Back to the comparison") }}</a></div>{% endif %}
+{% if vote_err and not blind %}<div class="lab-toast err">{{ t("Your vote was not saved") }}: {{ t(vote_err) }}.{% if vote_draft and vote_draft.note %}<br>{{ t("What you wrote:") }} <textarea class="note" readonly>{{ vote_draft.note }}</textarea>{% endif %}</div>{% endif %}
+{% if blind %}<p class="lab-ctx"><a href="#blind">{{ t("Two new readers read this photo: compare them blind") }} &darr;</a>{% if vote %} &middot; {{ t("you voted") }}{% endif %}{% if vote_err %} &middot; <b>{{ t("your vote was not saved") }}</b>{% endif %}</p>{% endif %}
+
+<div class="lab-grid lab-wide">
+  <div class="lab-photo">
+    <a href="/develop/photo-lab/image?key={{ item.key|urlencode }}" target="_blank" rel="noopener" title="{{ tp('Open the photo full size') }}">
+      <img src="/develop/photo-lab/image?key={{ item.key|urlencode }}" alt="m{{ item.media_id }}"></a>
+    <p class="lab-ctx">{{ t("Listing") }} #{{ item.listing_id }} &middot; {{ item.listing.address or '-' }}{% if item.listing.neighborhood %}, {{ item.listing.neighborhood }}{% endif %}
+      {% if item.listing.bedrooms == 0 %} &middot; {{ t("studio") }}{% elif item.listing.bedrooms is not none %} &middot; {{ tf("%(n)s bd", n='%g'|format(item.listing.bedrooms)) }}{% endif %}{% if item.listing.rent %} &middot; ${{ '%.0f'|format(item.listing.rent) }}{% endif %}
+      &middot; m{{ item.media_id }}{% if item.why %} &middot; {{ t("in the pilot for") }}: {{ item.why }}{% endif %}</p>
+    <div class="lab-strip">
+      {% for ph in item.listing.photos %}
+      <a href="/develop/photo-lab/image?key={{ item.key|urlencode }}&amp;m={{ ph.media_id }}" target="_blank" rel="noopener"
+         class="{{ 'cur' if ph.media_id == item.media_id }}" title="m{{ ph.media_id }}">
+        <img src="/develop/photo-lab/image?key={{ item.key|urlencode }}&amp;m={{ ph.media_id }}" loading="lazy" alt="m{{ ph.media_id }}"></a>
+      {% endfor %}
+    </div>
+    {% if listing_summary %}{% set ls = listing_summary %}
+    <div class="sumbox"><b>{% if blind and not revealed %}{{ t("An earlier reading of the whole listing") }}{% else %}{{ t("Claude's reading of the whole listing") }}{% endif %}</b>
+      {% if ls.total_area_m2 %}<br>{{ t("Total area") }}: {{ ls.total_area_m2[0]|round|int }}&ndash;{{ ls.total_area_m2[1]|round|int }} m&sup2; ({{ ls.total_area_sqft[0] }}&ndash;{{ ls.total_area_sqft[1] }} sqft){% if ls.area_basis %} &middot; <span class="muted">{{ ls.area_basis }}</span>{% endif %}{% endif %}
+      <br>{{ t("Building era") }}: {{ tcode("era:" + ls.building_era) }}{% if ls.era_text and ls.era_text != ls.building_era %} <span class="muted">({{ ls.era_text }})</span>{% endif %}{% if ls.finish %} &middot; {{ t("Finish") }} {{ ls.finish }}/5{% endif %}{% if ls.light %} &middot; {{ t("Daylight") }} {{ ls.light }}/5{% endif %}
+      <br>{% if lang_mode != 'en' and ls.verdict_zh %}{{ ls.verdict_zh }}{% if lang_mode == 'both' %}<span class="te">{{ ls.verdict }}</span>{% endif %}{% else %}{{ ls.verdict }}{% endif %}
+      <div class="when">{{ tf("written %(at)s", at=listing_summary_at) }}</div></div>
+    {% endif %}
+    {% if (shown or {}).get('status', 'ok') != 'ok' %}<p class="lab-toast err">{{ t("This pre-fill comes from a reading that did not finish: check it with care.") }} <span class="muted">{{ (shown.problems or [])|join('; ') }}</span></p>{% endif %}
+    <p class="lab-ctx">{% if claude %}{% if blind and not revealed %}{{ tf("An earlier label was written at %(at)s.", at=claude.labeled_at) }}{% else %}{{ tf("Claude labeled this photo at %(at)s (%(model)s).", at=claude.labeled_at, model=claude.model) }}{% endif %}{% endif %}
+      {% if saved_at %}<br>{{ tf("You last saved it at %(at)s.", at=saved_at) }}{% endif %}</p>
+    {% if item.listing.description %}<details class="small"><summary>{{ t("The listing's description") }}</summary><p>{{ item.listing.description }}</p></details>{% endif %}
+    {% if item.gold %}<details class="small"><summary>{{ t("Earlier label by two agent labellers (for reference)") }}</summary>
+      <p>{{ item.gold.photo_class }}{% if item.gold.room %} / {{ item.gold.room }}{% endif %}
+      {% for q, a in (item.gold.answers or {})|dictsort %}<br>{{ q }}: {{ a }}{% endfor %}
+      {% if item.gold.note %}<br><span class="muted">{{ item.gold.note }}</span>{% endif %}</p></details>{% endif %}
+    {% if history|length > 1 %}<details class="small"><summary>{{ tf("%(n)s saved versions of this label", n=history|length) }}</summary>
+      <ul>{% for h in history %}<li>{{ h.saved_at }} &mdash; {{ h.human.photo_class }}/{{ (h.human.rooms or [h.human.room])|join('+') }}; {{ (h.diff or [])|join(', ') or '-' }}</li>{% endfor %}</ul></details>{% endif %}
+    {% if not item.ai %}<p class="lab-toast err">{{ t("The AI has not read this photo yet: label it from scratch.") }}</p>{% endif %}
+  </div>
+
+  <form method="post" action="/develop/photo-lab/item" class="lab-form" id="labform">
+    <input type="hidden" name="key" value="{{ item.key }}">
+    <input type="hidden" name="batch" value="{{ batch }}">
+    <input type="hidden" name="seconds" id="seconds" value="">
+    <input type="hidden" name="touched" id="touched" value="">
+    <input type="hidden" name="base" value="{{ base }}">
+    {# which pre-fill this page shows: the save records exactly that one (r3 C4) #}
+    <input type="hidden" name="shown_at" value="{{ claude.labeled_at if claude else '' }}">
+    {% if not claude %}<input type="hidden" name="shown_none" value="1">{% endif %}
+
+    <fieldset>
+      <legend>{{ t("What is this photo?") }}</legend>
+      {% if ai %}<div class="aibox"><b>{{ src }}:</b> {{ tcode("cls:" + ai.photo_class) }}{% for r in (ai.rooms or []) %} / {{ tcode("room:" + r) }}{% endfor %}</div>{% endif %}
+      <div class="opts" id="classopts">
+        {% for c in spec.classes %}
+        <label class="opt{{ ' ai' if ai.photo_class == c }}" title="{{ spec.class_help[c] }}"><input type="radio" name="photo_class" value="{{ c }}"> {{ tcode("cls:" + c) }} <span class="h">{{ tcode("help:" + c) }}</span></label>
+        {% endfor %}
+        <label class="opt"><input type="radio" name="photo_class" value="{{ spec.other }}"> {{ tcode("opt:" + spec.other) }}:</label>
+        <input name="class_other" id="class_other" placeholder="{{ tp('a category we lack') }}" style="font-size:.86rem">
+      </div>
+      <textarea class="note" name="n_class" placeholder="{{ tp('Note on the class (optional): why, or what the AI missed') }}">{{ cur.notes.get('class', '') if cur else '' }}</textarea>
+    </fieldset>
+
+    <fieldset id="roombox">
+      <legend>{{ t("Which room(s) / which part of the building?") }}</legend>
+      <p class="muted" style="font-size:.8rem;margin:0 0 4px">{{ t("Tick every room this photo shows; the questions of each ticked room are asked.") }}</p>
+      <div class="opts" id="roomopts"></div>
+      <input name="room_other" id="room_other" placeholder="{{ tp('a room or area we lack') }}" style="font-size:.86rem;display:none">
+      <textarea class="note" name="n_room" placeholder="{{ tp('Note on the room (optional)') }}">{{ cur.notes.get('room', '') if cur else '' }}</textarea>
+    </fieldset>
+
+    <fieldset>
+      <legend>{{ t("Questions for this kind of photo") }}</legend>
+      <p class="muted" style="font-size:.8rem;margin:0 0 4px">{{ t("The AI's answer is pre-selected and outlined. Change it if it is wrong; pick skip when this photo cannot answer it.") }}</p>
+      <div id="questions"></div>
+    </fieldset>
+
+    <fieldset id="judgments">
+      <legend>{{ t("Judgments") }}</legend>
+      <p class="muted" style="font-size:.8rem;margin:0 0 4px">{{ t("Scores 1-5 against the anchors; 0 = this photo cannot show it. The pre-fill's choice is pre-selected; its notes are shown in purple, your own notes go in the boxes.") }}</p>
+      {% for d, dim in spec.score_dims.items() %}
+      {% set cs = ((cj.scores or {}).get(d) or {}) %}
+      {% set vs = (((jv.scores or {}).get(d) or {}).get('score')) if jv else none %}
+      <div class="jrow">
+        <div class="jname">{{ tcode("dim:" + d) }}{% if dim.proposed %}<span class="prop">{{ t("proposed: approve or drop it") }}</span>{% endif %}</div>
+        <div class="opts">
+          {% for n in range(0, 6) %}
+          <label class="opt{{ ' ai' if cs.score == n and cs.score is not none }}" title="{{ dim.anchors.get(n, '') if n else '' }}"><input type="radio" name="j_{{ d }}" value="{{ n }}" {{ 'checked' if (vs is none and n == 0) or vs == n }}> {{ n if n else t("can't judge") }}</label>
+          {% endfor %}
+        </div>
+        <div class="anchors">{% for n in range(1, 6) %}{{ n }} = {{ tcode("anchor:" + d + ":" ~ n) }}{{ ' · ' if not loop.last }}{% endfor %}</div>
+        {% if cs.note %}<div class="chint">{{ src }}: {{ cs.note }}</div>{% endif %}
+        <input class="note" name="jn_{{ d }}" placeholder="{{ tp('Your note (optional)') }}" value="{{ (((cur.judgments.scores or {}).get(d) or {}).get('note', '')) if cur and cur.judgments else '' }}">
+      </div>
+      {% endfor %}
+      <div class="jrow">
+        <div class="jname">{{ t("Building era") }}</div>
+        <div class="opts">
+          {% for e in spec.eras %}
+          <label class="opt{{ ' ai' if (cj.era or {}).get('value') == e }}"><input type="radio" name="era" value="{{ e }}" {{ 'checked' if ((jv.era or {}).get('value') if jv else 'unknown') == e }}> {{ tcode("era:" + e) }}</label>
+          {% endfor %}
+        </div>
+        {% if (cj.era or {}).get('cue') %}<div class="chint">{{ src }}: {{ cj.era.cue }}</div>{% endif %}
+        <input class="note" name="era_cue" placeholder="{{ tp('What shows the era (your note, optional)') }}" value="{{ (cur.judgments.era or {}).get('cue', '') if cur and cur.judgments else '' }}">
+      </div>
+      <div class="jrow">
+        <div class="jname">{{ t("Area of the part this photo shows (m2)") }}</div>
+        {% set sv = (jv.area_seen_m2 if jv else none) or [] %}
+        <input class="area-in" type="number" step="0.5" min="0" name="seen_lo" id="seen_lo" value="{{ sv[0] if sv else '' }}"> &ndash;
+        <input class="area-in" type="number" step="0.5" min="0" name="seen_hi" id="seen_hi" value="{{ sv[1] if sv|length > 1 else '' }}"> m&sup2;
+        {% if cj.area_seen_m2 %}<div class="chint">{{ src }}: {{ cj.area_seen_m2[0] }}&ndash;{{ cj.area_seen_m2[1] }} m&sup2; ({{ cj.area_seen_sqft[0] }}&ndash;{{ cj.area_seen_sqft[1] }} sqft)</div>{% endif %}
+        <div class="jname">{{ t("Area of the whole room (an estimate where walls are out of view) (m2)") }}</div>
+        {% set av = (jv.area_m2 if jv else none) or [] %}
+        <input class="area-in" type="number" step="0.5" min="0" name="area_lo" id="area_lo" value="{{ av[0] if av else '' }}"> &ndash;
+        <input class="area-in" type="number" step="0.5" min="0" name="area_hi" id="area_hi" value="{{ av[1] if av|length > 1 else '' }}"> m&sup2;
+        <span class="muted" id="area_sqft"></span>
+        {% if cj.area_m2 %}<div class="chint">{{ src }}: {{ cj.area_m2[0] }}&ndash;{{ cj.area_m2[1] }} m&sup2; ({{ cj.area_sqft[0] }}&ndash;{{ cj.area_sqft[1] }} sqft){% if cj.area_basis %} &mdash; {{ cj.area_basis }}{% endif %}</div>{% endif %}
+        <input class="note" name="area_basis" placeholder="{{ tp('How you estimated it: the reference objects (optional)') }}" value="{{ cur.judgments.area_basis if cur and cur.judgments else '' }}">
+      </div>
+      <div class="jrow">
+        <div class="jname">{{ t("How much is this photo evidence about the unit?") }}</div>
+        <div class="opts">
+          {% for e in spec.evidence %}
+          <label class="opt{{ ' ai' if cj.evidence == e }}"><input type="radio" name="evidence" value="{{ e }}" {{ 'checked' if (jv.evidence if jv else none) == e }}> {{ tcode("evidence:" + e) }}</label>
+          {% endfor %}
+        </div>
+      </div>
+      <div class="jrow">
+        <div class="jname">{{ t("Flags") }}</div>
+        <div class="opts">
+          {% for f in spec.flags %}
+          <label class="opt{{ ' ai' if f in (cj.flags or []) }}"><input type="checkbox" name="flags" value="{{ f }}" {{ 'checked' if f in ((jv.flags if jv else none) or []) }}> {{ tcode("flag:" + f) }}</label>
+          {% endfor %}
+        </div>
+      </div>
+      <div class="jrow">
+        <div class="jname">{{ t("Verdict") }}</div>
+        {% if cj.verdict %}<div class="claudebox"><b>{{ src }}:</b> {% if lang_mode != 'en' and cj.verdict_zh %}{{ cj.verdict_zh }}{% if lang_mode == 'both' %}<span class="te">{{ cj.verdict }}</span>{% endif %}{% else %}{{ cj.verdict }}{% endif %}</div>{% endif %}
+        <textarea class="note" name="verdict" placeholder="{{ tp("Your verdict in one sentence (optional; kept apart from the pre-fill's for comparison)") }}">{{ cur.verdict if cur and cur.verdict else '' }}</textarea>
+      </div>
+    </fieldset>
+
+    <fieldset id="panelbox">
+      <legend>{{ t("Panels (a collage or separate rooms in one image)") }}</legend>
+      <p class="muted" style="font-size:.8rem;margin:0 0 4px">{{ t("One row per panel: its name (left / right / top / bottom), class, rooms (comma-separated codes), area. Leave empty when the image is one photo.") }}</p>
+      {% set pv = (cur.panels if cur and cur.panels else (ai.panels or [])) %}
+      <div id="panels">
+      {% for pn in pv %}{% set i = loop.index0 %}
+        <div class="panelrow">
+          {% set cp = (ai.panels or [])[i] if (ai.panels or [])|length > i else none %}
+          {% if cp and cp.description %}<div class="chint">{{ src }}: {% if lang_mode != 'en' and cp.description_zh %}{{ cp.description_zh }}{% if lang_mode == 'both' %}<span class="te">{{ cp.description }}</span>{% endif %}{% else %}{{ cp.description }}{% endif %}</div>{% endif %}
+          <input name="p{{ i }}_name" value="{{ pn.name }}" placeholder="{{ tp('name') }}" style="width:7em">
+          <select name="p{{ i }}_class">{% for c in spec.classes %}<option value="{{ c }}" {{ 'selected' if pn.photo_class == c }}>{{ tcode("cls:" + c) }}</option>{% endfor %}</select>
+          <input name="p{{ i }}_rooms" value="{{ (pn.rooms or [])|join(',') }}" placeholder="{{ tp('rooms') }}" style="width:11em">
+          <input class="area-in" type="number" step="0.5" min="0" name="p{{ i }}_lo" value="{{ pn.area_m2[0] if pn.area_m2 else '' }}">&ndash;<input class="area-in" type="number" step="0.5" min="0" name="p{{ i }}_hi" value="{{ pn.area_m2[1] if pn.area_m2 else '' }}"> m&sup2;
+          <input class="note" name="p{{ i }}_desc" value="{{ pn.description if cur and cur.panels else '' }}" placeholder="{{ tp('Your description of this panel (optional)') }}">
+        </div>
+      {% endfor %}
+      </div>
+      <button type="button" class="btn ghost" id="addpanel" style="font-size:.82rem">{{ t("Add a panel") }}</button>
+    </fieldset>
+
+    <fieldset>
+      <legend>{{ t("How would you describe this photo?") }}</legend>
+      <div class="cols">
+        <div>
+          <div class="jname">{{ tf("%(who)s's description", who=src) }}</div>
+          <div class="claudebox">{% if ai.get('source') == 'claude' and lang_mode != 'en' and ai.description_zh %}{{ ai.description_zh }}{% if lang_mode == 'both' %}<span class="te">{{ ai.description }}</span>{% endif %}{% else %}{{ ai.description or '-' }}{% endif %}
+            {% if ai.labeled_at %}<div class="when">{{ tf("written %(at)s", at=ai.labeled_at) }}</div>{% endif %}</div>
+        </div>
+        <div>
+          <div class="jname">{{ t("Your description") }}</div>
+          <textarea class="note desc" name="description" placeholder="{{ tp('Describe what matters in this photo, in your own words') }}">{{ cur.description if cur else '' }}</textarea>
+          <div class="muted" style="font-size:.78rem">{{ t("Your own words, kept apart from the pre-fill's so the reader can learn from the difference; write in the language that is most precise for you.") }}</div>
+        </div>
+      </div>
+    </fieldset>
+
+    <fieldset>
+      <legend>{{ t("Anything else") }}</legend>
+      <textarea class="note" name="new_question" placeholder="{{ tp('A question this photo should answer, or a category / distinction we lack') }}">{{ cur.new_question if cur else '' }}</textarea>
+      <textarea class="note" name="note" placeholder="{{ tp('General note: what the AI got wrong, how you decided') }}">{{ cur.note if cur else '' }}</textarea>
+      <label class="opt"><input type="checkbox" name="unsure" value="1" {{ 'checked' if cur and cur.unsure }}> {{ t("I am not sure") }}</label>
+      <label class="opt"><input type="checkbox" name="unusable" value="1" {{ 'checked' if cur and cur.unusable }}> {{ t("Unusable photo (leave it out)") }}</label>
+    </fieldset>
+
+    <div class="lab-actions">
+      <p class="formmsg" id="formmsg" style="display:none"></p>
+      <button class="btn" type="submit" name="go" value="next">{{ t("Save & next unlabeled") }}</button>
+      <button class="btn ghost" type="submit" name="go" value="stay">{{ t("Save & stay") }}</button>
+      <span class="kbd">{{ t("Ctrl+Enter save & next; Alt+Left / Alt+Right previous / next") }}</span>
+    </div>
+  </form>
+</div>
+
+{% if blind %}
+{% macro words(en, zh) %}{% if lang_mode != 'en' and zh %}{{ zh }}{% if lang_mode == 'both' %}<span class="te">{{ en }}</span>{% endif %}{% else %}{{ en or '-' }}{% endif %}{% endmacro %}
+<section class="panel lab-wide" id="blind">
+  <h3>{{ t("Blind comparison: two new readers") }}</h3>
+  <p class="muted">{{ t("Two models read the whole listing at high resolution and could zoom in. Which side is which model stays hidden until you reveal it on the agreement page; the sides are shuffled photo by photo.") }}
+    {% if blind_listing %}{{ t("The two whole-listing boxes, X and Y, are shuffled apart from A and B: X is not necessarily A.") }}{% endif %}</p>
+  {% if vote_err %}<div class="lab-toast err">{{ t("Your vote was not saved") }}: {{ t(vote_err) }}.</div>{% endif %}
+  {% if vote_stale %}<p class="muted">{{ t("You voted on an earlier reading of this photo; these readings are new.") }}</p>{% endif %}
+  {% if revealed %}<p class="muted">{{ t("The sides of this photo are revealed: a vote now is recorded as sighted, apart from your blind votes.") }}</p>{% endif %}
+  {% if blind_listing %}
+  <div class="cols">
+    {% for side in ['A', 'B'] %}{% set ls = blind_listing[side].summary %}
+    <div class="sumbox"><b>{{ tf("Listing reader %(side)s", side={'A': 'X', 'B': 'Y'}[side]) }}</b>{% if blind_listing.revealed %} &middot; {{ blind_listing.pair[side] }}{% endif %}
+      {% if ls.total_area_m2 %}<br>{{ t("Total area") }}: {{ ls.total_area_m2[0]|round|int }}&ndash;{{ ls.total_area_m2[1]|round|int }} m&sup2; ({{ ls.total_area_sqft[0] }}&ndash;{{ ls.total_area_sqft[1] }} sqft){% if ls.area_basis %} &middot; <span class="muted">{{ ls.area_basis }}</span>{% endif %}{% endif %}
+      <br>{{ t("Building era") }}: {{ tcode("era:" + ls.building_era) }}{% if ls.era_text %} <span class="muted">({{ ls.era_text }})</span>{% endif %}{% if ls.finish %} &middot; {{ t("Finish") }} {{ ls.finish }}/5{% endif %}{% if ls.light %} &middot; {{ t("Daylight") }} {{ ls.light }}/5{% endif %}
+      <br>{{ words(ls.verdict, ls.verdict_zh) }}</div>
+    {% endfor %}
+  </div>
+  {% endif %}
+  <div class="cols">
+    {% for side in ['A', 'B'] %}{% set r = blind[side] %}{% set lb = r.label %}{% set j = lb.judgments or {} %}
+    <div class="blindcol">
+      <h4>{{ tf("Reader %(side)s", side=side) }}{% if revealed %} &middot; <span class="muted">{{ blind.pair[side] }}</span>{% endif %}</h4>
+      {% if r.status and r.status != 'ok' %}<p class="small muted">{{ t("This side comes from a reading that did not finish every photo: it is shown, but not counted in the votes or the agreement.") }}</p>{% endif %}
+      <div>{{ tcode("cls:" + lb.photo_class) }}{% for rm in lb.rooms %} / {{ tcode("room:" + rm) }}{% endfor %}{% if j.evidence %} &middot; {{ tcode("evidence:" + j.evidence) }}{% endif %}</div>
+      <div class="claudebox">{{ words(lb.description, lb.description_zh) }}</div>
+      {% if j.verdict %}<div class="small"><b>{{ t("Verdict") }}:</b> {{ words(j.verdict, j.verdict_zh) }}</div>{% endif %}
+      <table class="agree">
+        {% for dname, sc in (j.scores or {})|dictsort %}{% if sc.score %}<tr><td>{{ tcode("dim:" + dname) }}</td><td>{{ sc.score }}/5</td><td class="muted">{{ sc.note }}</td></tr>{% endif %}{% endfor %}
+        {% if j.era %}<tr><td>{{ t("Building era") }}</td><td>{{ tcode("era:" + j.era.value) }}</td><td class="muted">{{ j.era.cue }}</td></tr>{% endif %}
+        {% if j.area_seen_m2 %}<tr><td>{{ t("Area shown") }}</td><td>{{ j.area_seen_m2[0] }}&ndash;{{ j.area_seen_m2[1] }} m&sup2; ({{ j.area_seen_sqft[0] }}&ndash;{{ j.area_seen_sqft[1] }} sqft)</td><td></td></tr>{% endif %}
+        {% if j.area_m2 %}<tr><td>{{ t("Area") }}</td><td>{{ j.area_m2[0] }}&ndash;{{ j.area_m2[1] }} m&sup2; ({{ j.area_sqft[0] }}&ndash;{{ j.area_sqft[1] }} sqft)</td><td class="muted">{{ j.area_basis }}</td></tr>{% endif %}
+      </table>
+      {% if j.flags %}<div class="small">{{ t("Flags") }}: {% for f in j.flags %}{{ tcode("flag:" + f) }}{% if not loop.last %}; {% endif %}{% endfor %}</div>{% endif %}
+      {% for pn in lb.panels or [] %}<div class="panelrow small"><b>{{ pn.name }}</b>: {{ tcode("cls:" + pn.photo_class) }}{% for rm in pn.rooms %} / {{ tcode("room:" + rm) }}{% endfor %}{% if pn.area_m2 %} &middot; {{ pn.area_m2[0] }}&ndash;{{ pn.area_m2[1] }} m&sup2;{% endif %}<br>{{ words(pn.description, pn.description_zh) }}</div>{% endfor %}
+      {% if lb.answers %}<details class="small"><summary>{{ t("Questionnaire answers") }}</summary>
+        {% for q, v in lb.answers|dictsort %}<div>{{ tcode("q:" + q) }}: <b>{{ tcode("opt:" + v) }}</b>{% if (lb.cues or {}).get(q) %} <span class="muted">&mdash; {{ lb.cues[q] }}</span>{% endif %}</div>{% endfor %}</details>{% endif %}
+      {# how often each side zoomed would tell the models apart: shown only once the Human reveals them #}
+      {% if revealed and r.zooms %}<details class="small"><summary>{{ tf("It zoomed in %(n)s time(s) on this photo", n=r.zooms|length) }}</summary>
+        {% for z in r.zooms %}<div>{{ z.box|join(', ') }} &mdash; {{ z.why }}</div>{% endfor %}</details>{% endif %}
+      {% if lb.note %}<div class="small muted">{{ lb.note }}</div>{% endif %}
+    </div>
+    {% endfor %}
+  </div>
+  <form method="post" action="/develop/photo-lab/vote" class="lab-form blindvote">
+    <input type="hidden" name="key" value="{{ item.key }}">
+    <input type="hidden" name="batch" value="{{ batch }}">
+    {# which readings this page shows: a vote is refused when they changed meanwhile (review C14) #}
+    <input type="hidden" name="a_id" value="{{ blind.ids.A }}">
+    <input type="hidden" name="b_id" value="{{ blind.ids.B }}">
+    {% set vd = vote_draft or vote or {} %}
+    <div class="opts">
+      <label class="opt"><input type="radio" name="choice" value="A" {{ 'checked' if vd.choice == 'A' }}> {{ t("A is better") }}</label>
+      <label class="opt"><input type="radio" name="choice" value="B" {{ 'checked' if vd.choice == 'B' }}> {{ t("B is better") }}</label>
+      <label class="opt"><input type="radio" name="choice" value="both_good" {{ 'checked' if vd.choice == 'both_good' }}> {{ t("Both good") }}</label>
+      <label class="opt"><input type="radio" name="choice" value="both_poor" {{ 'checked' if vd.choice == 'both_poor' }}> {{ t("Both poor") }}</label>
+    </div>
+    <textarea class="note" name="vote_note" placeholder="{{ tp("Why (optional): what one side saw or missed") }}">{{ vd.note or '' }}</textarea>
+    <p><button class="btn" type="submit">{{ t("Save my vote") }}</button>
+      {% if vote %}<span class="muted">{{ tf("You voted at %(at)s.", at=vote.at) }}</span>{% endif %}</p>
+  </form>
+</section>
+{% endif %}
+
+<script>
+(function () {
+  var spec = {{ spec|tojson }};
+  var ai = {{ (shown or {})|tojson }};
+  var SRC = {{ ((tp("Earlier label") if blind and not revealed else tp("Claude")) if (shown or {}).get('source') == 'claude' else tp("Earlier reader"))|tojson }};
+  var cur = {{ (label.human if label else none)|tojson }};
+  var CODES = {{ codes_html|tojson }};             // translated display of every code (server-side, escaped)
+  var MSG = {
+    pickClassFirst: {{ tp("Pick the class first.")|tojson }},
+    pickRoomFirst: {{ tp("Pick the room to see its questions.")|tojson }},
+    noQuestions: {{ tp("No questions for this kind of photo.")|tojson }},
+    aiDidNotAnswer: {{ tp("The AI did not answer this for this photo - please answer it (or skip).")|tojson }},
+    presenceOnly: {{ tp("In a studio main room only a seen object counts; absence is never proven there (D17).")|tojson }},
+    noteAnswer: {{ tp("Note on this answer (optional)")|tojson }},
+    changed: {{ tp("changed from AI")|tojson }},
+    open: {{ tp("no answer yet")|tojson }},
+    needClass: {{ tp("Pick the photo class first.")|tojson }},
+    needClassName: {{ tp("Name the category you propose (the box next to other).")|tojson }},
+    needRoom: {{ tp("Tick at least one room (or other, and name it).")|tojson }},
+    needRoomName: {{ tp("Name the room you propose.")|tojson }},
+    unanswered: {{ tp("%(n)s question(s) have no answer yet (answer them, or pick skip). Save anyway?")|tojson }},
+    leave: {{ tp("Leave this photo without saving your changes?")|tojson }},
+    earlier: {{ tp("the earlier reader said")|tojson }},
+    panelName: {{ tp("name")|tojson }}, panelRooms: {{ tp("rooms")|tojson }},
+    panelDesc: {{ tp("Your description of this panel (optional)")|tojson }}
+  };
+  var t0 = Date.now();
+  var form = document.getElementById('labform');
+  var qbox = document.getElementById('questions');
+  var roomopts = document.getElementById('roomopts');
+  var roombox = document.getElementById('roombox');
+  var msg = document.getElementById('formmsg');
+  var dirty = false, submitting = false;
+  var touched = {};
+  (cur && cur.touched || []).forEach(function (t) { touched[t] = true; });
+  function esc(s) { var d = document.createElement('div'); d.textContent = (s == null ? '' : String(s)); return d.innerHTML; }
+  function code(key, fallback) { return CODES.hasOwnProperty(key) ? CODES[key] : esc(fallback); }
+  function checked(name) { var el = form.querySelector('input[name="' + name + '"]:checked'); return el ? el.value : ''; }
+  function checkedRooms() {
+    var out = [], els = form.querySelectorAll('input[name="room"]:checked');
+    for (var i = 0; i < els.length; i++) { out.push(els[i].value); }
+    return out;
+  }
+  function setRooms(values) {
+    var els = form.querySelectorAll('input[name="room"]');
+    for (var i = 0; i < els.length; i++) { els[i].checked = values.indexOf(els[i].value) >= 0; }
+  }
+  function setRadio(name, value) {
+    var els = form.querySelectorAll('input[name="' + name + '"]');
+    for (var i = 0; i < els.length; i++) { els[i].checked = (els[i].value === value); }
+  }
+  var aiAns = {};
+  Object.keys((ai && ai.answers) || {}).forEach(function (q) { aiAns[q] = ai.answers[q]; });
+  // what the Human picked or typed survives every class / room change (answers, notes, the room per class)
+  var picked = {}, notes = {}, pickedRoom = {};
+  if (cur) {
+    picked = Object.assign({}, cur.answers || {});
+    notes = Object.assign({}, cur.notes || {});
+    if (cur.photo_class) { pickedRoom[cur.photo_class] = (cur.rooms && cur.rooms.length) ? cur.rooms.slice() : (cur.room ? [cur.room] : []); }
+  }
+  function remember() {
+    spec.order.forEach(function (q) {
+      var v = checked('q_' + q); if (v) { picked[q] = v; }
+      var n = form.querySelector('textarea[name="n_' + q + '"]'); if (n) { notes[q] = n.value; }
+    });
+  }
+  function rooms(cls) { return cls === 'unit_room' ? spec.unit_rooms : (cls === 'common_area' ? spec.common_kinds : []); }
+  function renderRooms() {
+    var cls = checked('photo_class');
+    var list = rooms(cls);
+    var keep;                                       // what was ticked for this class, else the saved label, else the AI
+    if (pickedRoom.hasOwnProperty(cls)) { keep = pickedRoom[cls]; }
+    else if (cur && cur.photo_class === cls) { keep = (cur.rooms && cur.rooms.length) ? cur.rooms : (cur.room ? [cur.room] : []); }
+    else { keep = (ai.photo_class === cls) ? ((ai.rooms && ai.rooms.length) ? ai.rooms.slice() : (ai.room && ai.room !== spec.no_room ? [ai.room] : [])) : []; }
+    roombox.style.display = list.length || cls === spec.other ? '' : 'none';
+    var html = '';
+    list.forEach(function (r) {
+      var aiHas = ai.photo_class === cls && ((ai.rooms || []).indexOf(r) >= 0 || ai.room === r);
+      html += '<label class="opt' + (aiHas ? ' ai' : '') + '"><input type="checkbox" name="room" value="' + r + '"> ' + code('room:' + r, r) + '</label>';
+    });
+    if (list.length || cls === spec.other) { html += '<label class="opt"><input type="checkbox" name="room" value="' + spec.other + '"> ' + code('opt:' + spec.other, spec.other) + ':</label>'; }
+    roomopts.innerHTML = html;
+    setRooms(keep);
+    document.getElementById('room_other').style.display = checkedRooms().indexOf(spec.other) >= 0 ? '' : 'none';
+  }
+  function asked() {
+    var cls = checked('photo_class'), sel = checkedRooms();
+    if (!cls) { return []; }
+    if (cls === spec.other || sel.indexOf(spec.other) >= 0) { return spec.order.slice(); }
+    if (rooms(cls).length && !sel.length) { return []; }             // the questions follow the rooms
+    if (!rooms(cls).length) { sel = [spec.no_room]; }
+    var want = {};
+    sel.forEach(function (r) { (spec.applicable[cls + '|' + r] || []).forEach(function (q) { want[q] = true; }); });
+    return spec.order.filter(function (q) { return want[q]; });       // every ticked room's questions, once
+  }
+  function renderQuestions() {
+    remember();
+    var qs = asked(), html = '', cls = checked('photo_class');
+    if (!qs.length) {
+      html = '<p class="muted" style="font-size:.85rem">' + esc(!cls ? MSG.pickClassFirst : (rooms(cls).length && !checkedRooms().length ? MSG.pickRoomFirst : MSG.noQuestions)) + '</p>';
+    }
+    qs.forEach(function (q) {
+      var a = aiAns[q], opts = spec.questions[q].concat([spec.skip]);
+      html += '<div class="qrow" data-q="' + q + '"><div class="qtitle">' + code('q:' + q, spec.question_text[q] || q) + ' <span class="muted" style="font-weight:400">(' + q + ')</span>'
+           + '<span class="b-chg">&middot; ' + esc(MSG.changed) + '</span><span class="b-open">&middot; ' + esc(MSG.open) + '</span></div>';
+      // the AI's own words are shown as it wrote them (never translated)
+      if (a) { html += '<div class="aibox"><b>' + esc(SRC) + ':</b> ' + code('opt:' + a.answer, a.answer) + (a.confidence ? ' &middot; ' + esc(a.confidence) : '') + (a.cue ? ' &mdash; <span class="aiwords">&ldquo;' + esc(a.cue) + '&rdquo;</span>' : '')
+              + (a.earlier && a.earlier !== a.answer ? ' &middot; <span class="muted">' + esc(MSG.earlier) + ': ' + code('opt:' + a.earlier, a.earlier) + '</span>' : '') + '</div>'; }
+      else { html += '<div class="aibox">' + esc(MSG.aiDidNotAnswer) + '</div>'; }
+      if (spec.presence_only[q]) { html += '<div class="muted" style="font-size:.78rem">' + esc(MSG.presenceOnly) + '</div>'; }
+      html += '<div class="opts">';
+      opts.forEach(function (o) {
+        html += '<label class="opt' + (a && a.answer === o ? ' ai' : '') + '"><input type="radio" name="q_' + q + '" value="' + o + '"> ' + code('opt:' + o, o) + '</label>';
+      });
+      html += '</div><textarea class="note" name="n_' + q + '" placeholder="' + esc(MSG.noteAnswer) + '">' + esc(notes[q] || '') + '</textarea></div>';
+    });
+    qbox.innerHTML = html;
+    qs.forEach(function (q) {
+      var v = picked.hasOwnProperty(q) ? picked[q] : (aiAns[q] ? aiAns[q].answer : '');
+      if (v) { setRadio('q_' + q, v); }
+    });
+    markRows();
+  }
+  function markRows() {
+    var rows = qbox.querySelectorAll('.qrow');
+    for (var i = 0; i < rows.length; i++) {
+      var q = rows[i].getAttribute('data-q'), v = checked('q_' + q), a = aiAns[q];
+      rows[i].classList.toggle('changed', !!a && !!v && v !== a.answer);
+      rows[i].classList.toggle('unanswered', !v);
+    }
+  }
+  function say(text) { msg.textContent = text; msg.style.display = text ? '' : 'none'; if (text) { msg.scrollIntoView({block: 'nearest'}); } }
+  // initial state: the saved (or re-shown) label, else the AI's reading
+  var initClass = cur ? cur.photo_class : (ai.photo_class || '');
+  if (initClass) { setRadio('photo_class', initClass); }
+  if (cur && cur.class_other) { document.getElementById('class_other').value = cur.class_other; }
+  renderRooms();
+  if (cur && cur.room_other) { document.getElementById('room_other').value = cur.room_other; }
+  document.getElementById('room_other').style.display = checkedRooms().indexOf(spec.other) >= 0 ? '' : 'none';
+  renderQuestions();
+  document.getElementById('classopts').addEventListener('change', function (e) {
+    if (e.target && e.target.name === 'photo_class') { touched['class'] = true; }
+    renderRooms(); renderQuestions();
+  });
+  // typing a proposed category / room selects "other" (it is never dropped while another class is checked)
+  document.getElementById('class_other').addEventListener('input', function () {
+    if (this.value.trim() && checked('photo_class') !== spec.other) { setRadio('photo_class', spec.other); touched['class'] = true; renderRooms(); renderQuestions(); }
+  });
+  document.getElementById('room_other').addEventListener('input', function () {
+    if (this.value.trim() && checkedRooms().indexOf(spec.other) < 0) {
+      var o = form.querySelector('input[name="room"][value="' + spec.other + '"]'); if (o) { o.checked = true; }
+      var cls = checked('photo_class'); if (cls) { pickedRoom[cls] = checkedRooms(); }
+      touched['room'] = true; renderQuestions();
+    }
+  });
+  roomopts.addEventListener('change', function () {
+    touched['room'] = true;
+    var cls = checked('photo_class'); if (cls) { pickedRoom[cls] = checkedRooms(); }
+    document.getElementById('room_other').style.display = checkedRooms().indexOf(spec.other) >= 0 ? '' : 'none';
+    renderQuestions();
+  });
+  qbox.addEventListener('change', function (e) {
+    if (e.target && e.target.name && e.target.name.indexOf('q_') === 0) { touched[e.target.name] = true; picked[e.target.name.slice(2)] = e.target.value; }
+    markRows();
+  });
+  form.querySelector('textarea[name="description"]').addEventListener('input', function () { touched['description'] = true; });
+  // the judgments: what the person changed is recorded; the area shows its square feet as it is typed
+  document.getElementById('judgments').addEventListener('change', function (e) {
+    var n = e.target && e.target.name; if (!n) { return; }
+    if (n.indexOf('j_') === 0) { touched[n] = true; }
+    else if (n === 'era' || n === 'evidence' || n === 'flags') { touched[n] = true; }
+    else if (n === 'area_lo' || n === 'area_hi') { touched['area'] = true; }
+    else if (n === 'seen_lo' || n === 'seen_hi') { touched['area_seen'] = true; }
+    else if (n === 'verdict') { touched['verdict'] = true; }
+  });
+  function showSqft() {
+    var lo = parseFloat(document.getElementById('area_lo').value), hi = parseFloat(document.getElementById('area_hi').value);
+    var f = spec.sqft_per_m2, out = '';
+    if (lo > 0 || hi > 0) { var a = lo > 0 ? lo : hi, b = hi > 0 ? hi : lo; out = '(' + Math.round(Math.min(a, b) * f / 5) * 5 + '–' + Math.round(Math.max(a, b) * f / 5) * 5 + ' sqft)'; }
+    document.getElementById('area_sqft').textContent = out;
+  }
+  ['area_lo', 'area_hi'].forEach(function (id) { document.getElementById(id).addEventListener('input', showSqft); });
+  showSqft();
+  document.getElementById('panelbox').addEventListener('input', function () { touched['panels'] = true; });
+  document.getElementById('addpanel').addEventListener('click', function () {
+    var box = document.getElementById('panels'), i = box.querySelectorAll('.panelrow').length;
+    if (i >= 6) { return; }
+    var opts = spec.classes.map(function (c) { return '<option value="' + c + '">' + code('cls:' + c, c) + '</option>'; }).join('');
+    var row = document.createElement('div'); row.className = 'panelrow';
+    row.innerHTML = '<input name="p' + i + '_name" placeholder="' + esc(MSG.panelName) + '" style="width:7em"> '
+      + '<select name="p' + i + '_class">' + opts + '</select> '
+      + '<input name="p' + i + '_rooms" placeholder="' + esc(MSG.panelRooms) + '" style="width:11em"> '
+      + '<input class="area-in" type="number" step="0.5" min="0" name="p' + i + '_lo">&ndash;<input class="area-in" type="number" step="0.5" min="0" name="p' + i + '_hi"> m&sup2; '
+      + '<input class="note" name="p' + i + '_desc" placeholder="' + esc(MSG.panelDesc) + '">';
+    box.appendChild(row); touched['panels'] = true; dirty = true;
+  });
+  form.addEventListener('input', function () { dirty = true; });
+  form.addEventListener('change', function () { dirty = true; });
+  // Enter in a one-line box never submits half a label
+  form.addEventListener('keydown', function (e) {
+    if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey && e.target && e.target.tagName === 'INPUT' && e.target.type === 'text') { e.preventDefault(); }
+  });
+  form.addEventListener('submit', function (e) {
+    var cls = checked('photo_class');
+    if (!cls) { e.preventDefault(); say(MSG.needClass); return; }
+    if (cls === spec.other && !document.getElementById('class_other').value.trim()) { e.preventDefault(); say(MSG.needClassName); return; }
+    if (rooms(cls).length && !checkedRooms().length) { e.preventDefault(); say(MSG.needRoom); return; }
+    if (checkedRooms().indexOf(spec.other) >= 0 && !document.getElementById('room_other').value.trim()) { e.preventDefault(); say(MSG.needRoomName); return; }
+    var open = qbox.querySelectorAll('.qrow.unanswered');
+    if (open.length && !confirm(MSG.unanswered.replace(/%\(n\)s/g, String(open.length)))) { e.preventDefault(); return; }
+    remember();
+    // notes typed on a question a class / room change hid are kept
+    Object.keys(notes).forEach(function (q) {
+      if (notes[q] && !form.querySelector('textarea[name="n_' + q + '"]')) {
+        var h = document.createElement('input'); h.type = 'hidden'; h.name = 'n_' + q; h.value = notes[q]; form.appendChild(h);
+      }
+    });
+    document.getElementById('seconds').value = ((Date.now() - t0) / 1000).toFixed(1);
+    document.getElementById('touched').value = Object.keys(touched).join(',');
+    submitting = true;
+  });
+  // leaving with unsaved edits asks first
+  window.addEventListener('beforeunload', function (e) { if (dirty && !submitting) { e.preventDefault(); e.returnValue = ''; } });
+  function leave(href) { if (!dirty || confirm(MSG.leave)) { submitting = true; location.href = href; } }
+  document.addEventListener('keydown', function (e) {
+    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); form.requestSubmit(form.querySelector('button[value="next"]')); }
+    if (e.altKey && e.key === 'ArrowLeft') { var p = document.getElementById('prevlink'); if (p) { e.preventDefault(); leave(p.href); } }
+    if (e.altKey && e.key === 'ArrowRight') { var n = document.getElementById('nextlink'); if (n) { e.preventDefault(); leave(n.href); } }
+  });
+  var navs = document.querySelectorAll('.lab-top a');
+  for (var i = 0; i < navs.length; i++) {
+    navs[i].addEventListener('click', function (e) { if (dirty) { e.preventDefault(); leave(this.href); } });
+  }
+  {% if err %}dirty = true;{% endif %}
+})();
+</script>
+{% endif %}
+{% endblock %}
