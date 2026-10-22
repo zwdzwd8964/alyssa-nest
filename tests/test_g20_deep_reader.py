@@ -1286,3 +1286,17 @@ def test_a_blind_set_photo_shows_no_prefill_and_its_save_records_none(repo, tmp_
     dr.reveal(lab)
     with TestClient(app) as c:                         # revealed: the pre-fill comes back
         assert "CLAUDE PREFILL" in c.get("/develop/photo-lab/item", params={"key": "t:100"}).text
+
+
+
+def test_cc_import_keeps_the_readers_original_beside_a_verified_reading(tmp_path):
+    lab, items = _lab(tmp_path)
+    work, manifest = _pack(tmp_path, lab, "t:7")
+    out = manifest[0]["out"]
+    _write(out + ".reader.json", dict(SUBMIT, photos=[_ok_photo(n, description="reader %d" % n) for n in (1, 2, 3)]))
+    _write(out, dict(SUBMIT, photos=[_ok_photo(n, description="verified %d" % n) for n in (1, 2, 3)]))
+    _script().main(["cc-import", "--out", str(lab), "--work", str(work), "--run", "cc"])
+    rec = dr._lines(lab, "claude_submissions.jsonl")[-1]
+    assert rec["via"] == "claude-code reader + verifier"
+    assert rec["reader_submission"]["photos"][0]["description"] == "reader 1"
+    assert ll.latest_claude(lab)["t:100"]["label"]["description"] == "verified 1"
