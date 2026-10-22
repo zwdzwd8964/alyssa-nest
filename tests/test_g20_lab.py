@@ -101,6 +101,23 @@ def test_the_lab_refuses_a_data_directory(tmp_path, monkeypatch):
         ll.lab_dir()
 
 
+def test_the_hubs_own_lab_folder_is_the_one_data_directory_allowed(tmp_path, monkeypatch):
+    data = tmp_path / "data"                                  # the hub: NEST_DATA_DIR=/data (its volume)
+    monkeypatch.setenv("NEST_DATA_DIR", str(data))
+    own = data / ll.HUB_LAB_FOLDER
+    monkeypatch.setenv(ll.ENV, str(own))
+    assert ll.lab_dir() == own.resolve()
+    ll.refuse_data_dir(own / ll.LABELS_FILE)                  # its files too
+    ll.write_manifest(own, "t", [])                           # and a write there
+    for other in (data, data / "lab", data / "databases", data / "backups",
+                  own / ".." / "nest.db", tmp_path / "elsewhere" / "data" / ll.HUB_LAB_FOLDER):
+        with pytest.raises(ll.LabError):
+            ll.refuse_data_dir(other)
+    monkeypatch.delenv("NEST_DATA_DIR")                       # no NEST_DATA_DIR: no exception at all
+    with pytest.raises(ll.LabError):
+        ll.lab_dir()
+
+
 def test_the_routes_are_admin_and_serve_only_manifest_photos(repo, tmp_path, monkeypatch):
     from nest.web.app import app
     lid, ids, lab, items = _setup(repo, tmp_path, monkeypatch)
@@ -247,6 +264,22 @@ def test_the_page_reads_side_by_side_chinese_or_english_and_saves_codes(repo, tm
     assert rec["human"]["photo_class"] == "unit_room" and rec["human"]["answers"]["dishwasher"] == "absent"
     assert rec["human"]["note"] == ZH_NOTE                       # saved verbatim, never translated
     assert rec["human"]["text_lang"]["note"] == "zh" and rec["human"]["text_lang"]["description"] == "en"
+
+
+def test_the_instance_default_language_applies_until_the_viewer_picks_one(repo, tmp_path, monkeypatch):
+    from nest.web.app import app
+    lid, ids, lab, items = _setup(repo, tmp_path, monkeypatch)
+    _locale(lab)
+    url, key = "/develop/photo-lab/item", items[0]["key"]
+    monkeypatch.setenv(ll.LANG_DEFAULT_ENV, "en")             # the hub: English first
+    with TestClient(app) as c:
+        en = c.get(url, params={"key": key}).text
+        assert ZH_LEGEND not in en and "What is this photo?" in en and "Side by side" in en   # the switch stays
+        c.cookies.set(ll.LANG_COOKIE, ll.LOCALE_LANG)         # the viewer's pick wins
+        zh = c.get(url, params={"key": key}).text
+        assert ZH_LEGEND in zh and "What is this photo?" not in zh
+    monkeypatch.setenv(ll.LANG_DEFAULT_ENV, "klingon")        # not a mode: side by side, as before
+    assert ll.lang_mode("", {"x": "y"}) == "both" and ll.lang_mode("", {}) == "en"
 
 
 def test_without_a_translation_file_the_page_is_english_only(repo, tmp_path, monkeypatch):

@@ -8,7 +8,9 @@ description, and may propose a class, room or question the questionnaire does no
 ground truth the reader is then taught from (a labeling handbook, examples in the prompt, and a before /
 after comparison on labels held out — each paid step asked first).
 
-Storage, in the lab directory (``NEST_PHOTO_LAB_DIR``; never under a ``data/`` directory):
+Storage, in the lab directory (``NEST_PHOTO_LAB_DIR``; never under a ``data/`` directory, except the lab's
+own folder ``photo-lab`` directly under ``NEST_DATA_DIR`` — the hub's volume is mounted at /data; the Human
+put the lab on the hub on 2026-10-22):
 
 - ``items_<batch>.jsonl`` — the manifest: one photo per line, everything the page shows (the photo's files,
   the listing's other photos, the reading at the time it was built, and any earlier agent gold label);
@@ -84,9 +86,24 @@ def lab_dir():
     return path
 
 
+HUB_LAB_FOLDER = "photo-lab"
+
+
+def hub_lab_dir():
+    """The lab's own folder on the hub (``<NEST_DATA_DIR>/photo-lab``), or None when NEST_DATA_DIR is unset.
+    Nothing but the lab's files lives there; the database code never uses it."""
+    raw = (os.environ.get("NEST_DATA_DIR") or "").strip()
+    return (Path(raw).resolve() / HUB_LAB_FOLDER) if raw else None
+
+
 def refuse_data_dir(path):
-    """The lab never reads or writes inside a ``data/`` directory (Alyssa's live data lives there)."""
-    if "data" in [p.lower() for p in Path(path).resolve().parts]:
+    """The lab never reads or writes inside a ``data/`` directory (Alyssa's live data lives there), except
+    inside its own folder ``photo-lab`` directly under NEST_DATA_DIR (``hub_lab_dir``)."""
+    p = Path(path).resolve()
+    own = hub_lab_dir()
+    if own is not None and (p == own or own in p.parents):
+        return
+    if "data" in [x.lower() for x in p.parts]:
         raise LabError("refusing a lab path inside a data/ directory: %s" % path)
 
 
@@ -572,6 +589,9 @@ LOCALE_LANG = "zh"
 LOCALE_FILE = "ui_%s.json" % LOCALE_LANG
 LANG_COOKIE = "photo_lab_lang"
 LANG_MODES = ("both", LOCALE_LANG, "en")
+# The mode shown until the viewer picks one (both / zh / en; unset = side by side). The hub sets "en"
+# (the Human, 2026-10-22: the public instance reads English first, Chinese one click away).
+LANG_DEFAULT_ENV = "NEST_PHOTO_LAB_LANG"
 CODE_KINDS = ("cls", "room", "opt", "q", "help", "dim", "anchor", "era", "evidence", "flag")
 SENTENCE_KINDS = ("q", "help", "anchor", "era", "evidence", "flag", "dim")   # shown as text, not as a code
 _CJK = re.compile(r"[\u3000-\u303f\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff00-\uffef]")
@@ -592,10 +612,14 @@ def load_locale(directory) -> dict:
 
 
 def lang_mode(requested, locale) -> str:
-    """The display mode: the requested one when valid, else side by side when a translation exists."""
+    """The display mode: English when there is no translation; else the requested one when valid, else the
+    instance's default (``NEST_PHOTO_LAB_LANG``), else side by side."""
     if not locale:
         return "en"
-    return requested if requested in LANG_MODES else "both"
+    if requested in LANG_MODES:
+        return requested
+    default = (os.environ.get(LANG_DEFAULT_ENV) or "").strip().lower()
+    return default if default in LANG_MODES else "both"
 
 
 def code_keys() -> dict:
