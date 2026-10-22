@@ -911,7 +911,10 @@ PROMPT_PIN = (1, "f02d61ed7bc2cd6d516bd0145a20427b7fea2df0e6e2d42e40b18f905a3067
 # 192 earlier cases read exactly as under v2).
 # v4: VERIFY V6, the rehearsal's findings (20 cases added: bedroom-noun D24, other deposits,
 # the non-residential gate; the 239 earlier cases read exactly as under v3).
-RULES_PIN = (4, "d79fa4ef0ec7dcbbced8a59c0eaf29ade9933f602f4ac36c58fb7d431598396f")
+# v5: "bedroom has a window" / "with windows" no longer read as NO window (12 parametrized cases);
+# every fixture case reads exactly as under v4 (checked: the v5 digest with RULES_VERSION forced to 4
+# equals the v4 pin).
+RULES_PIN = (5, "4da943795b53018dcd9c70c0219457057be1f3910af88fc8e15424a061099181")
 
 
 def test_prompt_version_pin():
@@ -1077,3 +1080,21 @@ def test_archive_hard_case_pins():
     assert r.other_unit == "#2E"
     r = ne.read_rules(rows[405][1], rows[405][2])
     assert any(d.target == "below_grade" for d in r.display)
+
+
+# v5: a stated window is never read as no window (it triggered the no_bedroom_window deal-breaker)
+@pytest.mark.parametrize("text", [
+    "Bedroom has a window.", "Bedroom with windows and deep closet.", "Each bedroom has windows.",
+    "The bedroom has a large window.", "Bedroom with window.", "Bedrooms with windows facing the park."])
+def test_v5_a_stated_bedroom_window_is_never_read_as_none(text):
+    f = ne.read_rules(text).results.get("has_bedroom_window")
+    assert f is None or f.value is not False, (text, f and f.rule)
+
+
+@pytest.mark.parametrize("text", [
+    "Windowless bedroom.", "Bedroom without a window.", "The bedroom has no windows.",
+    "Bedroom with no window.", "The bedroom does not have a window.", "Bedroom window: none."])
+def test_v5_a_stated_missing_bedroom_window_still_reads_none(text):
+    f = ne.read_rules(text).results.get("has_bedroom_window")
+    assert f is not None and f.value is False, (text, f and f.rule)
+

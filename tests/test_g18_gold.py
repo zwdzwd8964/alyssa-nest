@@ -75,15 +75,18 @@ MUST_CATCH = {"W4070": {"laundry": "none", "walkup_or_elevator": "walkup", "cat_
 # digests moved only because a reading records its rules_version.
 # v4 (VERIFY V6): again identical to v3 apart from the version stamp (checked by recomputing the
 # v4 digests with RULES_VERSION forced to 3 -> the v3 pin).
-GOLD_RULES_PIN = (4, "1d8dacd86481e6213b7e051af8280f13e4312be7d7dce8bb2cc3b8ec36360b9b",
-                  "78259042d6c5084265d6a5e999f34f9e51650a5d4e027cd78fa7f36608c616f1")
+# v5 (the bedroom-window fix): identical to v4 apart from the version stamp (same check: the v5
+# digests with RULES_VERSION forced to 4 -> the v4 pin; no gold text says "bedroom has a window").
+GOLD_RULES_PIN = (5, "e228e0277fac4ec60a3e862805010f81964be93d80d1c3d51d8908e7ab5ed822",
+                  "024fb45ee0c1f8aa18c727d64dac047877ca5ad56cc9d09f93170a4e997da11f")
 # The hybrid replay (gated LLM facts + decisions) on the recorded outputs: RULES_VERSION,
 # PROMPT_VERSION, model, then the dev and held-out digests. Re-pin after a RULES_VERSION bump
 # or a re-record.
 # v3: the gated facts and hybrid decisions are unchanged (same digests as v2).
 # v4: dev A237 subway 7 (LLM, scope "nearby") accepted, dev A438 subway 3 rule+llm (was a
 # conflict), held-out A238's LLM-only bedroom window rejected (it was the hybrid's one error).
-GOLD_HYBRID_PIN = (4, 1, "gpt-5-mini",
+# v5: the gated facts and hybrid decisions are unchanged (same digests as v4).
+GOLD_HYBRID_PIN = (5, 1, "gpt-5-mini",
                    "b2978942aa35924c65084ac251bf06e6e685d4088bf0ebf00999bc763b5cc105",
                    "3ec93a86f77bc691de61cd8dcdb37a41a44569ad416dcd0436cc166c437ef619")
 

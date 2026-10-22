@@ -56,7 +56,10 @@ from typing import Any, Optional
 # deposit is never the security deposit (rules and gate 2); an LLM subway minute count may be
 # scoped "nearby"; the non-residential gate reads hyphenated use lists ("Office-retail") and
 # lets "residential" cancel a skip only when it describes the offered space.
-RULES_VERSION = 4
+# v5 (2026-10-16, found while building G20): "bedroom has a window", "bedroom with windows", "each
+# bedroom has windows" read as NO bedroom window (the negative pattern took "has / with" before an
+# optional article) and triggered the deal-breaker; "has / with" now count as negative only with "no".
+RULES_VERSION = 5
 PROMPT_VERSION = 1
 LLM_PURPOSE = "note_evidence"
 
@@ -1603,9 +1606,11 @@ _COUNTS = ("one", "two", "three", "four", "five", "six")
 _BEDROOM = r"(?<![\w-])(?<!\d )" + "".join(f"(?<!{w} )" for w in _COUNTS) + "bedroom"
 _NOT_APT_AFTER = r"(?!\s+(?:apartment|unit|home|residence|apt|flat|condo|co-?op|rental|layout|gem))"
 _BEDWIN_NEG_RE = re.compile(
+    # v5: "has" / "with" are negative ONLY with "no" ("has no window", "with no windows") — v4 also took
+    # "has a window" / "with windows" as NO window, which triggered the deal-breaker on a stated window.
     rf"\b(?:windowless|interior|no[- ]window) bedroom\b|{_BEDROOM}s?{_NOT_APT_AFTER}\s+"
-    r"(?:has |with |without |does not have |doesn't have )(?:no |a |any )?windows?\b|"
-    rf"{_BEDROOM}s?{_NOT_APT_AFTER} (?:has |with )no windows?\b|"
+    r"(?:without |does not have |doesn't have )(?:a |any )?windows?\b|"
+    rf"{_BEDROOM}s?{_NOT_APT_AFTER}\s+(?:has|with)\s+no\s+windows?\b|"
     rf"{_BEDROOM}s? windows?\s*:\s*(?:no|none)\b|"                   # v3: "Bedroom window: none"
     rf"{_BEDROOM}s?{_NOT_APT_AFTER}\s+{_NEG_HAS}\s+(?:a |an |any )?windows?\b")
 _BEDWIN_POS_RE = re.compile(

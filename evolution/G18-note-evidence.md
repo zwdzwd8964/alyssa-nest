@@ -842,6 +842,14 @@ by StreetEasy (#237 subway 7). Mutation checks 10/10 killed.
   yet LLM-read (the locked maker button, ≈ $0.25).
 - **The Human's ruling on R8:** New Jersey listings stay in Top Picks.
 - **Recorded:** EVOLUTION_LOG "G18" and the shared landing note after it.
+- **RULES_VERSION 5 (2026-10-16, branch `fix/g18-bedroom-window`, found while building G20; the Human chose a
+  separate fix branch).** `bedroom_window.neg` accepted "has / with" before an optional article, so "Bedroom
+  has a window", "Bedroom with windows (and deep closet)" and "Each bedroom has windows" read as NO bedroom
+  window and triggered the no_bedroom_window deal-breaker (the local copy of the active dataset had one
+  listing blocked this way). "has / with" are now negative only with "no". The 324 gold and fixture texts
+  read exactly as under v4 (the v5 digests with the version forced to 4 equal the v4 pins); 12 new
+  parametrized cases pin both directions. The bump re-runs the one-time pass at the next start ($0, with
+  its safety backup), which re-reads every recorded description with the fixed rule.
 
 ---
 
