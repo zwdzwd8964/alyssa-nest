@@ -2782,7 +2782,10 @@ def photo_lab_index(request: Request, batch: str = "", show: str = ""):
     batches = _ll.progress(items, labels)
     if batch:
         items = [i for i in items if i["batch"] == batch]
-    if show == "todo":
+    if show == "blind":                                  # the blind set's photos, in the order given (D34)
+        order = {k: n for n, k in enumerate(_ll.blind_set(d)["keys"])} if d else {}
+        items = sorted((i for i in items if i["key"] in order), key=lambda i: order[i["key"]])
+    elif show == "todo":
         items = [i for i in items if i["key"] not in labels]
     elif show == "changed":
         items = [i for i in items if _ll.differs(labels.get(i["key"]))]
@@ -2832,6 +2835,10 @@ def _lab_item_page(request, d, items, labels, item, batch, *, saved="", err="", 
     shown = _ll.shown_label(item, claude)
     summary = _ll.latest_claude_listings(d).get((item.get("batch"), item.get("listing_id")))
     blind = _lab_blind(d, item)
+    hidden_prefill = _ll.in_blind_set(d, item) and not blind.get("revealed")
+    if hidden_prefill:
+        # the blind set (D34): no pre-fill until the reveal; the Human labels from scratch
+        claude, shown, summary = None, {}, None
     if blind.get("blind") and not blind.get("revealed"):
         # the pre-fill may share a model with a blind side: no model id reaches the page (review r2 C18)
         shown = {k: v for k, v in (shown or {}).items() if k != "model"}
@@ -2846,7 +2853,7 @@ def _lab_item_page(request, d, items, labels, item, batch, *, saved="", err="", 
         index=[i["key"] for i in in_scope].index(key) + 1 if item in in_scope else 0, total=len(in_scope),
         done=sum(1 for i in in_scope if i["key"] in labels),
         batch=batch, saved=saved, err=err, history=[r for r in _ll.label_history(d) if r["key"] == key],
-        voted=voted, vote_err=vote_err, vote_draft=vote_draft, **blind)
+        voted=voted, vote_err=vote_err, vote_draft=vote_draft, hidden_prefill=hidden_prefill, **blind)
 
 
 @app.get("/develop/photo-lab/item", response_class=HTMLResponse)
@@ -2943,7 +2950,9 @@ async def photo_lab_save(request: Request):
                       None) if shown_at else None
     if claude_rec is None and not shown_at:
         claude_rec = None if (form.get("shown_none") or "") == "1" else _ll.latest_claude(d).get(key)
-    _ll.save_label(d, item, human, seconds, shown=_ll.shown_label(item, claude_rec))
+    # a page that showed no pre-fill (the blind set) records none: every field is the Human's own (D34)
+    shown = None if (form.get("shown_hidden") or "") == "1" else _ll.shown_label(item, claude_rec)
+    _ll.save_label(d, item, human, seconds, shown=shown)
     labels[key] = True
     back = "/develop/photo-lab/item?" + urlencode({"key": key, "batch": batch})
     if form.get("go") == "stay":

@@ -1248,3 +1248,41 @@ def test_a_paid_claude_zoom_round_is_never_stranded_by_its_reserve(tmp_path):
             assert sent == [], (cap, "stopped after paying")             # refused before anything was paid
         else:
             assert out["status"] == "ok", (cap, out)
+
+
+# --- D33 / D34 ----------------------------------------------------------------------------------------------------
+def test_the_proposed_dimensions_are_approved():
+    assert ll.PROPOSED_DIMS == () and ll.SCORE_DIMS["storage"][0] == "Storage"
+
+
+def test_a_blind_set_photo_shows_no_prefill_and_its_save_records_none(repo, tmp_path, monkeypatch):
+    from starlette.testclient import TestClient
+
+    from nest.web.app import app
+
+    lab, items = _lab(tmp_path)
+    monkeypatch.setenv(ll.ENV, str(lab))
+    item = [i for i in items if i["key"] == "t:100"][0]
+    ll.save_claude_label(lab, item, dr.to_label(item, _ok_photo(1, description="CLAUDE PREFILL")), "claude-opus-5-5",
+                         run="cc")
+    ll.save_claude_listing(lab, "t", 7, dr.to_summary(dict(SUBMIT["listing"], verdict="CLAUDE LISTING")),
+                           "claude-opus-5-5", run="cc")
+    (lab / ll.BLIND_SET_FILE).write_text(json.dumps({"keys": ["t:100"], "listings": [["t", 7]]}), encoding="utf-8")
+    with TestClient(app) as c:
+        page = c.get("/develop/photo-lab/item", params={"key": "t:100"}).text
+        assert "CLAUDE PREFILL" not in page and "CLAUDE LISTING" not in page and "blind set" in page
+        other = c.get("/develop/photo-lab/item", params={"key": "t:101"}).text      # same listing: hidden too
+        assert "CLAUDE LISTING" not in other
+        index = c.get("/develop/photo-lab", params={"show": "blind"}).text
+        assert "key=t%3A100" in index and "key=t%3A101" not in index
+        r = c.post("/develop/photo-lab/item", data={"key": "t:100", "base": "", "shown_none": "1", "shown_hidden": "1",
+                                                   "photo_class": "unit_room", "room": "studio_main",
+                                                   "description": "from scratch", "touched": "class,room,description"},
+                   follow_redirects=False)
+    assert r.status_code == 303
+    rec = ll.latest_labels(lab)["t:100"]
+    assert "shown" not in rec and rec["human"]["touched"] == ["class", "description", "room"]
+    _read_both(lab, items)
+    dr.reveal(lab)
+    with TestClient(app) as c:                         # revealed: the pre-fill comes back
+        assert "CLAUDE PREFILL" in c.get("/develop/photo-lab/item", params={"key": "t:100"}).text

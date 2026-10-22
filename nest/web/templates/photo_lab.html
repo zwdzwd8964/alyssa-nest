@@ -136,7 +136,9 @@
      &nbsp;&middot;&nbsp;<a href="/develop/photo-lab/export">{{ t("Download all labels (JSON)") }}</a></p>
   <p class="muted">{{ t("Show") }}: <a href="/develop/photo-lab?batch={{ batch|urlencode }}">{{ t("all") }}</a> &middot;
      <a href="/develop/photo-lab?batch={{ batch|urlencode }}&amp;show=todo">{{ t("not labeled") }}</a> &middot;
-     <a href="/develop/photo-lab?batch={{ batch|urlencode }}&amp;show=changed">{{ t("labeled differently from the AI") }}</a></p>
+     <a href="/develop/photo-lab?batch={{ batch|urlencode }}&amp;show=changed">{{ t("labeled differently from the AI") }}</a> &middot;
+     <a href="/develop/photo-lab?show=blind">{{ t("the blind set") }}</a></p>
+  {% if show == 'blind' %}<p>{{ t("The blind set: label each photo from scratch (no pre-fill is shown), then compare the two readers below it and vote. Their names stay hidden until you reveal them.") }}</p>{% endif %}
 </section>
 <section class="panel">
   <div class="lab-tiles">
@@ -261,6 +263,7 @@
 {% elif saved %}<div class="lab-toast">{{ tf("Saved the previous photo (%(key)s).", key=saved) }}</div>{% endif %}
 {% if err %}<div class="lab-toast err">{{ t("Not saved") }}: {{ t(err) }}.</div>{% endif %}
 {% if voted == item.key %}<div class="lab-toast">{{ t("Your vote is saved.") }} <a href="#blind">{{ t("Back to the comparison") }}</a></div>{% endif %}
+{% if hidden_prefill %}<div class="lab-toast">{{ t("This photo is in the blind set: no pre-fill until you reveal the readers. Label it from scratch, then compare the two readings below and vote.") }}</div>{% endif %}
 {% if vote_err and not blind %}<div class="lab-toast err">{{ t("Your vote was not saved") }}: {{ t(vote_err) }}.{% if vote_draft and vote_draft.note %}<br>{{ t("What you wrote:") }} <textarea class="note" readonly>{{ vote_draft.note }}</textarea>{% endif %}</div>{% endif %}
 {% if blind %}<p class="lab-ctx"><a href="#blind">{{ t("Two new readers read this photo: compare them blind") }} &darr;</a>{% if vote %} &middot; {{ t("you voted") }}{% endif %}{% if vote_err %} &middot; <b>{{ t("your vote was not saved") }}</b>{% endif %}</p>{% endif %}
 
@@ -307,6 +310,7 @@
     {# which pre-fill this page shows: the save records exactly that one (r3 C4) #}
     <input type="hidden" name="shown_at" value="{{ claude.labeled_at if claude else '' }}">
     {% if not claude %}<input type="hidden" name="shown_none" value="1">{% endif %}
+    {% if hidden_prefill %}<input type="hidden" name="shown_hidden" value="1">{% endif %}
 
     <fieldset>
       <legend>{{ t("What is this photo?") }}</legend>
