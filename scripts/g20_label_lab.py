@@ -523,15 +523,23 @@ def cmd_cc_check(a):
     print("OK")
 
 
-def _cc_record(a, key, sub, problems, litems, zooms, imported):
-    """The raw submission and what became of it (how many photos were imported), one line per import."""
+def _cc_record(a, key, sub, problems, litems, zooms, imported, out_path=None):
+    """The raw submission and what became of it (how many photos were imported), one line per import. When a
+    verifier corrected the reading (D35), the reader's original (``<out>.reader.json``) is kept beside it."""
     from nest.vision import label_lab as ll
 
+    rec = {"key": key, "at": ll.now_iso(), "model": a.model, "run": a.run, "via": "claude-code",
+           "imported": bool(imported), "photos_imported": imported, "problems": problems,
+           "media_ids": [i["media_id"] for i in litems], "zooms": zooms, "submission": sub}
+    original = Path(str(out_path) + ".reader.json") if out_path else None
+    if original is not None and original.is_file():
+        try:
+            rec["reader_submission"] = json.loads(original.read_text(encoding="utf-8"))
+            rec["via"] = "claude-code reader + verifier"
+        except ValueError:
+            rec["reader_submission_unreadable"] = True
     with open(Path(a.out) / "claude_submissions.jsonl", "a", encoding="utf-8") as fh:
-        fh.write(json.dumps({"key": key, "at": ll.now_iso(), "model": a.model, "run": a.run, "via": "claude-code",
-                             "imported": bool(imported), "photos_imported": imported, "problems": problems,
-                             "media_ids": [i["media_id"] for i in litems], "zooms": zooms, "submission": sub},
-                            ensure_ascii=False, sort_keys=True) + "\n")
+        fh.write(json.dumps(rec, ensure_ascii=False, sort_keys=True) + "\n")
 
 
 def cmd_cc_import(a):
@@ -570,7 +578,7 @@ def cmd_cc_import(a):
             zooms = [json.loads(x) for x in zlog.read_text(encoding="utf-8").splitlines() if x.strip()] \
                 if zlog.is_file() else []
             if not accept:
-                _cc_record(a, key, sub, problems, litems, zooms, imported=0)
+                _cc_record(a, key, sub, problems, litems, zooms, imported=0, out_path=m["out"])
                 bad.append((key, "not imported: " + "; ".join(problems[:5])))
                 continue
             by_n, _dupes, _bad = dr._photo_map(sub, len(litems))   # the first copy, as the check reads it
@@ -593,7 +601,7 @@ def cmd_cc_import(a):
                 ll.save_claude_listing(a.out, batch, lid, summary, a.model, run=a.run,
                                        status="kept_incomplete" if problems else None, problems=problems)
                 listings += 1
-            _cc_record(a, key, sub, problems, litems, zooms, imported=len(labels))
+            _cc_record(a, key, sub, problems, litems, zooms, imported=len(labels), out_path=m["out"])
             if problems:
                 bad.append((key, "imported incomplete (finished photos only): " + "; ".join(problems[:5])))
         except SystemExit as e:
