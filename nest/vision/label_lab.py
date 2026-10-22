@@ -672,17 +672,34 @@ SCORE_DIMS = {
                                 4: "well arranged", 5: "excellent use of space"}),
     "cleanliness": ("Cleanliness", {1: "dirty or badly cluttered", 2: "messy", 3: "acceptable", 4: "clean",
                                     5: "spotless"}),
-    # proposed by Claude, pending the Human's approval (D29)
-    "storage": ("Storage (proposed)", {1: "none visible", 2: "very little", 3: "some", 4: "good",
-                                       5: "generous built-in storage"}),
-    "privacy": ("Privacy and outlook (proposed)", {1: "windows face a wall or neighbours up close",
-                                                   2: "overlooked", 3: "ordinary", 4: "open outlook",
-                                                   5: "open and private"}),
-    "photo_honesty": ("Photo honesty (proposed)", {1: "misleading: heavy edits, extreme wide angle or hides "
+    # proposed by Claude (D29), approved by the Human as lab dimensions (D33, 2026-10-22); whether any score
+    # uses them is still open (like D9)
+    "storage": ("Storage", {1: "none visible", 2: "very little", 3: "some", 4: "good",
+                            5: "generous built-in storage"}),
+    "privacy": ("Privacy and outlook", {1: "windows face a wall or neighbours up close",
+                                        2: "overlooked", 3: "ordinary", 4: "open outlook",
+                                        5: "open and private"}),
+    "photo_honesty": ("Photo honesty", {1: "misleading: heavy edits, extreme wide angle or hides "
                                                       "problems", 2: "noticeably flattering", 3: "usual listing "
                                                    "photo", 4: "fair", 5: "plain and faithful"}),
 }
-PROPOSED_DIMS = ("storage", "privacy", "photo_honesty")
+PROPOSED_DIMS = ()            # D33: all approved
+BLIND_SET_FILE = "blind_set.json"
+
+
+def blind_set(directory) -> dict:
+    """The blind set (D34): {"keys": [photo keys the Human was given], "listings": [[batch, listing_id], ...]}.
+    Every photo of these listings is shown without a pre-fill until its pair is revealed, so the Human labels it
+    from scratch and cannot match a blind side to the pre-fill. Empty when there is none."""
+    try:
+        data = json.loads((Path(directory) / BLIND_SET_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {"keys": [], "listings": []}
+    return {"keys": list(data.get("keys") or []), "listings": [list(x) for x in data.get("listings") or []]}
+
+
+def in_blind_set(directory, item) -> bool:
+    return [item.get("batch"), item.get("listing_id")] in blind_set(directory)["listings"]
 ERAS = ("prewar", "postwar", "1980_2009", "2010_plus", "unknown")
 ERA_TEXT = {"prewar": "pre-war (before about 1940)", "postwar": "post-war (about 1940-1979)",
             "1980_2009": "about 1980-2009", "2010_plus": "2010 or later", "unknown": "cannot tell"}
