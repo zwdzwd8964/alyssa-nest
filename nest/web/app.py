@@ -2707,7 +2707,8 @@ def photo_answers_status():
 # ---------------------------------------------------------------------------
 # G20 — the photo labeling lab (temporary, maker-only; nest/vision/label_lab.py). The Human labels photos
 # against the survivor's pre-analysis; the labels (append-only, in the lab directory) teach the reader.
-# Only when NEST_PHOTO_LAB_DIR is set (its own instance on a scratch copy); no provider call, no DB write.
+# Only when NEST_PHOTO_LAB_DIR is set (its own local instance on a scratch copy, or the hub's own folder
+# <NEST_DATA_DIR>/photo-lab); no provider call, no DB write.
 # ---------------------------------------------------------------------------
 def _lab_render(request, d, status_code=200, **ctx):
     """Render the lab page with its interface language (D25): ``t`` (markup), ``tp`` (plain, for
