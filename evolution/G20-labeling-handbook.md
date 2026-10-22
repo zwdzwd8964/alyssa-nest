@@ -44,6 +44,10 @@ Where the readers and the Human labeled the same photo differently, the Human ru
   then asks about its sleeping area, and an absence it cannot show stays "not in view").
 - **A semi-basement window that looks into a window well looks onto a close wall** (wall_close). "Unclear" is only
   for panes that show nothing that can be made out.
+- **A low-information photo weighs little** (the Human's note on a bare hallway, 2026-10-22: "efficiency is low,
+  information is limited; when other data is sufficient, drop such low-efficiency data"). Say so plainly in its
+  verdict, score only what it truly shows (0 elsewhere), and let the listing's judgment rest on the photos that
+  carry information.
 
 ## 2. Judgments (scores 1–5, anchors in the lab; null = this photo cannot show it)
 
