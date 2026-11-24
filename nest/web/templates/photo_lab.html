@@ -136,8 +136,8 @@
      &nbsp;&middot;&nbsp;<a href="/develop/photo-lab/export">{{ t("Download all labels (JSON)") }}</a></p>
   <p class="muted">{{ t("Show") }}: <a href="/develop/photo-lab?batch={{ batch|urlencode }}">{{ t("all") }}</a> &middot;
      <a href="/develop/photo-lab?batch={{ batch|urlencode }}&amp;show=todo">{{ t("not labeled") }}</a> &middot;
-     <a href="/develop/photo-lab?batch={{ batch|urlencode }}&amp;show=changed">{{ t("labeled differently from the AI") }}</a> &middot;
-     <a href="/develop/photo-lab?show=blind">{{ t("the blind set") }}</a></p>
+     <a href="/develop/photo-lab?batch={{ batch|urlencode }}&amp;show=changed">{{ t("labeled differently from the AI") }}</a>{% if has_blind_set %} &middot;
+     <a href="/develop/photo-lab?show=blind">{{ t("the blind set") }}</a>{% endif %}</p>
   {% if show == 'blind' %}<p>{{ t("The blind set: label each photo from scratch (no pre-fill is shown), then compare the two readers below it and vote. Their names stay hidden until you reveal them.") }}</p>{% endif %}
 </section>
 <section class="panel">
@@ -162,6 +162,7 @@
     {{ tf("Both good: %(g)s; both poor: %(p)s.", g=deep.tally.both_good, p=deep.tally.both_poor) }}
     {% if deep.tally.hidden %}{{ tf("%(n)s decided vote(s) wait for the reveal.", n=deep.tally.hidden) }}{% endif %}
     {% if deep.tally.sighted %}{{ tf("%(n)s vote(s) cast after the reveal are kept apart.", n=deep.tally.sighted) }}{% endif %}
+    {% if deep.tally.with_prefill %}{{ tf("%(n)s vote(s) cast with a pre-fill on the page are kept apart: the pre-fill can match one side.", n=deep.tally.with_prefill) }}{% endif %}
     {% if deep.tally.stale %}{{ tf("%(n)s vote(s) judged an earlier reading and are not counted.", n=deep.tally.stale) }}{% endif %}</p>
   {% if deep.revealed %}
   <p class="muted">{{ t("Agreement with your labels counts only what you set yourself, in labels saved before the reading; pre-filled values you saved unchanged are counted apart, as agreement with an earlier reader.") }}
@@ -189,14 +190,15 @@
 <section class="panel">
   <h3>{{ t("How you corrected Claude's labels") }}</h3>
   <p class="muted">{{ tf("%(n)s photo(s) saved over a Claude label.", n=vs_claude.n) }}
-    {% if vs_claude.area[1] %}{{ tf("Area ranges overlapped on %(k)s of %(n)s.", k=vs_claude.area[0], n=vs_claude.area[1]) }}{% endif %}</p>
+    {% if vs_claude.area[1] %}{{ tf("Area ranges overlapped on %(k)s of %(n)s.", k=vs_claude.area[0], n=vs_claude.area[1]) }}{% endif %}
+    {% if vs_claude.area_kept %}{{ tf("%(n)s area(s) left as Claude gave them are not counted.", n=vs_claude.area_kept) }}{% endif %}</p>
   <table class="agree">
     <tr><th>{{ t("What you changed") }}</th><th>{{ t("Photos") }}</th></tr>
     {% for f, n in vs_claude.fields|dictsort(by='value', reverse=true) %}<tr><td>{{ f }}</td><td>{{ n }}</td></tr>{% endfor %}
   </table>
   <table class="agree">
-    <tr><th>{{ t("Score") }}</th><th>{{ t("Mean gap (points)") }}</th><th>{{ t("Photos") }}</th></tr>
-    {% for dim, g in vs_claude.score_gap|dictsort %}<tr><td>{{ tcode("dim:" + dim) }}</td><td>{{ g[0] }}</td><td>{{ g[1] }}</td></tr>{% endfor %}
+    <tr><th>{{ t("Score") }}</th><th>{{ t("Mean gap (points)") }}</th><th>{{ t("Photos") }}</th><th>{{ t("Left as Claude gave it (not counted)") }}</th></tr>
+    {% for dim in (vs_claude.score_gap.keys()|list + vs_claude.score_kept.keys()|list)|unique|sort %}{% set g = vs_claude.score_gap.get(dim) %}<tr><td>{{ tcode("dim:" + dim) }}</td><td>{{ g[0] if g else '-' }}</td><td>{{ g[1] if g else 0 }}</td><td class="muted">{{ vs_claude.score_kept.get(dim, 0) }}</td></tr>{% endfor %}
   </table>
   <h3>{{ t("Descriptions side by side") }}</h3>
   <table class="agree">
@@ -211,8 +213,9 @@
 {% endif %}
 <section class="panel">
   <h3>{{ t("How the AI's pre-analysis agrees with your labels") }}</h3>
-  <p class="muted">{{ t("Counted only where both of you gave an answer (a question you marked skip is left out).") }}
-     {{ tf("%(n)s photo(s) labeled.", n=agree.labeled) }}</p>
+  <p class="muted">{{ t("Counted only where you set the value yourself and both of you gave an answer (a question you marked skip is left out).") }}
+     {{ tf("%(n)s photo(s) labeled.", n=agree.labeled) }}
+     {% if agree.kept['class'][1] or agree.kept.room[1] or agree.kept.questions[1] %}{{ tf("Pre-filled values you saved unchanged are not counted as your agreement: class %(c)s, room %(r)s, answers %(a)s.", c="%s/%s"|format(agree.kept['class'][0], agree.kept['class'][1]), r="%s/%s"|format(agree.kept.room[0], agree.kept.room[1]), a="%s/%s"|format(agree.kept.questions[0], agree.kept.questions[1])) }}{% endif %}</p>
   <table class="agree">
     <tr><th>{{ t("Item") }}</th><th>{{ t("Agree") }}</th><th>{{ t("Of") }}</th><th>{{ t("Most common: AI -> you") }}</th></tr>
     <tr><td>{{ t("Photo class") }}</td><td>{{ agree['class'][0] }}</td><td>{{ agree['class'][1] }}</td><td></td></tr>
@@ -372,6 +375,7 @@
         {% set sv = (jv.area_seen_m2 if jv else none) or [] %}
         <input class="area-in" type="number" step="0.5" min="0" name="seen_lo" id="seen_lo" value="{{ sv[0] if sv else '' }}"> &ndash;
         <input class="area-in" type="number" step="0.5" min="0" name="seen_hi" id="seen_hi" value="{{ sv[1] if sv|length > 1 else '' }}"> m&sup2;
+        <span class="muted" id="seen_sqft"></span>
         {% if cj.area_seen_m2 %}<div class="chint">{{ src }}: {{ cj.area_seen_m2[0] }}&ndash;{{ cj.area_seen_m2[1] }} m&sup2; ({{ cj.area_seen_sqft[0] }}&ndash;{{ cj.area_seen_sqft[1] }} sqft)</div>{% endif %}
         <div class="jname">{{ t("Area of the whole room (an estimate where walls are out of view) (m2)") }}</div>
         {% set av = (jv.area_m2 if jv else none) or [] %}
@@ -465,7 +469,8 @@
     {% if blind_listing %}{{ t("The two whole-listing boxes, X and Y, are shuffled apart from A and B: X is not necessarily A.") }}{% endif %}</p>
   {% if vote_err %}<div class="lab-toast err">{{ t("Your vote was not saved") }}: {{ t(vote_err) }}.</div>{% endif %}
   {% if vote_stale %}<p class="muted">{{ t("You voted on an earlier reading of this photo; these readings are new.") }}</p>{% endif %}
-  {% if revealed %}<p class="muted">{{ t("The sides of this photo are revealed: a vote now is recorded as sighted, apart from your blind votes.") }}</p>{% endif %}
+  {% if revealed %}<p class="muted">{{ t("The sides of this photo are revealed: a vote now is recorded as sighted, apart from your blind votes.") }}</p>
+  {% elif ((claude or listing_summary) and not hidden_prefill) or (label and label.shown_source == 'claude') %}<p class="muted">{{ t("A pre-fill is on this page and can match one side: a vote here is recorded as cast with the pre-fill, apart from your blind votes.") }}</p>{% endif %}
   {% if blind_listing %}
   <div class="cols">
     {% for side in ['A', 'B'] %}{% set ls = blind_listing[side].summary %}
@@ -697,12 +702,15 @@
     else if (n === 'verdict') { touched['verdict'] = true; }
   });
   function showSqft() {
-    var lo = parseFloat(document.getElementById('area_lo').value), hi = parseFloat(document.getElementById('area_hi').value);
-    var f = spec.sqft_per_m2, out = '';
-    if (lo > 0 || hi > 0) { var a = lo > 0 ? lo : hi, b = hi > 0 ? hi : lo; out = '(' + Math.round(Math.min(a, b) * f / 5) * 5 + '–' + Math.round(Math.max(a, b) * f / 5) * 5 + ' sqft)'; }
-    document.getElementById('area_sqft').textContent = out;
+    // both area rows (D32: the part shown, the whole room) show their range in sqft as it is typed
+    [['area_lo', 'area_hi', 'area_sqft'], ['seen_lo', 'seen_hi', 'seen_sqft']].forEach(function (ids) {
+      var lo = parseFloat(document.getElementById(ids[0]).value), hi = parseFloat(document.getElementById(ids[1]).value);
+      var f = spec.sqft_per_m2, out = '';
+      if (lo > 0 || hi > 0) { var a = lo > 0 ? lo : hi, b = hi > 0 ? hi : lo; out = '(' + Math.round(Math.min(a, b) * f / 5) * 5 + '–' + Math.round(Math.max(a, b) * f / 5) * 5 + ' sqft)'; }
+      document.getElementById(ids[2]).textContent = out;
+    });
   }
-  ['area_lo', 'area_hi'].forEach(function (id) { document.getElementById(id).addEventListener('input', showSqft); });
+  ['area_lo', 'area_hi', 'seen_lo', 'seen_hi'].forEach(function (id) { document.getElementById(id).addEventListener('input', showSqft); });
   showSqft();
   document.getElementById('panelbox').addEventListener('input', function () { touched['panels'] = true; });
   document.getElementById('addpanel').addEventListener('click', function () {

@@ -87,8 +87,9 @@ def test_other_class_or_room_asks_every_question_and_keeps_the_proposal(repo, tm
 
 def test_agreement_counts_only_answered_and_lists_differences(repo, tmp_path, monkeypatch):
     lid, ids, lab, items = _setup(repo, tmp_path, monkeypatch)
-    ll.save_label(lab, items[0], ll.parse_form(items[0], _form(note="the AI took a cabinet for a dishwasher")))
-    ll.save_label(lab, items[1], ll.parse_form(items[1], _form(photo_class="exterior", room="")))
+    ll.save_label(lab, items[0], ll.parse_form(items[0], _form(note="the AI took a cabinet for a dishwasher",
+                                                                 touched="class,room,q_dishwasher")))
+    ll.save_label(lab, items[1], ll.parse_form(items[1], _form(photo_class="exterior", room="", touched="class")))
     agree = ll.agreement(ll.load_items(lab), ll.latest_labels(lab))
     assert agree["labeled"] == 2 and agree["class"] == [1, 1] and agree["questions"]["dishwasher"] == [0, 1]
     assert agree["confusions"]["dishwasher"] == {"present -> absent": 1}
@@ -286,7 +287,7 @@ def test_a_photo_may_show_several_rooms_and_asks_each_rooms_questions(repo, tmp_
     key = items[0]["key"]
     with TestClient(app) as c:
         c.post("/develop/photo-lab/item", data={"key": key, "base": "", **_form(
-            room=["living_room", "kitchen"], q_natural_light="bright", q_windows="2")})
+            room=["living_room", "kitchen"], q_natural_light="bright", q_windows="2", touched="room")})
     rec = ll.latest_labels(lab)[key]
     assert rec["human"]["rooms"] == ["kitchen", "living_room"] and rec["human"]["room"] == "kitchen"
     assert rec["human"]["answers"]["natural_light"] == "bright" and rec["human"]["answers"]["dishwasher"] == "absent"
@@ -365,3 +366,35 @@ def test_a_reopened_photo_shows_the_humans_own_judgments_not_claudes(repo, tmp_p
         page = c.get("/develop/photo-lab/item", params={"key": items[0]["key"]}).text
     assert 'name="j_light" value="5" checked' in page and 'name="j_light" value="2" checked' not in page
     assert 'name="era" value="postwar" checked' in page and 'name="era" value="prewar" checked' not in page
+
+
+# --- the self-review patrol (2026-11-23) -------------------------------------------------------------
+def test_agreement_counts_only_what_the_human_set_and_keeps_an_unchanged_prefill_apart(repo, tmp_path, monkeypatch):
+    lid, ids, lab, items = _setup(repo, tmp_path, monkeypatch)
+    # the Human left the pre-selected class, room and dishwasher answer as they were: not their agreement
+    kept = _form(q_dishwasher="present", touched="description")
+    ll.save_label(lab, items[0], ll.parse_form(items[0], kept))
+    agree = ll.agreement(ll.load_items(lab), ll.latest_labels(lab))
+    assert agree["class"] == [0, 0] and agree["room"] == [0, 0] and agree["questions"] == {}
+    assert agree["kept"] == {"class": [1, 1], "room": [1, 1], "questions": [2, 2]}
+    assert agree["confusions"] == {}
+    # the same values, set by the Human: now they count
+    ll.save_label(lab, items[0], ll.parse_form(items[0], dict(kept, touched="class,room,q_dishwasher")))
+    agree = ll.agreement(ll.load_items(lab), ll.latest_labels(lab))
+    assert agree["class"] == [1, 1] and agree["questions"]["dishwasher"] == [1, 1]
+    assert agree["kept"] == {"class": [0, 0], "room": [0, 0], "questions": [1, 1]}      # room_in_full still kept
+
+
+def test_a_score_left_as_claude_gave_it_is_no_zero_gap(tmp_path):
+    lab = tmp_path / "lab"
+    lab.mkdir()
+    scores = lambda **kw: {"scores": {d: {"score": kw.get(d, 3)} for d in ll.SCORE_DIMS}, "area_m2": [10, 12]}
+    rec = {"key": "t:1", "media_id": 1, "saved_at": "2026-11-23T00:00:00Z", "shown_source": "claude",
+           "shown": {"photo_class": "unit_room", "rooms": ["kitchen"], "judgments": scores()},
+           "human": {"photo_class": "unit_room", "rooms": ["kitchen"], "room": "kitchen",
+                     "judgments": dict(scores(light=5), area_m2=[10, 12]), "touched": ["j_light"]}}
+    (lab / ll.LABELS_FILE).write_text(json.dumps(rec) + "\n", encoding="utf-8")
+    got = ll.claude_agreement(ll.latest_labels(lab))
+    assert got["score_gap"] == {"light": [2.0, 1]}                      # only the score the Human set
+    assert got["score_kept"] == {d: 1 for d in ll.SCORE_DIMS if d != "light"}
+    assert got["area"] == [0, 0] and got["area_kept"] == 1                # an untouched area is no overlap

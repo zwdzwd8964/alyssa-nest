@@ -58,9 +58,9 @@ Where the readers and the Human labeled the same photo differently, the Human ru
 | Building era | facade brick and ornament (pre-war), cast-iron radiators, parquet / herringbone, small hex tiles, pink or green tile (post-war), glass-and-metal facade, flat-panel cabinets (2010+) |
 | Use of space | whether the room works: furniture fits, circulation, awkward splits (a bathroom squeezed into two parts), enough for one person |
 | Cleanliness | clutter, dirt on floors and surfaces (shared spaces too) |
-| Storage (proposed) | closets, built-ins, cabinet runs |
-| Privacy and outlook (proposed) | windows facing a wall or neighbours up close vs an open view |
-| Photo honesty (proposed) | edits, lens, framing that hides something |
+| Storage | closets, built-ins, cabinet runs |
+| Privacy and outlook | windows facing a wall or neighbours up close vs an open view |
+| Photo honesty | edits, lens, framing that hides something |
 
 Flags: possible model unit · virtually staged · exposure edited · wide-angle · semi-basement / below grade ·
 collage · duplicate of another photo · a maintenance problem shows.

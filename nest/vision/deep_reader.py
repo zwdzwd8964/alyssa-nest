@@ -749,11 +749,35 @@ def _strings(out, where, value):
     return value
 
 
-def _area_ok(out, where, value):
+def _area_ok(out, where, value, field="area_m2") -> bool:
+    """Whether ``value`` is [] or a [low, high] range in m2; a problem names the field it is about (patrol
+    2026-11-23: area_seen_m2's problem said area_m2, so a fix could land on the wrong field)."""
     ok = isinstance(value, list) and (value == [] or (len(value) == 2 and all(
         isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0 for v in value) and value[0] <= value[1]))
     if not ok:
-        out.append("%s: area_m2 must be [] or [low, high] in square metres" % where)
+        out.append("%s: %s must be [] or [low, high] in square metres" % (where, field))
+    return ok
+
+
+def _area_conflict(p, n) -> list:
+    """The part a photo shows cannot be larger than its whole room (D32): a problem only for a clear
+    contradiction (the part's low end above the room's high end), and only between two well-formed ranges."""
+    if not isinstance(p, dict):
+        return []
+    whole, seen = p.get("area_m2"), p.get("area_seen_m2")
+    if not (_area_ok([], "", whole) and _area_ok([], "", seen) and whole and seen) or seen[0] <= whole[1]:
+        return []
+    return ["PHOTO %d: area_seen_m2 %s starts above the whole room's area_m2 %s: the part shown is never larger "
+            "than the room" % (n, seen, whole)]
+
+
+def area_conflicts(submission, n_photos) -> list:
+    """``_area_conflict`` for every photo of a submission (the API reader sends these back too, as cc-check
+    reports them; patrol 2026-11-24)."""
+    if not isinstance(submission, dict):
+        return []
+    by_n, _dupes, _bad = _photo_map(submission, n_photos)
+    return [pr for n, p in sorted(by_n.items()) for pr in _area_conflict(p, n)]
 
 
 def _text_ok(out, where, value):
@@ -801,7 +825,8 @@ def _photo_extra(p, n) -> list:
     for f in _strings(out, where + " flags", p.get("flags")):
         _vocab(out, where + " flag", f, ll.FLAGS)
     _area_ok(out, where, p.get("area_m2"))
-    _area_ok(out, where + " (area_seen_m2)", p.get("area_seen_m2"))
+    _area_ok(out, where, p.get("area_seen_m2"), "area_seen_m2")
+    out += _area_conflict(p, n)                 # only between two well-formed ranges
     panels = p.get("panels")
     if not isinstance(panels, list):
         out.append(where + ": panels must be a list")
@@ -844,7 +869,7 @@ def check_submission(submission, n_photos) -> list:
     lst = submission.get("listing")
     if isinstance(lst, dict):
         _vocab(out, "listing building_era", lst.get("building_era"), ll.ERAS)
-        _area_ok(out, "listing total", lst.get("total_area_m2"))
+        _area_ok(out, "listing total", lst.get("total_area_m2"), "total_area_m2")
         for k in ("finish", "light"):
             if isinstance(lst.get(k), bool) or lst.get(k) not in (0, 1, 2, 3, 4, 5):
                 out.append("listing %s must be an integer 0-5" % k)
@@ -968,7 +993,7 @@ def read_listing(directory, items, batch, listing_id, model, *, run, budget, cli
             submit = [cl for cl in turn.calls if cl[1] == "submit_reading"]
             if submit:
                 sub = submit[-1][2]
-                problems = incomplete(sub, len(litems))
+                problems = incomplete(sub, len(litems)) + area_conflicts(sub, len(litems))
                 cut = turn.stop == "max_tokens"
                 if cut:
                     problems = problems + ["the reading was cut off at the output limit"]
@@ -1237,14 +1262,16 @@ def complete(rec) -> bool:
     return (rec or {}).get("status", "ok") == "ok"
 
 
-def save_vote(directory, key, choice, note, pair, ids, blind) -> dict:
+def save_vote(directory, key, choice, note, pair, ids, blind, prefill_visible=False) -> dict:
     """A vote line, tied to the readings it judged (``ids``), naming the sides' models as they were then, and
-    saying whether the sides were still hidden."""
+    saying whether the sides were still hidden and whether the page showed Claude's pre-fill (a vote cast with
+    it visible is never blind: the pre-fill can match one side, D35)."""
     if choice not in VOTE_CHOICES:
         raise ll.LabError(ll.VOTE_PICK)
     rec = {"key": key, "at": stamp(), "choice": choice, "note": ll._clean(note, ll.NOTE_MAX),
            "a": (pair or {}).get("A"), "b": (pair or {}).get("B"), "a_id": (ids or {}).get("A"),
-           "b_id": (ids or {}).get("B"), "blind": bool(blind)}
+           "b_id": (ids or {}).get("B"), "blind": bool(blind) and not prefill_visible,
+           "prefill_visible": bool(prefill_visible)}
     _append(directory, VOTES_FILE, rec)
     return rec
 
@@ -1284,17 +1311,51 @@ def vote_for(directory, key, recs, ids):
     return mine, stale and mine is None
 
 
+PREFILL_EVENT = "prefill_visible"
+
+
+def _prefill_rule(directory, lines):
+    """Whether a vote was cast with a pre-fill on its page. A vote says so itself (``prefill_visible``, written
+    since the patrol of 2026-11-23). An older vote cast after the Human's D35 marker (an ``event:
+    prefill_visible`` line: from then on the lab showed Claude's pre-fill) counts as cast with it when Claude had
+    labeled that photo or its listing before the vote."""
+    since = min((_t(r.get("at")) for r in lines if r.get("event") == PREFILL_EVENT), default=None)
+    first = {}
+    for name, keyf in ((ll.CLAUDE_FILE, lambda r: r.get("key")),
+                       (ll.CLAUDE_LISTINGS, lambda r: ("listing", r.get("batch"), r.get("listing_id")))):
+        for r in _lines(directory, name):
+            k, t = keyf(r), _t(r.get("labeled_at"))
+            if k is not None and (k not in first or t < first[k]):
+                first[k] = t
+    listing_of = {i["key"]: ("listing", i.get("batch"), i.get("listing_id"))
+                  for i in ll.load_items(directory)} if since is not None else {}
+
+    def rule(vote) -> bool:
+        if "prefill_visible" in vote:
+            return bool(vote["prefill_visible"])
+        at = _t(vote.get("at"))
+        if since is None or at < since:
+            return False
+        key = vote.get("key")
+        return any(first.get(k) is not None and first[k] <= at for k in (key, listing_of.get(key)))
+
+    return rule
+
+
 def tally(directory, view=None) -> dict:
     """The Human's BLIND votes on the readings shown now: per photo, the newest vote cast while its sides were
-    hidden. Votes cast after the reveal ('sighted'), votes on earlier readings ('stale') and votes on a pair with
-    an incomplete reading ('incomplete') are counted apart, never in the result. A model is named only for pairs
-    already revealed ('hidden' counts the decided votes whose pair is not), by the names the vote recorded."""
+    hidden. Votes cast after the reveal ('sighted'), votes cast with Claude's pre-fill on the page
+    ('with_prefill'), votes on earlier readings ('stale') and votes on a pair with an incomplete reading
+    ('incomplete') are counted apart, never in the result. A model is named only for pairs already revealed
+    ('hidden' counts the decided votes whose pair is not), by the names the vote recorded."""
     v = view or View(directory)
     out = {"models": {}, "both_good": 0, "both_poor": 0, "n": 0, "hidden": 0, "sighted": 0, "stale": 0,
-           "incomplete": 0}
-    blind_votes, sighted, stale, partial = {}, set(), set(), set()
+           "incomplete": 0, "with_prefill": 0}
+    blind_votes, sighted, stale, partial, prefilled = {}, set(), set(), set(), set()
     pairs = {}
-    for rec in _lines(directory, VOTES_FILE):
+    lines = _lines(directory, VOTES_FILE)
+    with_prefill = _prefill_rule(directory, lines)
+    for rec in lines:
         key = rec.get("key")
         if not key or rec.get("choice") not in VOTE_CHOICES:
             continue
@@ -1306,6 +1367,9 @@ def tally(directory, view=None) -> dict:
             continue
         if not all(complete(r) for r in recs.values()):
             partial.add(key)
+            continue
+        if with_prefill(rec):                    # never blind, kept apart like a sighted vote (D35)
+            prefilled.add(key)
             continue
         if not _was_blind(rec, v.times):
             sighted.add(key)
@@ -1325,6 +1389,7 @@ def tally(directory, view=None) -> dict:
         out["models"].setdefault(win, {"won": 0, "lost": 0})["won"] += 1
         out["models"].setdefault(lose, {"won": 0, "lost": 0})["lost"] += 1
     out["sighted"] = len(sighted - set(blind_votes))
+    out["with_prefill"] = len(prefilled - set(blind_votes))
     out["stale"] = len(stale - set(blind_votes))
     out["incomplete"] = len(partial)
     return out
