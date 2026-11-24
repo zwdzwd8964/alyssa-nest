@@ -1300,3 +1300,217 @@ def test_cc_import_keeps_the_readers_original_beside_a_verified_reading(tmp_path
     assert rec["via"] == "claude-code reader + verifier"
     assert rec["reader_submission"]["photos"][0]["description"] == "reader 1"
     assert ll.latest_claude(lab)["t:100"]["label"]["description"] == "verified 1"
+
+
+# --- the self-review patrol (2026-11-23) --------------------------------------------------------------------------
+def test_a_vote_cast_with_claudes_prefill_on_the_page_is_never_counted_blind(repo, tmp_path, monkeypatch):
+    from starlette.testclient import TestClient
+
+    from nest.web.app import app
+
+    lab, items = _lab(tmp_path)
+    monkeypatch.setenv(ll.ENV, str(lab))
+    _read_both(lab, items)
+    item = [i for i in items if i["key"] == "t:100"][0]
+    ll.save_claude_label(lab, item, dr.to_label(item, _ok_photo(1, description="CLAUDE PREFILL")), "claude-opus-5-5",
+                         run="cc")
+    with TestClient(app) as c:
+        for key in ("t:100", "t:101"):                       # t:100 shows Claude's pre-fill, t:101 shows none
+            page = c.get("/develop/photo-lab/item", params={"key": key}).text
+            assert ("recorded as cast with the pre-fill" in page) == (key == "t:100")
+            _pair, _recs, ids = dr.current_pair(lab, key)
+            r = c.post("/develop/photo-lab/vote", data={"key": key, "choice": "A", "a_id": ids["A"],
+                                                        "b_id": ids["B"]}, follow_redirects=False)
+            assert r.status_code == 303
+    votes = dr.latest_votes(lab)
+    assert votes["t:100"]["blind"] is False and votes["t:100"]["prefill_visible"] is True
+    assert votes["t:101"]["blind"] is True and votes["t:101"]["prefill_visible"] is False
+    t = dr.tally(lab)
+    assert t["n"] == 1 and t["with_prefill"] == 1 and t["sighted"] == 0
+
+
+def test_a_repack_moves_the_readers_original_aside_and_an_older_original_is_never_attached(tmp_path):
+    import os
+
+    lab, items = _lab(tmp_path)
+    work, manifest = _pack(tmp_path, lab, "t:7")
+    out = manifest[0]["out"]
+    _write(out + ".reader.json", dict(SUBMIT, photos=[_ok_photo(n, description="reader %d" % n) for n in (1, 2, 3)]))
+    _write(out, dict(SUBMIT, photos=[_ok_photo(n, description="verified %d" % n) for n in (1, 2, 3)]))
+    _script().main(["cc-import", "--out", str(lab), "--work", str(work), "--run", "cc1"])
+    assert dr._lines(lab, "claude_submissions.jsonl")[-1]["via"] == "claude-code reader + verifier"
+    work, manifest = _pack(tmp_path, lab, "t:7")              # read again, by a reader alone this time
+    assert not os.path.exists(out + ".reader.json")           # moved aside with the old reading
+    _write(out, dict(SUBMIT, photos=[_ok_photo(n, description="alone %d" % n) for n in (1, 2, 3)]))
+    _script().main(["cc-import", "--out", str(lab), "--work", str(work), "--run", "cc2"])
+    rec = dr._lines(lab, "claude_submissions.jsonl")[-1]
+    assert rec["via"] == "claude-code" and "reader_submission" not in rec
+    # an original put back from before the pack is named and left out, never presented as this reading's
+    _write(out + ".reader.json", dict(SUBMIT, photos=[_ok_photo(n) for n in (1, 2, 3)]))
+    old = manifest[0]["packed_at"] - 3600
+    os.utime(out + ".reader.json", (old, old))
+    _script().main(["cc-import", "--out", str(lab), "--work", str(work), "--run", "cc3"])
+    rec = dr._lines(lab, "claude_submissions.jsonl")[-1]
+    assert rec["via"] == "claude-code" and "reader_submission" not in rec and rec["reader_submission_ignored"]
+
+
+def test_a_blind_set_photo_without_a_pair_gets_its_prefill_back_after_the_reveal(repo, tmp_path, monkeypatch):
+    from starlette.testclient import TestClient
+
+    from nest.web.app import app
+
+    lab, items = _lab(tmp_path)
+    monkeypatch.setenv(ll.ENV, str(lab))
+    item = [i for i in items if i["key"] == "t:100"][0]
+    ll.save_claude_label(lab, item, dr.to_label(item, _ok_photo(1, description="CLAUDE PREFILL")), "claude-opus-5-5",
+                         run="cc")
+    (lab / ll.BLIND_SET_FILE).write_text(json.dumps({"keys": ["t:100"], "listings": [["t", 7]]}), encoding="utf-8")
+    fake = FakeAnthropic([([("submit_reading", dict(SUBMIT, photos=[_photo(n) for n in (1, 2, 3)]))], "tool_use")])
+    dr.read_listing(lab, items, "t", 7, "claude-opus-5-5", run="r1", budget=dr.Budget(50), client=fake, log=_quiet)
+    with TestClient(app) as c:                                 # one model read it: no pair, still before a reveal
+        assert "CLAUDE PREFILL" not in c.get("/develop/photo-lab/item", params={"key": "t:100"}).text
+        dr.reveal(lab)
+        assert "CLAUDE PREFILL" in c.get("/develop/photo-lab/item", params={"key": "t:100"}).text
+
+
+def test_a_wrongly_shaped_blind_set_file_is_no_blind_set_and_the_link_shows_only_with_one(repo, tmp_path, monkeypatch):
+    from starlette.testclient import TestClient
+
+    from nest.web.app import app
+
+    lab, items = _lab(tmp_path)
+    monkeypatch.setenv(ll.ENV, str(lab))
+    with TestClient(app) as c:
+        assert "show=blind" not in c.get("/develop/photo-lab").text          # none (D35 retired it): no link
+        for bad in ([1, 2], {"listings": [7]}, {"keys": "t:100"}, "x"):
+            (lab / ll.BLIND_SET_FILE).write_text(json.dumps(bad), encoding="utf-8")
+            assert ll.blind_set(lab) == {"keys": [], "listings": []}
+            assert c.get("/develop/photo-lab/item", params={"key": "t:100"}).status_code == 200
+        (lab / ll.BLIND_SET_FILE).write_text(json.dumps({"keys": ["t:100"], "listings": [["t", 7]]}), encoding="utf-8")
+        assert "show=blind" in c.get("/develop/photo-lab").text
+
+
+def test_the_area_seen_problem_names_its_field_and_a_part_larger_than_the_room_is_reported():
+    problems = dr.check_submission(dict(SUBMIT, photos=[_ok_photo(1, area_seen_m2="big")]), 1)
+    assert any("area_seen_m2 must be" in p for p in problems)
+    assert not any("area_m2 must be" in p for p in problems)
+    problems = dr.check_submission(dict(SUBMIT, photos=[_ok_photo(1, area_seen_m2=[30, 35], area_m2=[10, 20])]), 1)
+    assert any("never larger than the room" in p for p in problems)
+    assert dr.check_submission(dict(SUBMIT, photos=[_ok_photo(1, area_seen_m2=[20, 26], area_m2=[25, 30])]), 1) == []
+
+
+def test_a_data_folder_itself_is_refused(tmp_path):
+    with pytest.raises(SystemExit):
+        _script()._refuse_live(str(tmp_path / "data"))
+    _script()._refuse_live(str(tmp_path / "data_test" / "lab"))
+
+
+def test_hub_build_leaves_the_hubs_own_files_out_and_hub_pull_appends_only_their_new_lines(tmp_path, capsys):
+    lab, items = _lab(tmp_path, human={"t:100": {"description": "mine"}})
+    rows = [json.loads(x) for x in (lab / "items_t.jsonl").read_text(encoding="utf-8").splitlines() if x.strip()]
+    rows[0]["image"]["url"] = "https://photos.zillowstatic.com/fp/abc123-cc_ft_384.webp"
+    (lab / "items_t.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+    (lab / dr.VOTES_FILE).write_text(json.dumps({"event": "reveal", "at": "x"}) + "\n", encoding="utf-8")
+    (lab / dr.BLIND_FILE).write_text(json.dumps({"salt": "s"}), encoding="utf-8")
+    out = tmp_path / "hub"
+    _script().main(["hub-build", "--out", str(lab), "--to", str(out)])
+    assert {p.name for p in out.iterdir()} == {"items_t.jsonl"}
+    first = json.loads((out / "items_t.jsonl").read_text(encoding="utf-8").splitlines()[0])
+    assert "local" not in first["image"] and first["image"]["url"].endswith("-uncropped_scaled_within_1536_1152.webp")
+    assert all("local" not in p for p in first["listing"]["photos"])
+    seed = tmp_path / "seed"
+    _script().main(["hub-build", "--out", str(lab), "--to", str(seed), "--seed"])
+    assert {"labels.jsonl", "blind_votes.jsonl", "blind.json"} <= {p.name for p in seed.iterdir()}
+    with pytest.raises(SystemExit):
+        _script().main(["hub-build", "--out", str(lab), "--to", str(lab)])
+    # the hub labeled one more photo: pulled, appended
+    mine = (lab / ll.LABELS_FILE).read_text(encoding="utf-8")
+    hub_line = json.dumps({"key": "t:101", "human": {"description": "on the hub"}, "saved_at": "2026-11-24T00:00:00Z"})
+    (seed / ll.LABELS_FILE).write_text(mine + hub_line + "\n", encoding="utf-8")
+    _script().main(["hub-pull", "--out", str(lab), "--hub", str(seed)])
+    assert (lab / ll.LABELS_FILE).read_text(encoding="utf-8") == mine + hub_line + "\n"
+    _script().main(["hub-pull", "--out", str(lab), "--hub", str(seed)])        # again: nothing new
+    assert (lab / ll.LABELS_FILE).read_text(encoding="utf-8") == mine + hub_line + "\n"
+    # both sides wrote: refused, nothing written
+    with open(lab / ll.LABELS_FILE, "a", encoding="utf-8") as fh:
+        fh.write(json.dumps({"key": "t:102", "human": {}, "saved_at": "2026-11-25T00:00:00Z"}) + "\n")
+    before = (lab / ll.LABELS_FILE).read_bytes()
+    with open(seed / ll.LABELS_FILE, "a", encoding="utf-8") as fh:
+        fh.write(json.dumps({"key": "t:200", "human": {}, "saved_at": "2026-11-25T01:00:00Z"}) + "\n")
+    with pytest.raises(SystemExit):
+        _script().main(["hub-pull", "--out", str(lab), "--hub", str(seed)])
+    assert (lab / ll.LABELS_FILE).read_bytes() == before
+
+
+# --- the patrol fix, reviewed (2026-11-24) ------------------------------------------------------------------------
+def test_an_older_vote_cast_after_the_d35_marker_over_a_claude_label_is_not_blind(tmp_path):
+    lab, items = _lab(tmp_path)
+    _read_both(lab, items)
+    item = [i for i in items if i["key"] == "t:100"][0]
+    ll.save_claude_label(lab, item, dr.to_label(item, _ok_photo(1)), "claude-opus-5-5", run="cc")
+    dr._append(lab, dr.VOTES_FILE, {"event": dr.PREFILL_EVENT, "at": dr.stamp()})
+    for key in ("t:100", "t:101"):                 # an older line: no prefill_visible field, blind as it was saved
+        pair, _recs, ids = dr.current_pair(lab, key)
+        dr._append(lab, dr.VOTES_FILE, {"key": key, "at": dr.stamp(), "choice": "A", "note": "", "a": pair["A"],
+                                        "b": pair["B"], "a_id": ids["A"], "b_id": ids["B"], "blind": True})
+    t = dr.tally(lab)
+    assert t["with_prefill"] == 1 and t["n"] == 1             # t:100 had Claude's label; t:101 had none
+
+
+def test_a_vote_with_only_claudes_listing_summary_or_a_label_over_claude_is_not_blind(repo, tmp_path, monkeypatch):
+    from starlette.testclient import TestClient
+
+    from nest.web.app import app
+
+    lab, items = _lab(tmp_path)
+    monkeypatch.setenv(ll.ENV, str(lab))
+    _read_both(lab, items)
+    ll.save_claude_listing(lab, "t", 7, dr.to_summary(dict(SUBMIT["listing"], verdict="CLAUDE LISTING")),
+                           "claude-opus-5-5", run="cc")
+    with TestClient(app) as c:
+        _pair, _recs, ids = dr.current_pair(lab, "t:100")
+        assert "recorded as cast with the pre-fill" in c.get("/develop/photo-lab/item", params={"key": "t:100"}).text
+        c.post("/develop/photo-lab/vote", data={"key": "t:100", "choice": "A", "a_id": ids["A"], "b_id": ids["B"]})
+    assert dr.latest_votes(lab)["t:100"]["prefill_visible"] is True
+    # a lab with no Claude words at all; a label the Human saved over Claude's pre-fill still carries them
+    lab2, items2 = _lab(tmp_path / "two")
+    monkeypatch.setenv(ll.ENV, str(lab2))
+    _read_both(lab2, items2)
+    with open(lab2 / ll.LABELS_FILE, "a", encoding="utf-8") as fh:
+        human = {"description": "mine", "touched": [], "notes": {}, "answers": {}, "rooms": [], "note": ""}
+        fh.write(json.dumps({"key": "t:100", "human": human, "shown_source": "claude",
+                             "saved_at": "2026-11-24T00:00:00Z"}) + "\n")
+    with TestClient(app) as c:
+        _pair, _recs, ids = dr.current_pair(lab2, "t:100")
+        assert "recorded as cast with the pre-fill" in c.get("/develop/photo-lab/item", params={"key": "t:100"}).text
+        r = c.post("/develop/photo-lab/vote", data={"key": "t:100", "choice": "B", "a_id": ids["A"],
+                                                    "b_id": ids["B"]}, follow_redirects=False)
+        assert r.status_code == 303
+    assert dr.latest_votes(lab2)["t:100"]["blind"] is False
+
+
+def test_the_api_reader_sends_back_a_part_larger_than_its_room(tmp_path):
+    lab, items = _lab(tmp_path)
+    wrong = dict(SUBMIT, photos=[_ok_photo(1, area_seen_m2=[30, 35], area_m2=[10, 20]), _ok_photo(2), _ok_photo(3)])
+    fixed = dict(SUBMIT, photos=[_ok_photo(1), _ok_photo(2), _ok_photo(3)])
+    fake = FakeAnthropic([([("submit_reading", wrong)], "tool_use"), ([("submit_reading", fixed)], "tool_use")])
+    out = dr.read_listing(lab, items, "t", 7, "claude-opus-5-5", run="r1", budget=dr.Budget(50), client=fake,
+                          log=_quiet)
+    assert out["status"] == "ok" and out["rounds"] == 2
+    back = fake.requests[1]["messages"][-1]["content"][0]
+    assert "never larger than the room" in back["content"][0]["text"]
+    assert dr.area_conflicts(fixed, 3) == [] and len(dr.area_conflicts(wrong, 3)) == 1
+
+
+def test_the_listing_total_problem_names_its_field():
+    sub = dict(SUBMIT, photos=[_ok_photo(1)], listing=dict(SUBMIT["listing"], total_area_m2="big"))
+    assert any("total_area_m2 must be" in p for p in dr.check_submission(sub, 1))
+
+
+def test_hub_build_refuses_a_folder_that_is_not_empty(tmp_path):
+    lab, items = _lab(tmp_path, human={"t:100": {"description": "mine"}})
+    out = tmp_path / "hub"
+    _script().main(["hub-build", "--out", str(lab), "--to", str(out), "--seed"])
+    with pytest.raises(SystemExit):             # the seed's labels would ride along into a later upload
+        _script().main(["hub-build", "--out", str(lab), "--to", str(out)])
+    assert (out / ll.LABELS_FILE).is_file() and len(list(out.iterdir())) >= 2

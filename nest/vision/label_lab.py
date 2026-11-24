@@ -1,8 +1,9 @@
 """G20 — the photo labeling lab (temporary, maker-only): the Human labels photos, the photo reader learns.
 
 The Human's decisions (2026-10-17, D21–D24): a LOCAL page in this app, run as its own instance on a scratch
-database copy; photos and labels stay on this machine. Each photo is shown with the survivor's reading as a
-pre-analysis — the class / room, every questionnaire answer with its cue and confidence, and the reading's
+database copy; photos and labels stay on this machine. Since 2026-10-22 the lab also runs on the hub (its own
+``<NEST_DATA_DIR>/photo-lab``), and that copy is the master for what people write there (D36). Each photo is
+shown with the survivor's reading as a pre-analysis — the class / room, every questionnaire answer with its cue and confidence, and the reading's
 own description — and the Human confirms or changes each item, adds a note to any of them, rewrites the
 description, and may propose a class, room or question the questionnaire does not have. The labels are the
 ground truth the reader is then taught from (a labeling handbook, examples in the prompt, and a before /
@@ -10,7 +11,7 @@ after comparison on labels held out — each paid step asked first).
 
 Storage, in the lab directory (``NEST_PHOTO_LAB_DIR``; never under a ``data/`` directory, except the lab's
 own folder ``photo-lab`` directly under ``NEST_DATA_DIR`` — the hub's volume is mounted at /data; the Human
-put the lab on the hub on 2026-10-22):
+put the lab on the hub on 2026-10-22; that copy is the master since D36):
 
 - ``items_<batch>.jsonl`` — the manifest: one photo per line, everything the page shows (the photo's files,
   the listing's other photos, the reading at the time it was built, and any earlier agent gold label);
@@ -507,16 +508,20 @@ def neighbour(items, labels, key, step=1, unlabeled_only=False, batch=None):
 
 
 def agreement(items, labels) -> dict:
-    """How the pre-analysis agrees with the Human: class, room, each question (counted where both gave an
-    answer and the Human did not skip it), and every disagreement with the Human's note."""
+    """How the pre-analysis agrees with the Human: class, room, each question, counted only where the Human set
+    the value themselves (``touched``) and both gave an answer (a question the Human skipped is left out), with
+    every disagreement and note. A pre-filled value the Human saved unchanged is counted apart ('kept': an
+    earlier reader's choice, never presented as the Human's agreement; patrol 2026-11-23)."""
     by_key = {i["key"]: i for i in items}
-    out = {"labeled": 0, "class": [0, 0], "room": [0, 0], "questions": {}, "confusions": {}, "rows": []}
+    out = {"labeled": 0, "class": [0, 0], "room": [0, 0], "questions": {}, "confusions": {}, "rows": [],
+           "kept": {"class": [0, 0], "room": [0, 0], "questions": [0, 0]}}
     for key, rec in labels.items():
         item = by_key.get(key)
         ai, human = (rec.get("ai") or {}), (rec.get("human") or {})
         if item is None or not human:
             continue
         out["labeled"] += 1
+        touched = set(human.get("touched") or [])
         has_notes = bool(human.get("note") or human.get("notes") or human.get("new_question")
                          or human.get("class_other") or human.get("room_other"))
         if human.get("unusable"):
@@ -524,17 +529,23 @@ def agreement(items, labels) -> dict:
                 out["rows"].append(_row(key, rec, ai, human))
             continue
         if ai:
-            out["class"][1] += 1
-            out["class"][0] += ai.get("photo_class") == human.get("photo_class")
+            row = out["class"] if "class" in touched else out["kept"]["class"]
+            row[1] += 1
+            row[0] += ai.get("photo_class") == human.get("photo_class")
             if human.get("photo_class") == ai.get("photo_class") and human.get("photo_class") in ("unit_room",
                                                                                                 "common_area"):
-                out["room"][1] += 1
-                out["room"][0] += _room(ai.get("room")) in human_rooms(human)   # the AI's room is among yours
+                row = out["room"] if touched & {"class", "room"} else out["kept"]["room"]
+                row[1] += 1
+                row[0] += _room(ai.get("room")) in human_rooms(human)   # the AI's room is among yours
         for q, val in (human.get("answers") or {}).items():
             if val == SKIP:
                 continue
             a = ((ai.get("answers") or {}).get(q) or {}).get("answer")
             if a is None:
+                continue
+            if "q_" + q not in touched:
+                out["kept"]["questions"][1] += 1
+                out["kept"]["questions"][0] += a == val
                 continue
             row = out["questions"].setdefault(q, [0, 0])
             row[1] += 1
@@ -714,12 +725,19 @@ BLIND_SET_FILE = "blind_set.json"
 def blind_set(directory) -> dict:
     """The blind set (D34): {"keys": [photo keys the Human was given], "listings": [[batch, listing_id], ...]}.
     Every photo of these listings is shown without a pre-fill until its pair is revealed, so the Human labels it
-    from scratch and cannot match a blind side to the pre-fill. Empty when there is none."""
+    from scratch and cannot match a blind side to the pre-fill. Empty when there is none, or when the file is not
+    of that shape (patrol 2026-11-23: a wrongly shaped file made every item page fail). D35 retired the set (the
+    file was renamed); the code stays for a later blind set."""
+    empty = {"keys": [], "listings": []}
     try:
         data = json.loads((Path(directory) / BLIND_SET_FILE).read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return {"keys": [], "listings": []}
-    return {"keys": list(data.get("keys") or []), "listings": [list(x) for x in data.get("listings") or []]}
+        return empty
+    if not isinstance(data, dict) or not isinstance(data.get("keys") or [], list) \
+            or not isinstance(data.get("listings") or [], list):
+        return empty
+    listings = [list(x) for x in data.get("listings") or [] if isinstance(x, (list, tuple)) and len(x) == 2]
+    return {"keys": [k for k in data.get("keys") or [] if isinstance(k, str)], "listings": listings}
 
 
 def in_blind_set(directory, item) -> bool:
@@ -1038,9 +1056,11 @@ def diff_shown(shown, human) -> list:
 
 def claude_agreement(labels) -> dict:
     """How the Human corrected Claude's labels (only labels saved over a Claude label): the fields changed,
-    the mean score gap per dimension, how often the area ranges overlap, and the descriptions and verdicts
-    side by side (the material the next prompt learns from)."""
-    out = {"n": 0, "fields": {}, "score_gap": {}, "area": [0, 0], "rows": []}
+    the mean score gap per dimension and how often the area ranges overlap (both only where the Human set the
+    value themselves; a score or area left as Claude gave it is counted apart in 'score_kept' / 'area_kept', never
+    as a zero gap or an overlap; patrol 2026-11-23), and the descriptions and verdicts side by side (the material
+    the next prompt learns from)."""
+    out = {"n": 0, "fields": {}, "score_gap": {}, "score_kept": {}, "area": [0, 0], "area_kept": 0, "rows": []}
     gaps = {}
     for key, rec in sorted(labels.items()):
         if rec.get("shown_source") != "claude" or (rec.get("shown") or {}).get("status", "ok") != "ok":
@@ -1051,12 +1071,17 @@ def claude_agreement(labels) -> dict:
         for f in d:
             out["fields"][f] = out["fields"].get(f, 0) + 1
         sj, hj = shown.get("judgments") or {}, human.get("judgments") or {}
+        touched = set(human.get("touched") or [])
         for dim in SCORE_DIMS:
             a = ((sj.get("scores") or {}).get(dim) or {}).get("score")
             b = ((hj.get("scores") or {}).get(dim) or {}).get("score")
-            if a and b:
+            if a and b and "j_" + dim not in touched:
+                out["score_kept"][dim] = out["score_kept"].get(dim, 0) + 1
+            elif a and b:
                 gaps.setdefault(dim, []).append(abs(a - b))
-        if sj.get("area_m2") and hj.get("area_m2"):
+        if sj.get("area_m2") and hj.get("area_m2") and "area" not in touched:
+            out["area_kept"] += 1                   # left as Claude gave it: counted apart, never as an overlap
+        elif sj.get("area_m2") and hj.get("area_m2"):
             out["area"][1] += 1
             out["area"][0] += _overlap(sj["area_m2"], hj["area_m2"])
         out["rows"].append({"key": key, "media_id": rec.get("media_id"), "diff": d,

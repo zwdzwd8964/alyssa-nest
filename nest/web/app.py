@@ -2794,7 +2794,8 @@ def photo_lab_index(request: Request, batch: str = "", show: str = ""):
     return _lab_render(
         request, d, mode="index", lab=str(d) if d else None, batches=batches, items=items, labels=labels,
         batch=batch, show=show, first=first, unreadable=_ll.unreadable_lines(d) if d else 0,
-        differs={k: _ll.differs(r) for k, r in labels.items()})
+        differs={k: _ll.differs(r) for k, r in labels.items()},
+        has_blind_set=bool(d and _ll.blind_set(d)["keys"]))      # D35 retired it: no link to an empty list
 
 
 def _lab_blind(d, item):
@@ -2821,6 +2822,21 @@ def _lab_blind(d, item):
             "vote": vote, "vote_stale": stale, "revealed": view.revealed(recs.values())}
 
 
+def _lab_prefill_hidden(d, item, blind) -> bool:
+    """Whether this photo's pre-fill is hidden (the blind set, D34): while its blind pair is not revealed, and,
+    before any pair exists, until the Human's first reveal (a reading may still come, and a label made over the
+    pre-fill would not be from scratch). After a reveal a photo still without a pair (one model read it, or
+    none) gets its pre-fill back, as the page promises (patrol 2026-11-23: it stayed hidden for good)."""
+    from ..vision import deep_reader as _dr
+    from ..vision import label_lab as _ll
+
+    if not _ll.in_blind_set(d, item):
+        return False
+    if blind.get("blind"):
+        return not blind.get("revealed")
+    return not _dr.revealed(d)
+
+
 def _lab_item_page(request, d, items, labels, item, batch, *, saved="", err="", draft=None, base=None,
                    status_code=200, voted="", vote_err="", vote_draft=None):
     """The labeling page for ``item``: the newest label (or, after a refused or conflicting save, the
@@ -2836,7 +2852,7 @@ def _lab_item_page(request, d, items, labels, item, batch, *, saved="", err="", 
     shown = _ll.shown_label(item, claude)
     summary = _ll.latest_claude_listings(d).get((item.get("batch"), item.get("listing_id")))
     blind = _lab_blind(d, item)
-    hidden_prefill = _ll.in_blind_set(d, item) and not blind.get("revealed")
+    hidden_prefill = _lab_prefill_hidden(d, item, blind)
     if hidden_prefill:
         # the blind set (D34): no pre-fill until the reveal; the Human labels from scratch
         claude, shown, summary = None, {}, None
@@ -2892,9 +2908,18 @@ async def photo_lab_vote(request: Request):
         # the note comes back; the choice does not: it judged other readings (review r2 C21)
         return _lab_item_page(request, d, items, labels, item, batch, vote_err=_ll.VOTE_STALE,
                               vote_draft={"choice": "", "note": draft["note"]}, status_code=409)
+    # the page showed Claude's pre-fill unless the blind set hid it: such a vote is not blind (D35; patrol
+    # 2026-11-23), since the pre-fill can match one side. Claude's words reach the page as the photo's label, as
+    # the listing's summary, or inside the Human's own label saved over Claude's pre-fill (the form shows it)
+    # the pre-fill is hidden only in the blind set; the Human's own label is on the form whatever is hidden
+    shown_claude = (_ll.latest_claude(d).get(key) is not None
+                    or _ll.latest_claude_listings(d).get((item.get("batch"), item.get("listing_id"))) is not None)
+    prefill_visible = (shown_claude and not _lab_prefill_hidden(d, item, _lab_blind(d, item))) \
+        or (labels.get(key) or {}).get("shown_source") == "claude"
     try:
         _dr.save_vote(d, key, draft["choice"], draft["note"], pair, ids,
-                      blind=not _dr.is_revealed(d, recs.values()))
+                      blind=not _dr.is_revealed(d, recs.values()) and not prefill_visible,
+                      prefill_visible=prefill_visible)
     except _ll.LabError as exc:
         return _lab_item_page(request, d, items, labels, item, batch, vote_err=str(exc), vote_draft=draft,
                               status_code=422)

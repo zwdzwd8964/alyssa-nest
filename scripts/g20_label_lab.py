@@ -24,6 +24,11 @@ USAGE
     #   -> one subagent per pack (they open the photos, zoom with cc-zoom, write JSON, check with cc-check)
     python scripts/g20_label_lab.py cc-import --out data_test/g20/lab --work <scratch> --run deep-cc-1
 
+    # the hub's lab is the master for labels, votes and reveals (D36): push only this machine's files, pull theirs
+    python -I scripts/g20_label_lab.py hub-build --out data_test/g20/lab --to <new empty folder> --check-urls 5 \\
+        [--seed]                                                     # --seed: the first upload only
+    python -I scripts/g20_label_lab.py hub-pull --out data_test/g20/lab --hub <files downloaded from the hub>
+
 Every command refuses a database or an output inside a ``data/`` directory. ``read-sample`` without
 ``--confirm`` only prints the estimate; with it, it reads exactly the sampled photos (a media allowlist)
 with the survivor, through the logged provider, into the scratch copy (run without ``-I``: it would hide
@@ -48,8 +53,10 @@ CALLS_PER_PHOTO = 1.9                     # the survivor proposes, then re-check
 
 
 def _refuse_live(*paths):
+    """Refuse any path inside, or naming, a data/ directory (patrol 2026-11-23: ``--out .../data`` itself passed
+    when only the parents were checked)."""
     for p in paths:
-        if p and "data" in [x.lower() for x in Path(p).resolve().parts[:-1]]:
+        if p and "data" in [x.lower() for x in Path(p).resolve().parts]:
             raise SystemExit("refusing: %s is inside a data/ directory - use a scratch copy" % p)
 
 
@@ -439,8 +446,11 @@ def cmd_cc_pack(a):
         key = "%s:%s" % (batch, lid)
         stem = "%s_%s" % (batch, lid)
         outfile = str((work / "out" / (stem + ".json")).resolve())
-        for leftover in (work / "out" / (stem + ".json"), work / "zooms" / (stem + ".jsonl"), work / "zooms" / stem):
-            if leftover.exists():                   # an earlier pack's reading or crops: moved aside, never reused
+        for leftover in (work / "out" / (stem + ".json"), work / "out" / (stem + ".json.reader.json"),
+                         work / "zooms" / (stem + ".jsonl"), work / "zooms" / stem):
+            if leftover.exists():                   # an earlier pack's reading, its reader's original (D35) or
+                # crops: moved aside, never reused (patrol 2026-11-23: a left-over original named a verifier
+                # that never read the new pack)
                 old.mkdir(parents=True, exist_ok=True)
                 leftover.rename(old / leftover.name)
         worked = not dr.human_labeled(a.out, items, batch, lid)
@@ -523,16 +533,20 @@ def cmd_cc_check(a):
     print("OK")
 
 
-def _cc_record(a, key, sub, problems, litems, zooms, imported, out_path=None):
+def _cc_record(a, key, sub, problems, litems, zooms, imported, out_path=None, work=None):
     """The raw submission and what became of it (how many photos were imported), one line per import. When a
-    verifier corrected the reading (D35), the reader's original (``<out>.reader.json``) is kept beside it."""
+    verifier corrected the reading (D35), the reader's original (``<out>.reader.json``) is kept beside it; an
+    original older than the listing's pack belongs to an earlier reading and is never attached (patrol
+    2026-11-23)."""
     from nest.vision import label_lab as ll
 
     rec = {"key": key, "at": ll.now_iso(), "model": a.model, "run": a.run, "via": "claude-code",
            "imported": bool(imported), "photos_imported": imported, "problems": problems,
            "media_ids": [i["media_id"] for i in litems], "zooms": zooms, "submission": sub}
     original = Path(str(out_path) + ".reader.json") if out_path else None
-    if original is not None and original.is_file():
+    if original is not None and original.is_file() and work is not None and _cc_stale(work, key, original):
+        rec["reader_submission_ignored"] = "older than the pack: an earlier reading's original"
+    elif original is not None and original.is_file():
         try:
             rec["reader_submission"] = json.loads(original.read_text(encoding="utf-8"))
             rec["via"] = "claude-code reader + verifier"
@@ -578,7 +592,7 @@ def cmd_cc_import(a):
             zooms = [json.loads(x) for x in zlog.read_text(encoding="utf-8").splitlines() if x.strip()] \
                 if zlog.is_file() else []
             if not accept:
-                _cc_record(a, key, sub, problems, litems, zooms, imported=0, out_path=m["out"])
+                _cc_record(a, key, sub, problems, litems, zooms, imported=0, out_path=m["out"], work=work)
                 bad.append((key, "not imported: " + "; ".join(problems[:5])))
                 continue
             by_n, _dupes, _bad = dr._photo_map(sub, len(litems))   # the first copy, as the check reads it
@@ -601,7 +615,7 @@ def cmd_cc_import(a):
                 ll.save_claude_listing(a.out, batch, lid, summary, a.model, run=a.run,
                                        status="kept_incomplete" if problems else None, problems=problems)
                 listings += 1
-            _cc_record(a, key, sub, problems, litems, zooms, imported=len(labels), out_path=m["out"])
+            _cc_record(a, key, sub, problems, litems, zooms, imported=len(labels), out_path=m["out"], work=work)
             if problems:
                 bad.append((key, "imported incomplete (finished photos only): " + "; ".join(problems[:5])))
         except SystemExit as e:
@@ -612,6 +626,113 @@ def cmd_cc_import(a):
           % (saved, listings, len(bad)))
     for k, why in bad:
         print("  %s: %s" % (k, why))
+
+
+# The hub's photo lab is the master for what people write on it (D36, 2026-11-23): the Human's labels, the
+# votes and reveals, and the blind salt (written once). This machine owns what is read here: the manifests,
+# Claude's and the API readers' files, the local Chinese pack. hub-build writes the copy to upload (the hub's
+# own files only with --seed, at the first upload); hub-pull brings the hub's files back after checking that
+# each local file is a prefix of the hub's, so nothing either side wrote is ever lost (I6).
+HUB_OWNED = ("labels.jsonl", "blind_votes.jsonl", "blind.json")
+HD_SUFFIX = "uncropped_scaled_within_1536_1152.webp"
+_CDN = re.compile(r"^(https://photos\.zillowstatic\.com/fp/[0-9a-f]+)-[A-Za-z0-9_]+\.(?:webp|jpg|jpeg|png)$")
+
+
+def _hub_photo(photo):
+    """A manifest photo for the hub: no local path (meaningless there), the CDN url at high resolution."""
+    if not isinstance(photo, dict):
+        return photo
+    photo = {k: v for k, v in photo.items() if k != "local"}
+    m = _CDN.match(photo.get("url") or "")
+    if m:
+        photo["url"] = "%s-%s" % (m.group(1), HD_SUFFIX)
+    return photo
+
+
+def cmd_hub_build(a):
+    """Write the hub's copy of the lab (top-level .json / .jsonl files only; never the images, the scratch
+    database or the backups) into --to, and print each file's size, lines and sha256 to check the upload by."""
+    import hashlib
+
+    _refuse_live(a.out, a.to)
+    src, out = Path(a.out), Path(a.to)
+    if out.resolve() == src.resolve():
+        raise SystemExit("--to must be a separate folder, never the lab itself")
+    if out.exists() and any(out.iterdir()):
+        # an earlier build's files would ride along (a --seed run's labels uploaded over the hub's: I6)
+        raise SystemExit("refusing: %s is not empty; build into a new, empty folder" % out)
+    out.mkdir(parents=True, exist_ok=True)
+    urls = []
+    for f in sorted(src.iterdir()):
+        if not f.is_file() or f.suffix not in (".json", ".jsonl"):
+            continue
+        if f.name in HUB_OWNED and not a.seed:
+            continue                              # the hub's own: written there, never overwritten from here
+        raw = f.read_bytes()
+        if f.suffix == ".jsonl":
+            raw = raw[: raw.rfind(b"\n") + 1]     # complete lines only (a running import may be appending)
+        if f.name.startswith("items_") and f.suffix == ".jsonl":
+            lines = []
+            for line in raw.decode("utf-8").split("\n"):
+                if line.strip():
+                    item = json.loads(line)
+                    item["image"] = _hub_photo(item.get("image"))
+                    if isinstance(item.get("listing"), dict):
+                        item["listing"]["photos"] = [_hub_photo(p) for p in item["listing"].get("photos") or []]
+                    lines.append(json.dumps(item, ensure_ascii=False))
+                    urls.append((item.get("image") or {}).get("url") or "")
+            raw = ("\n".join(lines) + "\n").encode("utf-8") if lines else b""
+        (out / f.name).write_bytes(raw)
+        print("%-34s %9d bytes %5d lines  sha256 %s" % (f.name, len(raw), raw.count(b"\n"),
+                                                       hashlib.sha256(raw).hexdigest()))
+    if a.seed:
+        print("SEED: this copy carries this machine's %s. Upload it only while the hub has no labels or votes "
+              "(the first upload); later, build without --seed and hub-pull first." % ", ".join(HUB_OWNED))
+    else:
+        print("the hub's own files (%s) are left out: they are the master there; pull them with hub-pull"
+              % ", ".join(HUB_OWNED))
+    # the hub shows each photo from its CDN url (no local file there): open a few of the rewritten urls first
+    distinct = sorted({u for u in urls if u})
+    sample = random.Random(7).sample(distinct, min(max(a.check_urls, 0), len(distinct)))
+    import urllib.request
+
+    for u in sample:
+        try:
+            req = urllib.request.Request(u, method="HEAD", headers={"User-Agent": "Mozilla/5.0"})
+            with urllib.request.urlopen(req, timeout=20) as r:
+                print("  url check %s %s %s" % (r.status, r.headers.get("Content-Type"), u[-64:]))
+        except Exception as e:                                       # reported, never silently passed
+            raise SystemExit("an image url does not open (%s): %s; do not upload this copy" % (e, u))
+
+
+def cmd_hub_pull(a):
+    """Bring the hub's own files (downloaded into --hub) into the local lab: each local file must be a prefix of
+    the hub's (the blind salt identical), else nothing is written and the difference is named; then only the
+    hub's new lines are appended."""
+    _refuse_live(a.out, a.hub)
+    hub, lab = Path(a.hub), Path(a.out)
+    plan = []
+    for name in HUB_OWNED:
+        theirs = hub / name
+        if not theirs.is_file():
+            continue
+        h = theirs.read_bytes()
+        mine = (lab / name).read_bytes() if (lab / name).is_file() else b""
+        if name.endswith(".jsonl"):
+            h = h[: h.rfind(b"\n") + 1]
+            if not h.startswith(mine):
+                raise SystemExit("refusing: the local %s is not a prefix of the hub's (both sides wrote it); "
+                                 "nothing was written" % name)
+            plan.append((name, h[len(mine):]))
+        elif mine and mine != h:
+            raise SystemExit("refusing: the local %s differs from the hub's; nothing was written" % name)
+        elif not mine:
+            plan.append((name, h))
+    for name, tail in plan:
+        if tail:
+            with open(lab / name, "ab") as fh:
+                fh.write(tail)
+        print("%-20s +%d line(s)" % (name, tail.count(b"\n")))
 
 
 def main(argv=None):
@@ -694,6 +815,18 @@ def main(argv=None):
     s.add_argument("--accept-incomplete", action="store_true",
                    help="also import a reading that fails cc-check (its finished photos only, each line marked)")
     s.set_defaults(fn=cmd_cc_import)
+
+    s = sub.add_parser("hub-build", help="write the hub's copy of the lab (D36)")
+    s.add_argument("--out", required=True, help="the local lab")
+    s.add_argument("--to", required=True, help="a separate scratch folder to write the copy into")
+    s.add_argument("--seed", action="store_true", help="the first upload only: include the hub's own files")
+    s.add_argument("--check-urls", type=int, default=0,
+                   help="open this many of the rewritten image urls (HEAD) and stop if one fails; use 5 before an upload")
+    s.set_defaults(fn=cmd_hub_build)
+    s = sub.add_parser("hub-pull", help="append the hub's new labels / votes to the local lab (D36)")
+    s.add_argument("--out", required=True, help="the local lab")
+    s.add_argument("--hub", required=True, help="a folder holding the files downloaded from the hub")
+    s.set_defaults(fn=cmd_hub_pull)
     a = p.parse_args(argv)
     a.fn(a)
 
