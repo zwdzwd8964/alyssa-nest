@@ -1,21 +1,28 @@
 # Nest — local-first, no cloud.
 # Storage is stdlib sqlite3; the rest is a thin FastAPI + Jinja2 web layer.
-fastapi>=0.110
-uvicorn>=0.29
-jinja2>=3.1
-python-multipart>=0.0.9
+# Versions are pinned to what the live build installed on 2026-11-24 (deploy a2772e9d), so a deploy installs
+# exactly what the tests ran against (the self-review patrol found the live build ahead of local tests).
+# Raise a pin on purpose: change it, run the whole suite, then deploy.
+fastapi==0.165.0
+starlette==1.10.0      # fastapi's web core, pinned with it
+uvicorn==0.54.0
+jinja2==3.1.6
+python-multipart==0.0.34
+# The IANA time zones for zoneinfo (America/New_York in routing and budgets): Linux images carry them,
+# Windows does not, so the package keeps a fresh Windows environment working.
+tzdata==2025.1
 # G3: robust parsing of captured StreetEasy pages (search cards + detail
 # __NEXT_DATA__). lxml is the preferred backend; se_parser falls back to the
 # stdlib html.parser if it is absent.
-beautifulsoup4>=4.12
-lxml>=5.0
+beautifulsoup4==4.15.0
+lxml==6.1.3
 # G8 (the brain, phase 1): OpenAI SDK for LLM-assisted GROUNDED feature extraction.
 # The LLM only extracts grounded features (with a cited source quote) + draft prose; a
 # transparent function decides the score (I5). Key via get_secret (NEST_OPENAI_API_KEY
 # / secret_openai_api_key); with no key the whole path no-ops and scoring degrades to
 # weighted_rule_v0. Model configurable (llm_model), default a GPT-5 tier.
-openai>=1.40
+openai==3.58.0
 # G12: decode webp photos for the cost-controlled vision pre-filter's perceptual hash
 # (a hand-rolled dHash — no imagehash/opencv/numpy). It is a soft dependency: the
 # pre-filter degrades to keep-all (analyze every survivor) if Pillow is absent.
-Pillow>=10.0
+Pillow==13.0.0
